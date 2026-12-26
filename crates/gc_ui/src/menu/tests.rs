@@ -3,8 +3,9 @@ use gc_data::army;
 
 use crate::draw::{DrawList, SOLID, text_width};
 use crate::lobby::{
-    AI_LEVELS, Budget, DEFAULT_MAP, DiscoveredGame, LobbyState, MAPS, MAX_PLAYERS, MatchStart,
-    NetError, NetEvent, Profile, SiegeClock, SlotEdit, SlotKind, TimeOfDay, Victory,
+    AI_LEVELS, Budget, DEFAULT_MAP, DEFAULT_MAP_SEED, DiscoveredGame, LobbyState, MAPS,
+    MAX_PLAYERS, MatchStart, NetError, NetEvent, Profile, SiegeClock, SlotEdit, SlotKind,
+    TimeOfDay, Victory,
 };
 use crate::menu::lobby_page::{FACTION_W, LEAST_ROW, TEAM_W, lobby_sizes, team_names};
 use crate::remember::HostMemory;
@@ -85,6 +86,7 @@ impl Harness {
         };
         // Most of these tests are of a Field Battle's lobby.
         h.menu.host = LobbySettings::default();
+        h.menu.set_map_seed(DEFAULT_MAP_SEED);
         h.frame(UiInput::default());
         h
     }
@@ -372,6 +374,41 @@ fn skirmish_remembers_its_choices_and_seats_them() {
 }
 
 #[test]
+fn every_new_match_is_on_new_land() {
+    let mut h = Harness::new();
+    h.menu = Menu::new(LocalNetwork::new(), Settings::default(), None, "0.1.0");
+    h.frame(UiInput::default());
+    h.click("Skirmish");
+    let seed = |h: &mut Harness| match action_of_click(h, "Start") {
+        MenuAction::StartMatch(start) => start.settings.map_seed,
+        other => panic!("{other:?}"),
+    };
+    let first = seed(&mut h);
+    assert_ne!(first, DEFAULT_MAP_SEED);
+    // Still the land on show until the match has begun.
+    assert_eq!(seed(&mut h), first);
+    assert!(h.has(&map_code(first)));
+    h.click("New map");
+    let second = seed(&mut h);
+    assert_ne!(second, first);
+    h.menu.draw_new_land();
+    h.frame(UiInput::default());
+    assert_ne!(seed(&mut h), second);
+    // Hosting: neither the last lobby's land nor the default one, whether
+    // the game was started again or not.
+    h.click("Back");
+    h.click("Play with friends");
+    h.click_last("Host");
+    let hosted = lobby_seed(&h);
+    let again = Menu::new(LocalNetwork::new(), h.menu.settings.clone(), None, "0.1.0");
+    assert_ne!(again.host.map_seed, hosted);
+    h.click("Leave");
+    assert_eq!(h.menu.host.map_seed, hosted, "a lobby left keeps its code");
+    h.menu.draw_new_land();
+    assert_ne!(h.menu.host.map_seed, hosted);
+}
+
+#[test]
 fn the_hosted_lobby_opens_on_conquest_and_is_remembered() {
     let mut h = Harness::new();
     h.menu = Menu::new(LocalNetwork::new(), Settings::default(), None, "0.1.0");
@@ -389,8 +426,9 @@ fn the_hosted_lobby_opens_on_conquest_and_is_remembered() {
     h.click("Leave");
     h.click_last("Host");
     assert_eq!(HostMemory::of(h.menu.net.lobby().unwrap()), memory);
-    // A launch later, from the saved settings.
+    // A launch later, from the saved settings: all but the land.
     let mut again = Menu::new(LocalNetwork::new(), h.menu.settings.clone(), None, "0.1.0");
+    again.set_map_seed(memory.rules.map_seed);
     let me = again.profile();
     again.net.host(&me, again.host.clone(), "").unwrap();
     again.settings.host.clone().unwrap().seat(&mut again.net);
@@ -1510,7 +1548,7 @@ fn the_lobby_shows_the_map_picture_code_and_new_map_button() {
     assert_eq!(h.menu.screen(), Screen::Lobby);
     assert!(h.has("New map") && h.has("Map code") && h.has("0000-0000-6772-7562"));
     // The lobby asks for the map it is on, sized for the players in it.
-    let seed = crate::lobby::DEFAULT_MAP_SEED;
+    let seed = DEFAULT_MAP_SEED;
     assert_eq!(
         h.menu.wanted_map_preview(),
         Some(field(DEFAULT_MAP, 512, seed))
@@ -1590,7 +1628,7 @@ fn the_host_types_in_a_map_code() {
     clear_code_box(&mut h);
     type_text(&mut h, "deadbeef01234567");
     // Nothing happens until the code is used.
-    assert_eq!(lobby_seed(&h), crate::lobby::DEFAULT_MAP_SEED);
+    assert_eq!(lobby_seed(&h), DEFAULT_MAP_SEED);
     h.click("Use");
     assert_eq!(lobby_seed(&h), 0xDEAD_BEEF_0123_4567);
     assert!(h.has("DEAD-BEEF-0123-4567"));
@@ -1620,7 +1658,7 @@ fn a_map_code_that_is_not_one_is_ignored_with_a_message() {
         ..Default::default()
     });
     assert!(!matches!(h.last, MenuAction::StartMatch(_)));
-    assert_eq!(lobby_seed(&h), crate::lobby::DEFAULT_MAP_SEED);
+    assert_eq!(lobby_seed(&h), DEFAULT_MAP_SEED);
     assert!(h.has("Not a map code"));
     // Typing again takes the message away.
     h.click("not a code");
@@ -1851,7 +1889,7 @@ fn a_joiner_sees_the_map_code_and_picture_but_cannot_change_them() {
 fn the_host_card_has_new_map_a_code_box_and_a_picture() {
     let mut h = Harness::new();
     h.click("Play");
-    let seed = crate::lobby::DEFAULT_MAP_SEED;
+    let seed = DEFAULT_MAP_SEED;
     assert!(h.has("New map") && h.has(&map_code(seed)));
     assert_eq!(
         h.menu.wanted_map_preview(),
@@ -1899,7 +1937,7 @@ fn the_host_card_has_new_map_a_code_box_and_a_picture() {
 #[test]
 fn a_starting_map_seed_can_be_set_for_the_host_card() {
     let mut h = Harness::new();
-    h.menu.set_host_map_seed(12345);
+    h.menu.set_map_seed(12345);
     h.click("Play");
     assert_eq!(
         h.menu.wanted_map_preview(),

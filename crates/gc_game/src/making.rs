@@ -675,6 +675,7 @@ impl Running {
         self.install(made);
         self.match_started = true;
         self.menu.set_in_match(true);
+        self.menu.draw_new_land();
         self.close_menu();
     }
 

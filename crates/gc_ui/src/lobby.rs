@@ -691,11 +691,12 @@ pub fn maps_for(mode: GameMode) -> &'static [&'static str] {
     }
 }
 
-/// The map seed a new lobby starts on (the Proving Ground every battle was
-/// played on before maps could be picked).
+/// The map seed of matches started from the command line without `--seed`,
+/// and of [`LobbySettings::default`]: always the same land, for tests and
+/// measurements. The menu starts each match on a [`fresh_map_seed`].
 pub const DEFAULT_MAP_SEED: u64 = 0x6772_7562;
 
-/// A new map seed for the host's "New map" button. Each `RandomState` gets
+/// A new map seed, for each new match and the "New map" buttons. Each `RandomState` gets
 /// fresh random keys from the standard library, so every press differs. It
 /// is not secret and the simulation never sees it, which is why gc_ui needs
 /// no random number crate.

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::draw::{MapPicture, Rect};
 use crate::lobby::{
     Faction, GameMode, LobbySettings, LocalNetwork, MatchStart, NetEvent, Network, Profile,
-    RosterUnit, field_map_tiles, map_code, parse_map_code,
+    RosterUnit, field_map_tiles, fresh_map_seed, map_code, parse_map_code,
 };
 use crate::remember::hosted_default;
 use crate::settings::{GraphicsStatus, Settings};
@@ -216,7 +216,11 @@ pub struct Menu<N: Network = LocalNetwork> {
     settings: Settings,
     settings_path: Option<PathBuf>,
     version: String,
+    /// The Host card's rules (on new land each time: see
+    /// [`Menu::draw_new_land`]).
     host: LobbySettings,
+    /// The map seed the Skirmish screen's maps are made from.
+    skirmish_seed: u64,
     host_password: String,
     address: String,
     join_password: String,
@@ -312,8 +316,9 @@ impl<N: Network> Menu<N> {
         // No settings file yet: this is the first launch. The file is written
         // at once, so the card shows this one time.
         let welcome = settings_path.as_ref().is_some_and(|p| !p.exists());
-        let host =
+        let mut host =
             (settings.host.as_ref()).map_or_else(hosted_default, |memory| memory.rules.settings());
+        host.map_seed = fresh_map_seed();
         let mut menu = Menu {
             screen: Screen::Main,
             net,
@@ -321,6 +326,7 @@ impl<N: Network> Menu<N> {
             settings_path,
             version: version.to_string(),
             host,
+            skirmish_seed: fresh_map_seed(),
             host_password: String::new(),
             address: String::new(),
             join_password: String::new(),
@@ -358,9 +364,17 @@ impl<N: Network> Menu<N> {
         menu
     }
 
-    /// Start the Host a game card on this map seed (`grubcraft --seed`).
-    pub fn set_host_map_seed(&mut self, seed: u64) {
+    /// Start the Host a game card and the Skirmish screen on this map seed
+    /// (`grubcraft --seed`).
+    pub fn set_map_seed(&mut self, seed: u64) {
         self.host.map_seed = seed;
+        self.skirmish_seed = seed;
+    }
+
+    /// A match has begun: the next one hosted or played as a skirmish is on
+    /// new land, unless its map code is typed in.
+    pub fn draw_new_land(&mut self) {
+        self.set_map_seed(fresh_map_seed());
     }
 
     /// The map picture the screen on show would like: the map choice, its

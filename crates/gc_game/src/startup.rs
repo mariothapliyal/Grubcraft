@@ -386,9 +386,9 @@ impl App {
             &online::version(),
         );
         menu.set_roster(roster);
-        // (Only a seed asked for: the lobby otherwise keeps the last one.)
-        if opts.seed != gc_ui::lobby::DEFAULT_MAP_SEED {
-            menu.set_host_map_seed(opts.seed);
+        // (Only a seed asked for: the menu otherwise starts on new land.)
+        if opts.seed_given {
+            menu.set_map_seed(opts.seed);
         }
         if !playable {
             logln!("grubcraft: models off: no match starts without the art");
