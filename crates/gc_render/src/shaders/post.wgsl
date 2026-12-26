@@ -31,8 +31,8 @@ struct Grade {
     // x: tilt-shift strength, y: sun shaft strength, zw: where the sun is on
     // the screen (a share of its width and height)
     focus: vec4<f32>,
-    // x: 1, or 0 for the plain curve and glow (Clarity's), y: 1 for the
-    // hue-keeping film curve and the grade table, z: unused, w: the height of
+    // x: unused, y: 1 for the hue-keeping film curve and the grade table (0
+    // for the plain curve, as Clarity has), z: unused, w: the height of
     // the glow's first level in texels
     mode: vec4<f32>,
     // The glow. x: threshold, y: knee, z: a multiplier on the
@@ -583,7 +583,7 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
             c += lens_ghosts(uv) * (BLOOM_STRENGTH * 0.1 * grade.focus.y);
         }
     }
-    if grade.mode.x > 0.5 && (grade.air.x + grade.air.y + grade.air.z) > 0.0 {
+    if (grade.air.x + grade.air.y + grade.air.z) > 0.0 {
         c = precipitation(c, uv, vec2<f32>(textureDimensions(src)).x / vec2<f32>(textureDimensions(src)).y);
     }
     // Sun shafts: march from here toward the sun, gathering the bright sky
@@ -605,7 +605,7 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
         c += shaft / f32(SHAFT_STEPS) * grade.focus.y * grade.light_tint.rgb;
     }
     var p: vec3<f32>;
-    if grade.mode.x > 0.5 && grade.mode.y > 0.5 {
+    if grade.mode.y > 0.5 {
         // The hue-keeping curve, saturation, then the rest of the grade as a
         // table (split toning and contrast, made once for the look;
         // grade_lut.rs).

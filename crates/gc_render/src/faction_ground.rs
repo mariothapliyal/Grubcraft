@@ -1,4 +1,4 @@
-//! The ground of each faction's land on Ultra: the Clans' yards and fields, the
+//! The ground of each faction's land: the Clans' yards and fields, the
 //! Brood's growth, the Concord's ash and the Choir's crystal, from textures
 //! (`assets/revamp/faction-ground/faction-ground.pak`, [`FACTION_LAYERS`] kits)
 //! in place of world.wgsl's painted `faction_land`.

@@ -294,7 +294,7 @@ pub(crate) struct SceneryGpu {
     plants: Option<crate::plants::Plants>,
 }
 
-/// A scenery pipeline made from `shader` (High's module or the Ultra
+/// A scenery pipeline made from `shader` (the plain module or the Ultra
 /// one): the entry `vs` and the target's fragment.
 fn make_pipeline(
     device: &wgpu::Device,

@@ -232,7 +232,7 @@ pub(crate) struct Layouts {
 impl UltraGround {
     /// Upload the ground, the scenery's kits and the factions' ground, and
     /// build the pipelines, when the GPU takes BC7 and enough array layers;
-    /// otherwise none (Ultra then draws High's ground). The textures'
+    /// otherwise none (world.wgsl's own plain ground is drawn then). The textures'
     /// sides are `halved` times.
     pub fn new(
         up: &mut Uploader<'_>,
@@ -407,7 +407,7 @@ impl GroundLooks {
         // A shader or pipeline a backend refuses (its own code generation can
         // fail where naga's validation passed) would otherwise only reach the
         // uncaptured-error handler and leave the terrain undrawn: with the
-        // scope it is an `Err`, and Ultra falls back to High's ground.
+        // scope it is an `Err`, and the plain ground is drawn.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = crate::shader::module(device, "world.wgsl, Ultra ground", source);
         let pipeline = |layout: &wgpu::PipelineLayout, fs: &str| {
@@ -615,7 +615,7 @@ mod tests {
     #[test]
     fn the_splices_each_find_their_text_once_and_in_order() {
         let source = splice(&rock::world_body()).expect("every splice applies");
-        // The Ultra pieces are in, High's they replace are out.
+        // The Ultra pieces are in, the plain ones they replace are out.
         assert!(source.contains("ug_slot(li.x"));
         assert!(source.contains("rock_surface_ultra(UR_KIT0 + k0, world"));
         assert!(source.contains("ur_land(xz)"));

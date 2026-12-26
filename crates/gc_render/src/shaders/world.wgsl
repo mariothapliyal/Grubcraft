@@ -1329,37 +1329,6 @@ fn common_habitat(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
             r.albedo = mix(wash, petal, smoothstep(0.0, 0.3, flower));
             r.k = max(flower, drift * 0.12) * (0.4 + 0.6 * drift);
         }
-        case GROUND_HEATHER: {
-            let patch_ = smoothstep(0.45, 0.65, fbm(xz * 0.35 + vec2<f32>(4.0, 13.0)));
-            let purple = srgb_to_linear(vec3<f32>(0.42, 0.22, 0.4));
-            let dry = srgb_to_linear(vec3<f32>(0.5, 0.42, 0.25));
-            r.albedo = mix(dry, purple, patch_);
-            r.k = 0.35 + 0.4 * patch_;
-        }
-        case GROUND_GRAVEL: {
-            let stone = srgb_to_linear(vec3<f32>(0.5, 0.46, 0.4));
-            let pebble = 0.6 + 0.8 * nz(xz * 3.1);
-            r.albedo = stone * pebble * mix(1.0, 0.7, step(0.7, nz(xz * 7.0)) * fine);
-            r.k = 0.8;
-        }
-        case GROUND_CRUST: {
-            // Pale crust crazed with dark cracks.
-            let crack = crease(xz * 0.9 + vec2<f32>(6.0, 2.0), 0.075) * (0.5 + 0.5 * fine);
-            let crust = srgb_to_linear(vec3<f32>(0.62, 0.56, 0.45)) * (0.85 + 0.3 * nz(xz * 1.7));
-            r.albedo = mix(crust, srgb_to_linear(vec3<f32>(0.2, 0.17, 0.13)), crack);
-            r.k = 0.85;
-        }
-        case GROUND_RIPPLE: {
-            // Bone dust combed into ripples by the wind.
-            let rip = 0.5 + 0.5 * sin(dot(xz, vec2<f32>(0.8, 0.6)) * 5.0 + 3.0 * fbm(xz * 0.25));
-            r.albedo = srgb_to_linear(vec3<f32>(0.78, 0.74, 0.62)) * (0.85 + 0.2 * mix(0.5, rip, fine));
-            r.k = 0.8;
-        }
-        case GROUND_STRAW: {
-            let m = smoothstep(0.35, 0.6, fbm(xz * 0.3 + vec2<f32>(9.0, 5.0)));
-            r.albedo = srgb_to_linear(vec3<f32>(0.6, 0.52, 0.3)) * (0.85 + 0.3 * nz(xz * 1.5));
-            r.k = m * 0.65;
-        }
         case GROUND_LITTER: {
             // Leaf litter and moss under the trees.
             let litter = smoothstep(0.42, 0.62, fbm(xz * 0.6 + vec2<f32>(1.0, 7.0)));
@@ -1367,14 +1336,6 @@ fn common_habitat(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
             let leaf = srgb_to_linear(vec3<f32>(0.3, 0.2, 0.1)) * (0.8 + 0.4 * nz(xz * 2.4));
             r.albedo = mix(leaf, srgb_to_linear(vec3<f32>(0.14, 0.24, 0.1)), moss);
             r.k = max(litter * 0.45, moss * 0.5);
-        }
-        case GROUND_BONE: {
-            r.albedo = srgb_to_linear(vec3<f32>(0.78, 0.74, 0.62)) * (0.8 + 0.3 * nz(xz * 2.5));
-            r.k = 0.7;
-        }
-        case GROUND_MOSS: {
-            r.albedo = srgb_to_linear(vec3<f32>(0.12, 0.3, 0.12));
-            r.k = smoothstep(0.4, 0.65, fbm(xz * 0.5 + vec2<f32>(5.0, 21.0))) * 0.55;
         }
         default: {}
     }
@@ -1680,24 +1641,22 @@ const PLAIN_GROUND: f32 = 2.0;
 // Water so deep that the ground under it shows through only a little is not
 // worth working out (`ground_material` is most of a ground pixel's cost):
 // `deep_bed` stands in for it. The water lets the bed show (blue is 31% through
-// at 0.65 of a tile and 4% at 1.8), so they stop at 1.8, where the stand-in's
+// at 0.65 of a tile and 4% at 1.8), so the stand-in starts at 1.8, where the stand-in's
 // difference from the real ground is under 4% of the albedo's. A cut shallower
 // than that left a visible contour along a gentle bed. Cliffs have relief that
 // is not under the water's level.
-fn deep_water_depth() -> f32 {
-    return 1.8;
-}
+const DEEP_WATER: f32 = 1.8;
 
 // Whether the ground at `xz` (whose height is `h0`) is under deep water.
 // `g.ext.y` is the highest the water stands anywhere on the map (the line,
 // the tiles' own levels and the rivers' greatest rise), so ground more than
-// `deep_water_depth()` under it is the only ground to look at the water of:
+// `DEEP_WATER` under it is the only ground to look at the water of:
 // a dry pixel costs a comparison, not the river map's four loads.
 fn is_deep(xz: vec2<f32>, h0: f32) -> bool {
-    if h0 + deep_water_depth() >= g.ext.y {
+    if h0 + DEEP_WATER >= g.ext.y {
         return false;
     }
-    return water_surface(xz) - h0 > deep_water_depth() && cliff_weight(xz) <= 0.0;
+    return water_surface(xz) - h0 > DEEP_WATER && cliff_weight(xz) <= 0.0;
 }
 
 // The ground under deep water, cheaply: the palette's soil going to grass
@@ -1988,8 +1947,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     }
     // Living ground: the grass follows the water, the sun and the trees, under
     // the habitat's and the lands' colours.
-    var eco = vec4<f32>(0.0, 0.5, 0.0, 0.5);
-    eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0);
+    let eco = textureSampleLevel(ecology, soft_sampler, xz / f32(textureDimensions(ecology).x), 0.0);
     grass = real_grass(grass, eco, xz);
     let dry = srgb_to_linear(vec3<f32>(0.62, 0.55, 0.33));
     let bone = srgb_to_linear(vec3<f32>(0.85, 0.8, 0.68));
@@ -2129,7 +2087,6 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     var landed = false;
     var land_k = 0.0;
     var land_moves = false;
-    var puddled = false;
     let land = land_at(xz);
     // The noise moves the edge by at most a quarter, so under 0.05 of cover
     // is bare for certain.
@@ -2191,9 +2148,9 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     m.ground = ground;
     m.ao = 1.0;
     m.glow = land_glow;
-    // A faction's land that pulses or glints, and puddles mirroring the
-    // sky, change from frame to frame: they are never kept.
-    m.moves = land_moves || puddled;
+    // A faction's land that pulses or glints changes from frame to frame: it
+    // is never kept.
+    m.moves = land_moves;
     // Sixteenths, so what is kept is what is lit.
     m.wet = floor(clamp(wet, 0.0, 1.0) * 15.0 + 0.5) / 15.0;
     m.grass = floor(clamp(grass_k * (1.0 - land_k) * (1.0 - snow_k) * (1.0 - wet), 0.0, 1.0) * 15.0 + 0.5) / 15.0;
@@ -2237,11 +2194,10 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
 // The water is drawn as a body: the ground seen through it by how deep it is, a
 // soft edge with a wet bank above it and foam running up it, a sky mirror by
 // Fresnel, a current carrying the ripples, and silt in a flood
-// (docs/31-surface- detail.md, "Water, stage 1"). `g.quality.x` is the tier, 1
+// (docs/31-surface-detail.md, "Water, stage 1"). `g.quality.x` is the tier, 1
 // or 2.
 
-// The clear water's scattered colour, in a fen and elsewhere, and a flood's
-// silt (sRGB, made linear where used).
+// The clear water's scattered colour (sRGB, made linear where used).
 const WATER_BODY = vec3<f32>(0.11, 0.24, 0.24);
 // How far above the water the bank stays wet, in tiles of height.
 const WET_BANK: f32 = 0.16;
@@ -2677,8 +2633,6 @@ fn light_dressed(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     }
     c = finish(c + emit, world) * ground_shade(world);
 
-    // Water below the water level (its own surface is laid over the bed where
-    // water.rs draws it).
     return vec4<f32>(veil(c, xz), 1.0);
 }
 

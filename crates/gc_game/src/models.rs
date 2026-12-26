@@ -217,8 +217,7 @@ pub fn apart(which: Apart, faults: &mut Vec<Fault>) -> Option<Aligned> {
     })
 }
 
-/// The ground of each faction's land in its pack's `bytes`, drawn on
-/// Ultra.
+/// The ground of each faction's land in its pack's `bytes`.
 pub fn faction_ground(bytes: &[u8]) -> Result<Ground<'_>, String> {
     let pack = Pack::parse(bytes).map_err(|e| format!("faction ground pack: {e}"))?;
     Ground::factions_from_pack(&pack).map_err(|e| format!("faction ground pack: {e}"))

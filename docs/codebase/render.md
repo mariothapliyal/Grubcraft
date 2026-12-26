@@ -82,8 +82,8 @@ switch it off.
 | # | Pass | Target | When |
 |---|---|---|---|
 | 1 | "skin soldiers": `cs_pose` (a workgroup per soldier), `cs_skin` (a thread per vertex) | storage buffers | every frame with soldiers |
-| 2 | contact field | 512² R8 | High and up, when scenery or the square changed |
-| 3 | ground marks | trample map, RGBA8 | High and up, when there are stamps, scrolls or fading |
+| 2 | contact field | 512² R8 | when scenery or the square changed |
+| 3 | ground marks | trample map, RGBA8 | when there are stamps, scrolls or fading |
 | 4 | sun shadow | 2048² Depth16 | every frame. Moving camera: all casters, cleared. Still camera: copy of the kept map, then only what moves |
 | 5 | sun shadow near | 2048² Depth16 | Ultra, every frame |
 | 6 | kept ground clear | two RGBA32Uint, screen size | the frame the ground is kept |
@@ -195,7 +195,7 @@ until the camera moves.
 - Shader derivatives must stay in uniform control flow. Two struct shapes are avoided on purpose:
   barriers after early returns (the Windows software driver) and constant structs (Metal).
 - Every frame must submit even when hidden, or readbacks and fences stall.
-- Standard may not get slower (docs/12). High and Ultra answer to the governor.
+- Battery may not get slower (docs/12). High and Ultra answer to the governor.
 
 ## Where to make common changes
 

@@ -2,11 +2,11 @@
 //! (three 1,024 px kits in the Ultra ground arrays, layers 17 to 19: an oak, a
 //! pine and a moss-grown bark, chosen by where each tree stands), the furrows'
 //! cavity, a moss band on the lower trunk, a trunk foot and a smooth fade at
-//! the kits' own reach (35 tiles). Foliage keeps its one plane and High's
-//! textures, and the stones High's detail with the hue of the rock kit their
+//! the kits' own reach (35 tiles). Foliage keeps its one plane and the plain
+//! shader's textures, and the stones its detail with the hue of the rock kit their
 //! land names (in the foot section, at every distance). It is made only with
-//! the Ultra ground (see ground_ultra.rs), as a pipeline of its own, so
-//! Battery, Balanced and High keep High's scenery shader as it was. See
+//! the Ultra ground (see ground_ultra.rs), as a pipeline of its own; without
+//! it the plain scenery shader draws. See
 //! docs/31-surface-detail.md, "Ultra textures, stage 3", and
 //! `shaders/scenery_ultra.wgsl`.
 
@@ -104,7 +104,7 @@ fn splice(scenery: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// The scenery shader with the Ultra kits, as `tier` draws it: High's world
+/// The scenery shader with the Ultra kits, as `tier` draws it: the world
 /// shader, the pack's material table and the Ultra bark functions in front of
 /// the scenery entry points with the Ultra pieces in them.
 pub(crate) fn shader_source(

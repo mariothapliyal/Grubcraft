@@ -112,7 +112,12 @@ struct Studio {
 impl Studio {
     /// None where there is no GPU.
     fn open(width: u32, height: u32) -> Option<Studio> {
-        let options = RendererOptions::default();
+        // Frames gathered over time never come out twice the same: each picture
+        // here is one frame's, to compare pixel by pixel.
+        let options = RendererOptions {
+            msaa: 1,
+            ..RendererOptions::default()
+        };
         let mut renderer = match pollster::block_on(Renderer::headless(width, height, options)) {
             Ok(renderer) => renderer,
             Err(e) => {

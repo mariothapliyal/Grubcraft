@@ -174,15 +174,15 @@ mod tests {
 
 /// What the governor can take away, in the order it does: Ultra's heaviest
 /// extras first (the renderer's `SHED_ORDER`), then the Ultra tier itself
-/// (down to High's looks), and for High the looks above Balanced's.
+/// (down to High's looks), and for High what it has above Balanced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     /// This many of Ultra's extras are off (`gc_render::SHED_ORDER`).
     Extras(u8),
-    /// Ultra's tier is off: High's looks, with Ultra's ground textures gone.
+    /// Ultra's tier is off: High's looks.
     High,
-    /// High's tier is off: Balanced's picture.
-    Standard,
+    /// High's extras are off: Balanced's picture.
+    Balanced,
 }
 
 /// Windows over the target, in a row, before a look is shed (a second and a
@@ -277,7 +277,7 @@ impl Governor {
             (_, 0) => None,
             (GraphicsPreset::Ultra, l) if l > gc_render::SHED_STEPS => Some(Held::High),
             (GraphicsPreset::Ultra, l) => Some(Held::Extras(l)),
-            (GraphicsPreset::High, _) => Some(Held::Standard),
+            (GraphicsPreset::High, _) => Some(Held::Balanced),
             _ => None,
         }
     }
@@ -471,7 +471,7 @@ pub fn held_line(preset: GraphicsPreset, held: Held, stays_off: bool) -> String 
         Held::High => {
             format!("Ultra has eased down to High's looks to hold the frame rate; {later}.")
         }
-        Held::Standard => {
+        Held::Balanced => {
             format!("High has eased down to Balanced's looks to hold the frame rate; {later}.")
         }
     }
@@ -670,7 +670,7 @@ mod capability_tests {
             for (p, h) in [
                 (GraphicsPreset::Ultra, Held::Extras(n)),
                 (GraphicsPreset::Ultra, Held::High),
-                (GraphicsPreset::High, Held::Standard),
+                (GraphicsPreset::High, Held::Balanced),
             ] {
                 for stays in [false, true] {
                     let line = held_line(p, h, stays);
@@ -879,7 +879,7 @@ mod governor_tests {
             g.update(60.0, BUDGET, GraphicsPreset::High);
         }
         assert_eq!(g.level(), 1);
-        assert_eq!(g.held(GraphicsPreset::High), Some(Held::Standard));
+        assert_eq!(g.held(GraphicsPreset::High), Some(Held::Balanced));
         // Taken to Balanced in the menu, nothing is held.
         assert_eq!(g.update(10.0, BUDGET, GraphicsPreset::Balanced), 0);
         assert_eq!(g.held(GraphicsPreset::Balanced), None);

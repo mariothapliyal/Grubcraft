@@ -111,7 +111,7 @@ settled base, not the siege line. A building of theirs still going up breaks the
 earth 1.5 tiles round it. Only buildings the viewing
 side is shown count, as for the Brood.
 
-On Ultra these four painted grounds give way to textures: see docs/31, "The factions' ground". Everything else on this page,
+Where the ground's art pack is there, on every preset, these four painted grounds give way to textures: see docs/31, "The factions' ground". Everything else on this page,
 the grid and how the land spreads and fades, is the same there.
 
 ## Yards

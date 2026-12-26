@@ -3,10 +3,10 @@
 //! that read a second shadow map, filter an edge by how far its blocker is and
 //! march a few steps through the air (`shaders/shadow_ultra.wgsl`).
 //!
-//! It is spliced in only for the Ultra entries (the Ultra ground, scenery and
-//! soldiers, which are made when the preset is Ultra), as a rename of the two
-//! functions and text after the body, so the text of High is the file as it
-//! was, byte for byte (a test holds the renames to one place each). With the
+//! It is spliced in for the Ultra entries (the Ultra ground, scenery and
+//! soldiers, which every preset draws where their packs are there), as a rename
+//! of the two functions and text after the body, so the plain fallback's text
+//! is the file as it is (a test holds the renames to one place each). With the
 //! Ultra looks off the new `sunlight_taps` calls the old one under its new
 //! name.
 

@@ -21,8 +21,8 @@
 //! The Ultra pack (`assets/detail-ultra.pak`, schema 3) holds the same
 //! classes at 512 px, and says so in a table of its own ([`Shape`]) rather
 //! than leaving the side and the layers a class has to constants: it also
-//! carries a few numbers for each class ([`ClassParams`]). The Standard pack
-//! stays schema 1.
+//! carries a few numbers for each class ([`ClassParams`]). A pack
+//! of the fixed shape stays schema 1.
 
 use alloc::vec::Vec;
 
@@ -475,7 +475,7 @@ mod tests {
     fn an_ultra_pack_says_its_own_side_and_layers() {
         assert_eq!(read(&ultra(512, 2)), Ok((512, 30)));
         assert_eq!(read(&ultra(64, 3)), Ok((64, 45)));
-        // The Standard pack reads as before.
+        // A pack of the fixed shape reads as before.
         let standard = DetailTables {
             textures: alloc::vec![[3; 16]; LAYERS * BLOCKS_PER_LAYER],
             ..Default::default()

@@ -1,11 +1,11 @@
 // Ultra's shadows and light in the air, spliced into the text of the world
-// shader (shadow_ultra.rs) behind the Ultra ground, scenery and soldier entries
-// only: Battery, Balanced and High never see this text.
+// shader (shadow_ultra.rs) behind the Ultra ground, scenery and soldier entries.
+// The plain fallback's do not have it.
 //
 // `sunlight_taps` and `finish` of world.wgsl are renamed (`sunlight_taps_fixed`
 // and `finish_air`) and the two below take their names, calling them where the
 // Ultra looks are off (shed by the governor, or the near map not made): with
-// the hardening and the near map both off the shadows are High's, and with
+// the hardening and the near map both off the shadows are the plain ones, and with
 // the shafts off the air is.
 //
 //   sunlight_taps: contact-hardening shadows (PCSS-lite) over two maps. The

@@ -3,8 +3,8 @@
 // This file is not a shader by itself. `ground_ultra::world_source` puts it
 // into a copy of world.wgsl: the "functions" section is appended, and each
 // other section replaces the piece of `ground_material` named in
-// ground_ultra.rs, so High's shader is not touched and costs nothing for what
-// only Ultra does. The material table (`gm_mean`, `gm_chroma`, `gm_own`,
+// ground_ultra.rs, so the plain ground, drawn when the packs or BC7 are
+// missing, is not touched. The material table (`gm_mean`, `gm_chroma`, `gm_own`,
 // `gm_tile`, `gm_normal`, `gm_k`) is written in front of it from the pack.
 
 // ==== functions
@@ -21,7 +21,7 @@
 const UG_STRETCH: f32 = 0.65;
 // The lookups' screen derivatives are scaled by this, a third of a mip finer
 // than the plain choice: with 16x anisotropy the extra grain costs little and
-// keeps a lawn from looking softer than High's path's at the same range.
+// keeps a lawn from looking softer than the plain path's at the same range.
 const UG_SHARP: f32 = 0.8;
 // How far (in prior and height) a layer may fall behind the top one and
 // still show: the width of the blend.
@@ -47,7 +47,7 @@ const UG_SIDE: f32 = 1024.0;
 const UR_KIT0: i32 = 13;
 
 // How much of the turned lookup at `p` (x, z) a layer uses: exactly 0 or 1
-// over a little under half the ground, a wider window than High's path's.
+// over a little under half the ground, a wider window than the plain path's.
 fn ug_blend(p: vec2<f32>) -> f32 {
     return smoothstep(0.2, 0.8, vnoise(p * 0.045 + vec2<f32>(5.0, 17.0)));
 }
@@ -303,7 +303,7 @@ fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32, steps
 
 // A layer's colour on `base`, the palette's colour there: its light and dark
 // and (as much as `chroma` keeps) its hue on the palette, or its own colour
-// as far as `own` says. Under Clarity the palette leads, as on High's path.
+// as far as `own` says. Under Clarity the palette leads, as on the plain path.
 fn ug_albedo(layer: i32, base: vec3<f32>, tex: vec3<f32>) -> vec3<f32> {
     let ratio = min(tex / gm_mean(u32(layer)), vec3<f32>(3.0));
     var chroma = gm_chroma(u32(layer));
@@ -320,7 +320,7 @@ fn ug_albedo(layer: i32, base: vec3<f32>, tex: vec3<f32>) -> vec3<f32> {
     return mix(base * muted(ratio, chroma), tex, own);
 }
 
-// The mud's and the worn track's own earth, as High's path paints it
+// The mud's and the worn track's own earth, as the plain path paints it
 // (soaked ground "has to be plain to see"): the kit adds grain and its light
 // and dark to this, not to the grass or soil under it.
 fn ug_mud() -> vec3<f32> {
@@ -685,7 +685,7 @@ fn ur_kit_fix(i: i32) -> vec3<f32> {
 
 // The hue the land's and the altitude's rock gives a stone (the kits' shares
 // of each kit's own mean hue, at luminance 1): the scenery shader's stones are
-// High's Rock035 detail with this multiplied in.
+// the plain Rock035 detail with this multiplied in.
 fn ur_stone_hue(land: vec4<f32>, h: f32) -> vec3<f32> {
     let sw = ur_kit_weights(land, h);
     let hue = sw.x * ur_kit_hue(0) + sw.y * ur_kit_hue(1) + sw.z * ur_kit_hue(2) + sw.w * ur_kit_hue(3);

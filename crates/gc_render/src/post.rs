@@ -90,9 +90,8 @@ struct Grade {
     /// Tilt-shift strength, sun shaft strength, and the sun's place on the
     /// screen.
     focus: [f32; 4],
-    /// x: 1, or 0 for the plain curve and glow (Clarity's), y: 1 for the
-    /// hue-keeping film curve and the grade table (0 for the plain curve), z:
-    /// unused, w: the height of the glow's first level in texels.
+    /// x: unused, y: 1 for the hue-keeping film curve and the grade table (0
+    /// for the plain curve, as Clarity has), z: unused, w: the height of the glow's first level in texels.
     mode: [f32; 4],
     /// The glow: x the threshold, y the knee, z how strongly it adds (a
     /// multiplier on the glow's own strength), w how warm the coarse levels are
@@ -470,7 +469,7 @@ impl PostGpu {
                 cinema.sun[1],
             ],
             mode: [
-                if plain { 0.0 } else { quality.tier.lane() },
+                0.0,
                 f32::from(u8::from(!plain && filmic)),
                 0.0,
                 (world_height / 2).max(1) as f32,

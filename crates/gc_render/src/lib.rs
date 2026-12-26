@@ -2287,21 +2287,18 @@ impl Renderer {
     /// pipelines, and bind the arrays that are in use to the map's world bind
     /// groups. `factions` is for the arrays' making.
     fn refresh_ultra(&mut self, factions: Option<&gc_assets::ground::Ground<'_>>) {
-        if self.ground_pack.is_none() {
+        let Some((pack, extra)) = self.ground_pack else {
             if let Some(u) = self.ultra.take() {
                 self.static_gpu_bytes -= u.bytes;
                 self.rebind_world();
             }
             return;
-        }
+        };
         let tier = self.quality.tier;
         let made = (self.ultra.as_ref()).is_some_and(|u| u.draws_at() == tier);
         if made || self.ultra_failed {
             return;
         }
-        let Some((pack, extra)) = self.ground_pack else {
-            return;
-        };
         let layouts = self.ground_layouts();
         if let Some(u) = &mut self.ultra {
             if let Err(e) = u.draw_at(&self.device, &layouts, self.hdr_target, tier) {
@@ -2414,7 +2411,7 @@ impl Renderer {
 
     /// What the weather puts in the air, from the next frame on: the mist on
     /// the water, the rain and the snow falling, and the dust of the waste (the
-    /// game's, from the atmosphere). Read by the looks only.
+    /// game's, from the atmosphere).
     pub fn set_air(&mut self, air: Air) {
         self.air = air.clamped();
     }
@@ -3203,7 +3200,7 @@ impl Renderer {
 
     /// The world bind group of the map held in `v`, drawing as `globals` say
     /// with `shadow_map` bound: its ground arrays and the sampler that reads
-    /// them are the Ultra ground's while that is made, else High's.
+    /// them are the Ultra ground's while that is made, else the plain ground's.
     fn world_bind_group(
         &self,
         v: &WorldViews,
