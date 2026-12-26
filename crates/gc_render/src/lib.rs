@@ -323,9 +323,9 @@ pub struct RendererOptions {
     /// "Graphics stage 4"). A dev switch to compare in screenshots; the
     /// sources are simply left out of the grade when it is off.
     pub haze: bool,
-    /// Ultra's detail over buildings and units (the 512 px classes, the unit
-    /// class maps and the steep parallax; docs/31-surface-detail.md, "Ultra
-    /// textures, stage 4"). A dev switch to compare in screenshots: off, Ultra
+    /// Ultra's detail over buildings and units (the 512 px classes
+    /// and the steep parallax; docs/31-surface-detail.md, "Ultra textures,
+    /// stage 4"). A dev switch to compare in screenshots: off, Ultra
     /// draws them with the Standard 256 px detail as High does. It does
     /// nothing below Ultra.
     pub ultra_detail: bool,

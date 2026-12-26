@@ -1,8 +1,7 @@
-// The landmarks of a Conquest map (docs/25-scenery-models.md), baked into assets/buildings/landmarks.pak by
-// tools/gc_artbake
-// (`cargo run -p gc_artbake --release -- --config assets-src/buildings/landmarks.ron --out assets/buildings/landmarks.pak`).
-// The build script joins every pack in assets/buildings into the model pack, so these are looked up by
-// name like any model; no unit in data/ uses them.
+// The landmarks of a Conquest map (docs/25-scenery-models.md)
+// (The first set of these models: newer ones, from assets-src/revamp-packs, replaced them in December 2026, docs/52.
+// The file stays for the names, sizes and budgets the checks read.)
+// No unit in data/ uses them.
 // Each is built from code in Blender (design/landmarks/source/) with its own small rig, painted in vertex
 // colours that are baked to the albedo map; the white of team.png is what glows in the holder's colour.
 // Clips: the Heart's Idle (a double thump) and Cheer (a strong fast beat); Walk and Run are Idle. Faces +z,

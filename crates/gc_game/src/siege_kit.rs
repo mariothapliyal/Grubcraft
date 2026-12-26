@@ -2,11 +2,8 @@
 //! names make up the kit. The clearance check that holds them to the
 //! passages they must go through and over (docs/40) is in `clearance.rs`.
 //!
-//! The 15 pieces are baked into two packs, `assets/buildings/siege-kit.pak`
-//! (the units, the towers' assembly looks and chunks) and
-//! `assets/buildings/siege-ramps.pak` (the ramp kits' pieces). No unit or
-//! building in `data/` uses them yet, so the game does not draw them until
-//! the Siege rules name them; this module is only the tables the tests (and
+//! No unit or building in `data/` uses them yet, so the game does not draw
+//! them until the Siege rules name them; this module is only the tables the tests (and
 //! the rules, later) read.
 
 #![cfg(test)]

@@ -1,5 +1,6 @@
-// The dam tile kits, baked into assets/buildings/dams.pak by tools/gc_artbake
-// (`cargo run -p gc_artbake --release -- --config assets-src/buildings/dams.ron --out assets/buildings/dams.pak`).
+// The dam tile kits
+// (The first set of these models: newer ones, from assets-src/revamp-packs, replaced them in December 2026, docs/52.
+// The file stays for the names, sizes and budgets the checks read.)
 // One dam per faction (M4 stage 8b, docs/39 "Dams"): Ember "Stone Weir" (dressed stone weir, timber parapet),
 // Concord "Ossuary Dam" (rubble and bone courses), Choir "Glass Sluice" (glass blocks, glowing sluice), Brood
 // "Chitin Dam" (chitin plates over packed resin). A dam is a straight line of 1 x 1 lanes bank to bank across a
