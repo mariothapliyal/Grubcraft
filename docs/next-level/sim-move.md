@@ -239,7 +239,7 @@ record; anything I worked out myself says so. All paths are under `crates/gc_sim
   check that fails when twelve regiments arrive more than 5% later. Report `gated-towns` per swing.
 
 ### SIM-MOVE-11 · File splits and small upkeep
-*Done, December 2026, with the comments, docs/10 and `GREED`.*
+*Done, December 2026, with the comments and docs/10. Left: `nav.rs`, `nav_reblock.rs` and `GREED`, which wait for a change to those files.*
 
 - **Kind:** cleanup and docs
 - **Payoff:** small to medium. **Effort** M in all, **risk** low. Changes play: no.
