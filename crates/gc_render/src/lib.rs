@@ -959,6 +959,7 @@ pub struct Renderer {
     /// The picture's shake and letterbox bars (see [`Cinema`]).
     cinema: Cinema,
     last_frame_time: Option<f32>,
+    waited: std::time::Duration,
     /// Menu and lobby screens, drawn under the dev overlay.
     ui: ui_text::UiPass,
     /// Skip every frame as a hidden window does (see
@@ -1956,6 +1957,7 @@ impl Renderer {
             fx_speed: 1.0,
             cinema: Cinema::default(),
             last_frame_time: None,
+            waited: std::time::Duration::ZERO,
             ui,
             hidden: false,
             image_frame: None,
@@ -2621,6 +2623,30 @@ impl Renderer {
     /// map's texels go to the soldiers near it.
     pub fn set_shadow_range(&mut self, tiles: Option<f32>) {
         self.shadow_range = tiles.unwrap_or(shadows::SHADOW_RANGE);
+    }
+
+    /// What the graphics driver holds for the renderer, by label, biggest
+    /// first (where wgpu keeps count: not through Metal).
+    pub fn print_allocations(&self) {
+        let Some(report) = self.device.generate_allocator_report() else {
+            return;
+        };
+        let mut by_name = std::collections::BTreeMap::<&str, (u64, u32)>::new();
+        for a in &report.allocations {
+            let sum = by_name.entry(&a.name).or_default();
+            *sum = (sum.0 + a.size, sum.1 + 1);
+        }
+        let mut all: Vec<_> = by_name.into_iter().collect();
+        all.sort_unstable_by_key(|&(name, (bytes, _))| (std::cmp::Reverse(bytes), name));
+        let mb = |bytes: u64| bytes as f64 / f64::from(1 << 20);
+        eprintln!(
+            "graphics memory by label (MB): {:.1} in use, {:.1} reserved",
+            mb(report.total_allocated_bytes),
+            mb(report.total_reserved_bytes)
+        );
+        for (name, (bytes, n)) in all.into_iter().take(40) {
+            eprintln!("  {:>8.1}  {n:>4}  {name}", mb(bytes));
+        }
     }
 
     /// GPU memory allocated by the renderer itself, in bytes: the sizes of the
@@ -3608,6 +3634,12 @@ impl Renderer {
         self.timing = on;
     }
 
+    /// How long the last [`Renderer::render`] waited for the screen or the
+    /// GPU, rather than work.
+    pub fn waited(&self) -> std::time::Duration {
+        self.waited
+    }
+
     /// Frames timed since timing was turned on or `reset_gpu_times`; 0
     /// where the GPU cannot time passes.
     pub fn gpu_frames(&self) -> u32 {
@@ -3653,6 +3685,8 @@ impl Renderer {
             return self.skip();
         };
         let mut reconfigure = false;
+        let asked = std::time::Instant::now();
+        self.waited = std::time::Duration::ZERO;
         let surface_texture = match &mut self.surface {
             screen::Screen::Image(t) => screen::Drawn::Image(t.clone()),
             screen::Screen::Window(surface) => match surface.get_current_texture() {
@@ -3672,6 +3706,7 @@ impl Renderer {
                 | wgpu::CurrentSurfaceTexture::Validation => return self.skip(),
             },
         };
+        self.waited = asked.elapsed();
 
         let look = self.look;
         let sun = look.sun_dir();
@@ -4593,9 +4628,11 @@ impl Renderer {
                 submission_index: Some(before),
                 timeout: Some(std::time::Duration::from_secs(60)),
             };
+            let asked = std::time::Instant::now();
             if let Err(e) = self.device.poll(wait) {
                 gc_platform::logln!("waiting for the GPU: {e}");
             }
+            self.waited += asked.elapsed();
         }
         if let Some(picture) = photo {
             self.photo_wanted = false;
@@ -4603,7 +4640,9 @@ impl Renderer {
         }
         screen::shoot(&self.device, &self.queue, surface_texture.texture());
         if let screen::Drawn::Window(t) = surface_texture {
+            let asked = std::time::Instant::now();
             self.queue.present(t);
+            self.waited += asked.elapsed();
         }
         if let Some(mut t) = timer {
             t.after_submit(&self.device);

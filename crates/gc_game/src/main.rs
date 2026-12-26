@@ -231,6 +231,7 @@ mod fog;
 mod folk;
 mod footprints;
 mod fortress;
+mod frame_clock;
 #[cfg(test)]
 mod frontier_golden;
 mod fx_demo;
@@ -1674,6 +1675,8 @@ struct Stats {
     tick_waited: Duration,
     /// Time the computer players spent thinking in this window.
     ai_time: Duration,
+    /// The processor's time by part of the frame, for `--gpu-times`.
+    clock: frame_clock::FrameClock,
 }
 
 impl Running {
@@ -1868,6 +1871,7 @@ impl Running {
             }
             None => println!("gpu times: this GPU cannot time passes"),
         }
+        self.stats.clock.print();
     }
 
     fn print_hidden_window_check(&self) {
@@ -1923,6 +1927,7 @@ impl Running {
 
     fn frame(&mut self) {
         profile::zone!("frame");
+        let frame_from = Instant::now();
         gc_ui::keys::show(&self.menu.settings().keys);
         // A film (`GC_FILM`, screen.rs in gc_render) is drawn slower than it
         // plays: each frame is a thirtieth (or so) of a second of the match.
@@ -1970,7 +1975,9 @@ impl Running {
             dt.mul_f32(self.pace())
         };
         self.poll_loading();
+        let ticks_from = Instant::now();
         self.play_match(now, game_dt);
+        let ticks_took = ticks_from.elapsed();
         self.look_at_buildings();
         self.look_at_own_zone();
         self.update_post_game();
@@ -3789,6 +3796,7 @@ impl Running {
                 None => self.atmosphere_seconds(),
             },
         };
+        let render_from = Instant::now();
         let outcome = {
             profile::zone!("render");
             tagged_alloc::scope(Tag::Render, || {
@@ -3800,6 +3808,16 @@ impl Running {
                     .render(&frame, &self.instances, soldiers, batches)
             })
         };
+        if self.opts_gpu_times {
+            use frame_clock::Part;
+            let (render, waited) = (render_from.elapsed(), self.renderer.waited());
+            let clock = &mut self.stats.clock;
+            clock.add(Part::Ticks, ticks_took);
+            clock.add(Part::Scene, render_from - frame_from - ticks_took);
+            clock.add(Part::Render, render.saturating_sub(waited));
+            clock.add(Part::Wait, waited);
+            clock.next();
+        }
         if outcome == gc_render::FrameOutcome::Skipped {
             self.resume_at = Some(Instant::now() + SKIPPED_FRAME_PAUSE);
         } else {

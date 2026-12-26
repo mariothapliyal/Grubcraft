@@ -546,6 +546,7 @@ impl App {
                 ticks: 0,
                 tick_waited: Duration::ZERO,
                 ai_time: Duration::ZERO,
+                clock: Default::default(),
             },
             overlay: opts.overlay,
             opts_gpu_times: opts.gpu_times,
