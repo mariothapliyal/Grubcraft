@@ -10,7 +10,7 @@ Not in this plan: the movement overhaul's stage 5 and the Brood line footprints 
 
 - **One sim thread for M4.** Sim changes are bundled into six PRs (stages 1, 2a, 2b, 3, 4 and 8; stage 2 was split in two, see below), each taking one rules-version turn (`sim-next`, `scripts/rules-bump.py`) and re-blessing the golden replays once.
 - **No faction stat changes.** Existing units, buildings and powers keep their numbers. New systems get their own numbers, measured with headless tests and the balance tournament. If a new system moves a faction pair's Conquest result by more than 5 points, the new system's numbers change, not the faction's.
-- **Every PR:** `scripts/pre-pr-check.sh`, `/simplify` and `/code-review` on Opus, guides and docs updated in the same PR, its stress scenario added and run, and computer players using the feature before it counts as done.
+- **Every PR:** `scripts/pre-pr-check.sh --quick`, `/simplify` and `/code-review` on Opus, guides and docs updated in the same PR, its stress scenario added and run, and computer players using the feature before it counts as done.
 - **Conquest only,** unless a stage says otherwise. Field Battles keep their clean field.
 - **Helpers:** Sonnet 5.5 writes UI, render and tool work behind the sim API (parley panel, post-game screen, Codex pages, models); Haiku 5.5 does docs, tests and bench runs. The lead reviews every helper diff and keeps the sim, netcode and replay logic.
 

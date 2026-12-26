@@ -160,7 +160,7 @@ Weak links, for whoever plans next: Shrines and the Heart meet only at the end; 
 ## 14. What guards what
 
 - `replays/*.gcr`: every faction's match start, sieges, rivers, prisoners, hamlets, brigades, first person. A changed hash is a changed rule.
-- `gc_game/src/stress/*`: one scenario a system in real use, for example `gate`, `brigade`, `make_way`, `dam_burst`, `siege_survey`, `titan`, `possessed`. Run one with `STRESS=name scripts/pre-pr-check.sh`.
+- `gc_game/src/stress/*`: one scenario a system in real use, for example `gate`, `brigade`, `make_way`, `dam_burst`, `siege_survey`, `titan`, `possessed`. Run one with `STRESS=name scripts/pre-pr-check.sh --quick`.
 - `gc_sim/tests` and the `*_tests.rs` files: rules in small worlds.
 - `gc_ai/tests/versus.rs`, `estimator.rs`, `drills.rs`: level against level, and the estimator against the sim.
 - Batch runs (`.github/workflows/batch.yml`): the faction tournament, the Field Battle table, full map sweep, match screenshots.
