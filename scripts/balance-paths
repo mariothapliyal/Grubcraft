@@ -7,6 +7,7 @@
 ^data/units\.ron$
 ^data/rosters/
 ^crates/gc_sim/src/(combat|economy|morale|veterancy)\.rs$
+^crates/gc_sim/src/combat/
 ^crates/gc_sim/src/economy/
 ^crates/gc_game/src/(roster|conquest)\.rs$
 ^crates/gc_sim/src/(larvae|evolve)\.rs$
