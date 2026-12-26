@@ -8,7 +8,7 @@ Before and after numbers from each milestone's performance pass ([12 · Performa
 
 **The picture's last steps** (the composite, the glow, the sky, the reads of past frames): each left out by itself on GitHub's Mac, none was worth a tenth of a millisecond.
 
-**A grid for pairing soldiers in melee** (PR 518): exact, but slower than the scan whenever everybody picks a new foe (120 regiments, 97 to 128 µs), and 30 µs quicker when nobody does. The whole CPU half of the picture is 0.4 to 0.7 ms a frame in the grand battle (`presentation_bench`), so there is little there to save.
+**A grid for pairing soldiers in melee** (PR 518): exact, but slower than the scan whenever everybody picks a new foe (120 regiments, 97 to 128 µs), and 30 µs quicker when nobody does. All the CPU's work on the soldiers' picture is 0.4 to 0.7 ms a frame in the grand battle (`presentation_bench`), so there is little there to save.
 
 **Shared workers for the Warlord's rehearsals** (PR 516): it says setting out a round takes 5 to 9 ms. On main it takes 0.2 ms, 0.4 at most (64 rounds in two Warlord battles). **Quicker searches for a town's ring of walls and for thicket** (PR 517): the minds' longest tick is about 10 ms of the 50 a tick has, on its own thread, so nobody would see it.
 

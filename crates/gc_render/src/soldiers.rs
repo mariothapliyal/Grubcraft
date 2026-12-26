@@ -606,7 +606,7 @@ pub(crate) struct ModelGpu {
     fixed_bytes: u64,
 }
 
-/// What a frame's soldiers would cost to pose ([`measure_budget`]).
+/// What a frame's soldiers would cost to pose ([`budget_meter`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Budgeted {
     /// Figures and vertices asked for, before the budget.
@@ -617,8 +617,9 @@ pub struct Budgeted {
     pub left_out: usize,
 }
 
-/// What [`SoldiersGpu::prepare`] would make of `batches` of the pack
-/// `models`, worked out without a GPU, for benchmarks.
+/// Works out what [`SoldiersGpu::prepare`] would make of a frame's batches of
+/// the pack `models`, without a GPU, for benchmarks. (Laying out the levels is
+/// slow, so it is done once, here.)
 pub fn budget_meter(models: &Models<'_>) -> impl Fn(&[SoldierBatch]) -> Budgeted {
     let levels = level_vertices(models).models;
     let bones: Vec<u32> = models.models.iter().map(|r| r.bones).collect();
