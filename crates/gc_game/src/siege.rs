@@ -1598,7 +1598,7 @@ impl Siege {
             // Standing until its last shot lands.
             let t = ((now - f.born) / COLLAPSE_SECONDS).max(0.0);
             // A wall knocked over lies where it fell, half in the ground.
-            let lies = f.look.role == Role::Wall && gc_render::Renderer::realistic();
+            let lies = f.look.role == Role::Wall;
             if t >= 1.0 && !lies {
                 return None;
             }

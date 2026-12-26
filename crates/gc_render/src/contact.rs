@@ -7,7 +7,7 @@
 //! has changed (a tree felled, a building raised) or the camera has left the
 //! middle of the square. The ground and the models read it in `shade` and
 //! `shade_material` (world.wgsl) as a multiply on the ambient light alone,
-//! capped at `CAP`, off in the standard tier.
+//! capped at `CAP`.
 
 use bytemuck::{Pod, Zeroable};
 

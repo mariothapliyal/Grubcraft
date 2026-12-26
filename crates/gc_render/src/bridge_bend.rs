@@ -91,7 +91,7 @@ const BRANCH: &str =
     "    if bridge_bent(i) {\n        skin_bridge(n, i, sv, posed, m);\n        return;\n    }\n";
 
 /// The world shader's text `body` with the bending of bridges in it. Spliced
-/// in, as the weather is, so the world shader's own file stays as it is.
+/// in, so the world shader's own file stays as it is.
 pub(crate) fn apply(body: &str) -> Result<String, String> {
     let body = body.replace("\r\n", "\n");
     match body.matches(PLACED).count() {
@@ -130,9 +130,7 @@ mod tests {
     }
 
     #[test]
-    fn it_goes_into_both_of_the_world_shaders_texts() {
-        for high in [false, true] {
-            assert!(crate::rock::world_source_for(high).contains("skin_bridge(n, i"));
-        }
+    fn it_goes_into_the_world_shader() {
+        assert!(crate::rock::world_source().contains("skin_bridge(n, i"));
     }
 }

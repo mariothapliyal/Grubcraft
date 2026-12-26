@@ -140,7 +140,7 @@ impl Placed {
         })
     }
 
-    /// It as one of the realistic look's props.
+    /// It as one of the props.
     pub fn prop(&self) -> Prop {
         // A crystal chip lies across its facing, centred: on end it stands
         // half its length up, a little sunk and a little askew, the end that

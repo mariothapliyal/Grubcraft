@@ -112,7 +112,12 @@ struct Studio {
 impl Studio {
     /// None where there is no GPU.
     fn open(width: u32, height: u32) -> Option<Studio> {
-        let options = RendererOptions::default();
+        // Frames gathered over time never come out twice the same: each picture
+        // here is one frame's, to compare pixel by pixel.
+        let options = RendererOptions {
+            msaa: 1,
+            ..RendererOptions::default()
+        };
         let mut renderer = match pollster::block_on(Renderer::headless(width, height, options)) {
             Ok(renderer) => renderer,
             Err(e) => {
@@ -226,7 +231,7 @@ fn kept_meshes_draw_as_the_skinned_path_draws_them() {
     // (The moved follow the whole scene, so that their number is the same.)
     let scenes = [("all", &placed), ("moved", &moved), ("half", &half)];
 
-    for tier in [Tier::Standard, Tier::High, Tier::Ultra] {
+    for tier in [Tier::High, Tier::Ultra] {
         studio.renderer.set_quality(&Quality {
             tier,
             ..Quality::default()
@@ -247,7 +252,7 @@ fn kept_meshes_draw_as_the_skinned_path_draws_them() {
             "{tier:?}: not all from kept meshes"
         );
         // The kept shadow map is the same on every tier: once is enough.
-        if tier == Tier::Standard {
+        if tier == Tier::High {
             studio.draw(&placed, HOLDING);
             let held = studio.renderer.stats();
             assert!(
@@ -313,7 +318,7 @@ fn the_world_beside_opaque_interface_looks_the_same() {
         ..Default::default()
     };
     let cases = [
-        (Tier::Standard, 1.0, gc_render::Cinema::default()),
+        (Tier::High, 1.0, gc_render::Cinema::default()),
         (Tier::High, 0.5, shaken),
         (Tier::Ultra, 1.0, shaken),
     ];

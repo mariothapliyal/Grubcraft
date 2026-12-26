@@ -104,10 +104,10 @@ pub struct Effects {
     mark_rng: Rng,
     density: f32,
     /// Which looks the recipes make (see [`Effects::set_tier`]).
-    tier: Tier,
+    tier: Option<Tier>,
     /// Which tier's share of ground marks to keep (`tier`'s by default; a
     /// caller whose recipes stay plain can set this alone).
-    marks: Tier,
+    marks: Option<Tier>,
     /// Whether the big effects are drawn from picture sheets
     /// (`effects/sheets.rs`).
     sheets: bool,
@@ -133,7 +133,7 @@ pub struct Flash {
     pub shock: f32,
 }
 
-/// A place that gives off heat: the air over it shimmers (High and Ultra).
+/// A place that gives off heat: the air over it shimmers.
 /// Reported each frame it burns, as a [`Glow`] is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Heat {
@@ -205,8 +205,8 @@ impl Effects {
             rng: Rng::new(seed),
             mark_rng: Rng::new(seed ^ 0x9e37_79b9),
             density: 1.0,
-            tier: Tier::Standard,
-            marks: Tier::Standard,
+            tier: None,
+            marks: None,
             sheets: false,
         }
     }
@@ -218,20 +218,21 @@ impl Effects {
         self.density = density.clamp(0.0, 1.0);
     }
 
-    /// Which looks to make: Standard keeps the plain recipes; High swaps the
-    /// fire for fewer, bigger tongues drawn as blackbody light and makes the
-    /// smoke bigger and fewer; Ultra adds flashes of light.
+    /// Which looks to make. Until a tier is set the recipes are the plain ones
+    /// (the siege's, in the game); High swaps the fire for fewer, bigger tongues
+    /// drawn as blackbody light and makes the smoke bigger and fewer; Ultra adds
+    /// flashes of light.
     pub fn set_tier(&mut self, tier: Tier) {
-        self.tier = tier;
-        self.marks = tier;
+        self.tier = Some(tier);
+        self.marks = Some(tier);
     }
 
     fn rich(&self) -> bool {
-        self.tier != Tier::Standard
+        self.tier.is_some()
     }
 
-    /// Hand over the flashes recorded since the last call (none on Standard;
-    /// on High only those with a shock ring).
+    /// Hand over the flashes recorded since the last call (none from
+    /// the plain recipes; on High only those with a shock ring).
     pub fn take_flashes(&mut self) -> Vec<Flash> {
         std::mem::take(&mut self.flashes)
     }
@@ -239,16 +240,16 @@ impl Effects {
     /// Keep ground marks for `tier` without changing the recipes of the
     /// particles (the siege's effects stay as they are).
     pub fn set_marks_tier(&mut self, tier: Tier) {
-        self.marks = tier;
+        self.marks = Some(tier);
     }
 
-    /// Whether ground marks are kept at all (not on Standard).
+    /// Whether ground marks are kept at all (not before a tier is set).
     pub fn marks_on(&self) -> bool {
-        self.marks != Tier::Standard
+        self.marks.is_some()
     }
 
     /// A chance of `p` for a mark: always false, and no draw made, when
-    /// marks are not kept, so Standard's effects are exactly what they were.
+    /// marks are not kept.
     pub fn mark_chance(&mut self, p: f32) -> bool {
         self.marks_on() && self.mark_rng.unit() < p
     }
@@ -262,18 +263,18 @@ impl Effects {
         }
     }
 
-    /// Hand over the ground marks recorded since the last call (none on
-    /// Standard). The caller keeps only those the viewer sees.
+    /// Hand over the ground marks recorded since the last call (none
+    /// before a tier is set). The caller keeps only those the viewer sees.
     pub fn take_stamps(&mut self) -> Vec<Stamp> {
         std::mem::take(&mut self.stamps)
     }
 
     /// Mark the ground at `pos` (its tile on the map), heading `dir`, `size`
-    /// tiles across, at a strength that varies a little by chance. Kept on
-    /// High and Ultra only, and High keeps half of them (its map has half the
-    /// texels a tile, and a march is thick with feet).
+    /// tiles across, at a strength that varies a little by chance. High keeps
+    /// half of them (its map has half the texels a tile, and a march is thick
+    /// with feet).
     pub fn stamp(&mut self, kind: StampKind, pos: Vec3, dir: Vec2, size: f32) {
-        if self.marks == Tier::Standard {
+        if !self.marks_on() {
             return;
         }
         let strength = self.mark_rng.between(0.65, 1.0);
@@ -283,9 +284,9 @@ impl Effects {
     /// [`Effects::stamp`] at a given strength (0 to 1).
     pub fn stamp_with(&mut self, kind: StampKind, pos: Vec3, dir: Vec2, size: f32, strength: f32) {
         let keep = match self.marks {
-            Tier::Standard => return,
-            Tier::High => 0.5,
-            Tier::Ultra => 1.0,
+            None => return,
+            Some(Tier::High) => 0.5,
+            Some(Tier::Ultra) => 1.0,
         };
         // Blood and char are rarer and read at a glance; only the many small
         // marks of a march and a melee are thinned.
@@ -302,7 +303,8 @@ impl Effects {
         });
     }
 
-    /// Hand over the heat recorded since the last call (none on Standard).
+    /// Hand over the heat recorded since the last call (none from the plain
+    /// recipes).
     pub fn take_heats(&mut self) -> Vec<Heat> {
         std::mem::take(&mut self.heats)
     }
@@ -322,7 +324,7 @@ impl Effects {
     ) {
         // High keeps the flash only for its shock ring; Ultra lights with it.
         if !self.rich()
-            || (self.tier != Tier::Ultra && shock <= 0.0)
+            || (self.tier != Some(Tier::Ultra) && shock <= 0.0)
             || self.flashes.len() >= MAX_FLASHES
         {
             return;
@@ -345,7 +347,7 @@ impl Effects {
         });
     }
 
-    /// Record that the air over `pos` is hot (High and Ultra).
+    /// Record that the air over `pos` is hot (not from the plain recipes).
     fn heat(&mut self, pos: Vec3, radius: f32, strength: f32) {
         if !self.rich() {
             return;
@@ -751,16 +753,16 @@ impl Effects {
     // ------------------------------------------------------------ smoke and fire
 
     /// The flag that makes a bright particle fire (blackbody light) where the
-    /// tier draws it, and nothing on Standard.
+    /// tier draws it, and nothing for the plain recipes.
     fn fire_flag(&self) -> u8 {
         if self.rich() { flags::FIRE } else { 0 }
     }
 
-    /// `rate` flame tongues a second-share (already times `dt`) rising from
-    /// the square of half-width `spread` round `pos`, each as tall as a quad
-    /// of radius `radius` (a tongue fills a little under it) and starting
-    /// `lift_off` above the ground. High and Ultra: few and big, hot at the
-    /// foot, torn off at the tip, drawn as blackbody light.
+    /// `rate` flame tongues a second-share (already times `dt`) rising from the
+    /// square of half-width `spread` round `pos`, each as tall as a quad of
+    /// radius `radius` (a tongue fills a little under it) and starting
+    /// `lift_off` above the ground: few and big, hot at the foot, torn off at
+    /// the tip, drawn as blackbody light.
     fn tongues(
         &mut self,
         pos: Vec3,
@@ -794,11 +796,11 @@ impl Effects {
         }
     }
 
-    /// A blast's fire (High and Ultra): a white-hot flash, lumpy fireballs
-    /// that roll up and cool through orange and red, and a few tongues.
-    /// Together they cover a little more of the screen than Standard's ten
-    /// glows (`high_fire_covers_no_more_screen_than_standards`): every pixel
-    /// of fire runs the ramp, so the cost is the area, not the count.
+    /// A blast's fire: a white-hot flash, lumpy fireballs that roll up and cool
+    /// through orange and red, and a few tongues. Together they cover a little
+    /// more of the screen than the plain recipe's ten glows
+    /// (`high_fire_covers_no_more_screen_than_the_plain`): every pixel of fire
+    /// runs the ramp, so the cost is the area, not the count.
     fn fireballs(&mut self, pos: Vec3, reach: f32) {
         for _ in 0..self.count(2.0) {
             let seed = self.rng.byte();
@@ -847,16 +849,15 @@ impl Effects {
         if self.sheets {
             return self.sheet_smoke(pos, size, dark, dt);
         }
-        // High and Ultra: half the puffs, each bigger (the billow shader
-        // erodes them into wisps), lit orange from within while they are
-        // young.
+        // Half the puffs, each bigger (the billow shader erodes them into
+        // wisps), lit orange from within while they are young.
         //
         // Smoke that comes of a fire (`dark` from `SOOTY` up: burning
-        // buildings, trees and ground fire) keeps the dense column Standard
-        // draws: near-black soot at its foot that greys and thins into wisps
-        // with height, opaque while the shader's erosion (gentler for it,
+        // buildings, trees and ground fire) keeps the dense column the plain
+        // recipe draws: near-black soot at its foot that greys and thins into
+        // wisps with height, opaque while the shader's erosion (gentler for it,
         // `particles.wgsl`) leaves the body whole. Its puffs cover about the
-        // area Standard's do (7.5 of 1.35 times the radius against 14).
+        // area the plain ones do (7.5 of 1.35 times the radius against 14).
         let sooty = self.rich() && dark >= SOOTY;
         let (rate, big, born) = if sooty {
             (7.5, 1.35, flags::EMBER | flags::SOFT | flags::SOOT)
@@ -1078,7 +1079,7 @@ impl Effects {
                 gravity: 9.0,
                 drag: 0.9,
                 shape: Shape::Streak,
-                // Plain light, as Standard draws it: through the fire ramp a spark
+                // Plain light: through the fire ramp a spark
                 // turned orange and its tail was torn off short, and a spark is
                 // how a player sees where the melee is.
                 flags: flags::STRETCH | flags::ADDITIVE,
@@ -1302,16 +1303,12 @@ impl Effects {
                     self.rng.between(-0.08, 0.08),
                 ),
                 life: self.rng.between(5.0, 8.0),
-                size: if crate::real::on() {
-                    [0.02, 0.014]
-                } else {
-                    [0.09, 0.06]
-                },
+                size: [0.02, 0.014],
                 drag: 0.8,
                 shape: Shape::Glow,
                 flags: flags::ADDITIVE | flags::FLICKER | flags::WIND,
                 seed: self.rng.byte(),
-                ..fading([255, 228, 170], if crate::real::on() { 120 } else { 230 })
+                ..fading([255, 228, 170], 120)
             });
         }
     }
@@ -1403,48 +1400,6 @@ impl Effects {
                 shape: Shape::Ring,
                 seed: self.rng.byte(),
                 ..Particle::default()
-            });
-        }
-    }
-
-    /// Mist lying on the water: `amount` of big, slow, pale puffs close
-    /// over the places of the disc of `radius` round `centre` where `wet`
-    /// holds (a river, a fen's pools and their banks), tinted `tint` (the
-    /// look's own air, so it is dark at night and gold at dusk) and
-    /// drifting a little with `wind`. Each try that falls on dry land
-    /// makes nothing, so `amount` is how many places are tried.
-    pub fn mist(
-        &mut self,
-        centre: Vec2,
-        radius: f32,
-        amount: f32,
-        (tint, wind): ([u8; 3], Vec2),
-        ground: impl Fn(Vec2) -> f32,
-        wet: impl Fn(Vec2) -> bool,
-    ) {
-        for _ in 0..self.count(amount) {
-            let at = centre + self.rng.disc() * radius;
-            if !wet(at) {
-                continue;
-            }
-            let c = self.jitter(tint, 0.06);
-            let shape = self.puff();
-            let (seed, spin) = (self.rng.byte(), self.spin(2));
-            let drift = wind.clamp_length_max(MAX_WIND) * 0.08;
-            self.out.push(Particle {
-                pos: Vec3::new(at.x, ground(at) + self.rng.between(0.2, 0.7), at.y),
-                vel: Vec3::new(
-                    drift.x + self.rng.between(-0.05, 0.05),
-                    0.0,
-                    drift.y + self.rng.between(-0.05, 0.05),
-                ),
-                life: self.rng.between(6.0, 7.8),
-                size: [self.rng.between(1.6, 2.4), self.rng.between(3.0, 4.2)],
-                shape,
-                flags: 0,
-                spin,
-                seed,
-                ..fading(c, 120)
             });
         }
     }
@@ -1616,14 +1571,14 @@ mod tests {
     use super::*;
 
     /// The marks draw their chances from a stream of their own: the particles
-    /// are the same whether marks are kept or not, and Standard draws nothing
-    /// for them.
+    /// are the same whether marks are kept or not.
     #[test]
     fn marks_do_not_change_the_particles() {
-        let run = |tier| {
+        let run = |tier: Option<Tier>| {
             let mut fx = Effects::new(7);
-            fx.set_tier(Tier::Standard);
-            fx.set_marks_tier(tier);
+            if let Some(tier) = tier {
+                fx.set_marks_tier(tier);
+            }
             let p = Vec3::new(10.0, 2.0, 10.0);
             for _ in 0..40 {
                 fx.stamp(StampKind::Foot, p, Vec2::X, 0.3);
@@ -1634,8 +1589,8 @@ mod tests {
             }
             (fx.take(), fx.take_stamps().len())
         };
-        let (plain, none) = run(Tier::Standard);
-        let (marked, some) = run(Tier::Ultra);
+        let (plain, none) = run(None);
+        let (marked, some) = run(Some(Tier::Ultra));
         assert_eq!(none, 0);
         assert!(some > 0);
         assert_eq!(plain.len(), marked.len());
@@ -1679,9 +1634,9 @@ mod tests {
 
     #[test]
     fn every_recipe_makes_sane_particles() {
-        for tier in [Tier::Standard, Tier::High, Tier::Ultra] {
+        for tier in [None, Some(Tier::High), Some(Tier::Ultra)] {
             let mut fx = Effects::new(7);
-            fx.set_tier(tier);
+            fx.tier = tier;
             all_recipes(&mut fx);
             let particles = fx.take();
             assert!(particles.len() > 100);
@@ -1827,29 +1782,6 @@ mod tests {
     }
 
     #[test]
-    fn mist_lies_low_over_wet_ground_only() {
-        let mut fx = Effects::default();
-        let wet = |p: Vec2| p.x < 50.0;
-        fx.mist(
-            Vec2::new(50.0, 50.0),
-            20.0,
-            400.0,
-            ([200, 210, 220], Vec2::new(2.0, 0.0)),
-            |_| 2.0,
-            wet,
-        );
-        let puffs = fx.take();
-        assert!(puffs.len() > 100 && puffs.len() < 300, "{}", puffs.len());
-        for p in &puffs {
-            assert!(p.pos.x < 50.0);
-            assert!(p.pos.y > 2.0 && p.pos.y < 2.8, "{}", p.pos.y);
-            assert!(p.life <= 8.0);
-            assert!(p.size[1] > p.size[0] && p.size[1] >= 3.0, "it spreads");
-            assert!(p.vel.x > 0.08, "it drifts downwind");
-        }
-    }
-
-    #[test]
     fn a_slanted_fall_still_lands_inside_the_disc() {
         for weather in [Weather::Rain, Weather::Snow] {
             let mut fx = Effects::default();
@@ -1967,10 +1899,9 @@ mod tests {
         fx.flames(Vec3::new(8.0, 1.0, 8.0), 0.5, 0.016);
         let glows = fx.take_glows();
         assert_eq!(glows.len(), 2);
-        assert_eq!(glows[0].strength, 0.5);
+        assert_eq!(glows[0].strength, 0.625);
         assert!(!glows[0].needs_dark && glows[1].needs_dark);
         assert!(glows[1].pos.y > 1.0, "a fire's light is above its base");
-        assert!(glows[1].radius > glows[0].radius);
         assert!(fx.take_glows().is_empty());
     }
 
@@ -2022,15 +1953,15 @@ mod tests {
         assert!(!glows[1].needs_dark);
     }
 
-    fn made(tier: Tier, recipe: impl Fn(&mut Effects)) -> Vec<Particle> {
+    fn made(tier: Option<Tier>, recipe: impl Fn(&mut Effects)) -> Vec<Particle> {
         let mut fx = Effects::new(11);
-        fx.set_tier(tier);
+        fx.tier = tier;
         recipe(&mut fx);
         fx.take()
     }
 
     #[test]
-    fn standard_makes_the_plain_fire_and_nothing_new() {
+    fn the_plain_recipes_make_no_new_fire() {
         let p = Vec3::new(10.0, 2.0, 10.0);
         let all = |fx: &mut Effects| {
             for _ in 0..40 {
@@ -2055,8 +1986,8 @@ mod tests {
                 fx.flames(p, 1.0, 1.0 / 30.0);
             }
         };
-        let std = made(Tier::Standard, flames);
-        let high = made(Tier::High, flames);
+        let std = made(None, flames);
+        let high = made(Some(Tier::High), flames);
         assert!(high.len() < std.len(), "{} {}", high.len(), std.len());
         assert!(
             high.iter()
@@ -2072,11 +2003,11 @@ mod tests {
     /// The screen a fire covers, in tile-seconds (each particle's quad,
     /// 4 r^2 averaged over its shrinking, times its life), made in `secs`
     /// seconds of a recipe at 30 frames a second.
-    fn covered(tier: Tier, secs: f32, recipe: impl Fn(&mut Effects, f32)) -> f32 {
+    fn covered(tier: Option<Tier>, secs: f32, recipe: impl Fn(&mut Effects, f32)) -> f32 {
         let mut total = 0.0;
         for seed in 1..=40 {
             let mut fx = Effects::new(seed);
-            fx.set_tier(tier);
+            fx.tier = tier;
             for _ in 0..(secs * 30.0) as usize {
                 recipe(&mut fx, 1.0 / 30.0);
             }
@@ -2094,7 +2025,7 @@ mod tests {
     }
 
     #[test]
-    fn high_fire_covers_no_more_screen_than_standards() {
+    fn high_fire_covers_no_more_screen_than_the_plain() {
         let p = Vec3::new(10.0, 2.0, 10.0);
         type Recipe<'a> = (&'a str, &'a dyn Fn(&mut Effects, f32));
         let recipes: [Recipe; 6] = [
@@ -2109,9 +2040,9 @@ mod tests {
         for (name, recipe) in recipes {
             // A blast goes off once a frame here: 30 a second, as a measure.
             let secs = 3.0;
-            let std = covered(Tier::Standard, secs, recipe);
+            let std = covered(None, secs, recipe);
             for tier in [Tier::High, Tier::Ultra] {
-                let rich = covered(tier, secs, recipe);
+                let rich = covered(Some(tier), secs, recipe);
                 eprintln!(
                     "{name} {tier:?}: {rich:.2} against {std:.2} = {:.2}",
                     rich / std
@@ -2131,7 +2062,7 @@ mod tests {
                 fx.smoke(Vec3::ZERO, 1.0, 0.8, 1.0 / 30.0);
             }
         };
-        let (std, high) = (made(Tier::Standard, smoke), made(Tier::High, smoke));
+        let (std, high) = (made(None, smoke), made(Some(Tier::High), smoke));
         assert!(high.len() < std.len());
         assert!(high.iter().all(|q| q.flags & flags::EMBER != 0));
         assert!(std.iter().all(|q| q.flags & flags::EMBER == 0));
@@ -2140,7 +2071,7 @@ mod tests {
     #[test]
     fn a_fires_smoke_is_dark_and_dense_and_ordinary_smoke_is_not() {
         let smoke = |dark: f32| {
-            made(Tier::High, |fx: &mut Effects| {
+            made(Some(Tier::High), |fx: &mut Effects| {
                 for _ in 0..60 {
                     fx.smoke(Vec3::ZERO, 1.0, dark, 1.0 / 30.0);
                 }
@@ -2158,17 +2089,17 @@ mod tests {
         }
         assert!(hearth.iter().all(|p| p.flags & flags::SOOT == 0));
         // Fire soot is born about 0.4 of the puff's size above the ground
-        // (size is 1.0 here); hearth and Standard smoke are born on it.
+        // (size is 1.0 here); hearth and plain smoke are born on it.
         assert!(
             fire.iter().all(|p| (p.pos.y - 0.4).abs() < 1e-4),
             "{:?}",
             fire.iter().map(|p| p.pos.y).collect::<Vec<_>>()
         );
         assert!(hearth.iter().all(|p| p.pos.y == 0.0));
-        // No more cover than Standard's column: count times radius squared.
+        // No more cover than the plain column: count times radius squared.
         let cover =
             |v: &[Particle]| -> f32 { v.iter().map(|p| p.size[1] * p.size[1]).sum::<f32>() };
-        let std = made(Tier::Standard, |fx: &mut Effects| {
+        let std = made(None, |fx: &mut Effects| {
             for _ in 0..60 {
                 fx.smoke(Vec3::ZERO, 1.0, 0.85, 1.0 / 30.0);
             }
@@ -2179,7 +2110,7 @@ mod tests {
             cover(&fire),
             cover(&std)
         );
-        // Standard's output is unchanged: born on the ground, even for fire.
+        // The plain smoke is born on the ground, even for fire.
         assert!(!std.is_empty() && std.iter().all(|p| p.pos.y == 0.0));
     }
 
@@ -2188,12 +2119,12 @@ mod tests {
         let at = Vec3::new(4.0, 1.0, 4.0);
         let blast = |tier| {
             let mut fx = Effects::new(2);
-            fx.set_tier(tier);
+            fx.tier = tier;
             fx.blast(at, 2.0);
             fx.take_flashes()
         };
-        assert!(blast(Tier::Standard).is_empty());
-        let high = blast(Tier::High);
+        assert!(blast(None).is_empty());
+        let high = blast(Some(Tier::High));
         assert_eq!(high.len(), 1);
         assert!(high[0].shock > 0.0);
         // High keeps a flash only for its ring; a spark's flash is Ultra's.

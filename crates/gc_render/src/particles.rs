@@ -49,18 +49,16 @@ pub mod flags {
     pub const WIND: u8 = 16;
     /// Flicker in brightness.
     pub const FLICKER: u8 = 32;
-    /// Fire (High and Ultra): the colour's green is how hot it is, and the
-    /// shader maps heat through a blackbody ramp to HDR light, with a sooty
-    /// edge. Set with `ADDITIVE`, so that Standard, which does not know the
-    /// ramp, draws the same particle as the plain orange glow it always did.
+    /// Fire: the colour's green is how hot it is, and the shader maps heat
+    /// through a blackbody ramp to HDR light, with a sooty edge. Set with
+    /// `ADDITIVE`.
     pub const FIRE: u8 = 64;
-    /// Smoke born in a fire (High and Ultra): lit orange from within while
-    /// it is young.
+    /// Smoke born in a fire: lit orange from within while it is young.
     pub const EMBER: u8 = 128;
-    /// Fire smoke (High and Ultra), set with `EMBER` on a particle that is
-    /// not `ADDITIVE`: the same bit as `FIRE`, which only means fire where
-    /// the particle adds light. The shader keeps its body dense and dark and
-    /// erodes it later, into wisps at the top of the column.
+    /// Fire smoke, set with `EMBER` on a particle that is not `ADDITIVE`: the
+    /// same bit as `FIRE`, which only means fire where the particle adds light.
+    /// The shader keeps its body dense and dark and erodes it later, into wisps
+    /// at the top of the column.
     pub const SOOT: u8 = FIRE;
 }
 
@@ -81,13 +79,12 @@ pub enum Shape {
     Shard,
     /// A thin ring: shock rings.
     Ring,
-    /// Flame tongues, foot down (High and Ultra only; Standard has no
-    /// picture for them).
+    /// Flame tongues, foot down.
     Tongue0,
     Tongue1,
     Tongue2,
     Tongue3,
-    /// A lumpy fireball (High and Ultra only).
+    /// A lumpy fireball.
     Fireball0,
     Fireball1,
     /// The battle effects' animated picture sheets, in the order of
@@ -127,19 +124,8 @@ impl Shape {
         Shape::Tongue3,
     ];
     pub const FIREBALLS: [Shape; 2] = [Shape::Fireball0, Shape::Fireball1];
-    /// The pictures of the Standard atlas, in order.
-    pub(crate) const STANDARD: [Shape; 8] = [
-        Shape::PuffA,
-        Shape::PuffB,
-        Shape::PuffC,
-        Shape::PuffD,
-        Shape::Glow,
-        Shape::Streak,
-        Shape::Shard,
-        Shape::Ring,
-    ];
-    /// Every picture of the Standard atlas, in atlas order.
-    const ALL: [Shape; 8] = [
+    /// The pictures [`density`] draws, in the atlas's order.
+    pub(crate) const PLAIN: [Shape; 8] = [
         Shape::PuffA,
         Shape::PuffB,
         Shape::PuffC,
@@ -296,14 +282,6 @@ impl Ring {
 
 // ---------------------------------------------------------------- atlas
 
-/// Texels on a side of one picture of the atlas, and how many pictures lie
-/// across and down.
-const CELL: usize = 128;
-const CELLS: [usize; 2] = [4, 2];
-/// Mip levels; the pictures fade to nothing before their edges, so the
-/// coarser levels do not bleed into the neighbours.
-const MIPS: usize = 4;
-
 pub(crate) fn hash(x: i32, y: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x27d4_eb2d) ^ (y as u32).wrapping_mul(0x1656_67b1);
     h ^= seed.wrapping_mul(0x9e37_79b9);
@@ -380,7 +358,7 @@ pub(crate) fn density(shape: Shape, x: f32, y: f32) -> f32 {
             let wobble = 0.6 + 0.4 * fbm(y.atan2(x) * 1.9 + 4.0, 2.0, 77);
             (-d * d).exp() * wobble
         }
-        // The High and Ultra atlas draws these itself (`particle_atlas.rs`).
+        // The atlas draws these itself (`particle_atlas.rs`).
         _ => 0.0,
     };
     let edge = if matches!(shape, Shape::Streak) {
@@ -392,108 +370,46 @@ pub(crate) fn density(shape: Shape, x: f32, y: f32) -> f32 {
     (value * edge).clamp(0.0, 1.0)
 }
 
-/// The atlas as mip levels of single-channel texels, finest first, with
-/// each level's width and height.
-pub(crate) fn atlas() -> Vec<(u32, u32, Vec<u8>)> {
-    let (w, h) = (CELL * CELLS[0], CELL * CELLS[1]);
-    let mut level = vec![0u8; w * h];
-    for (i, &shape) in Shape::ALL.iter().enumerate() {
-        let (ox, oy) = ((i % CELLS[0]) * CELL, (i / CELLS[0]) * CELL);
-        for ty in 0..CELL {
-            for tx in 0..CELL {
-                let x = (tx as f32 + 0.5) / CELL as f32 * 2.0 - 1.0;
-                let y = (ty as f32 + 0.5) / CELL as f32 * 2.0 - 1.0;
-                level[(oy + ty) * w + ox + tx] = (density(shape, x, y) * 255.0 + 0.5) as u8;
-            }
-        }
-    }
-    let mut levels = vec![(w as u32, h as u32, level)];
-    for _ in 1..MIPS {
-        let (pw, ph, prev) = levels.last().expect("a first level");
-        let (nw, nh) = (*pw as usize / 2, *ph as usize / 2);
-        let mut next = vec![0u8; nw * nh];
-        for y in 0..nh {
-            for x in 0..nw {
-                let at = |dx: usize, dy: usize| {
-                    u32::from(prev[(2 * y + dy) * *pw as usize + 2 * x + dx])
-                };
-                next[y * nw + x] = ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8;
-            }
-        }
-        levels.push((nw as u32, nh as u32, next));
-    }
-    levels
-}
-
 // ---------------------------------------------------------------- GPU
 
-/// The particle shader: the shared world part followed by the particles, on
-/// the Standard world shader (`high` false) or on the High and Ultra one. The
-/// particles' own text has its High and Ultra looks in `//#if high` parts
-/// (`variant.rs`), so the Standard text stays what it was.
-pub(crate) fn shader_source_for(high: bool) -> String {
-    let (columns, rows) = if high {
-        (particle_atlas::CELLS[0], particle_atlas::CELLS[1])
-    } else {
-        (CELLS[0], CELLS[1])
-    };
-    let high_flags = if high {
-        format!(
-            "const FX_FIRE: u32 = {}u;\nconst FX_EMBER: u32 = {}u;\n",
-            flags::FIRE,
-            flags::EMBER
-        )
-    } else {
-        String::new()
-    };
+/// The particle shader: the shared world part followed by the particles.
+pub(crate) fn shader_source() -> String {
+    let [columns, rows] = particle_atlas::CELLS;
     format!(
         "{}\nconst FX_STRETCH: u32 = {}u;\nconst FX_ADDITIVE: u32 = {}u;\nconst FX_GROUND: u32 = {}u;\n\
          const FX_SOFT: u32 = {}u;\nconst FX_WIND: u32 = {}u;\nconst FX_FLICKER: u32 = {}u;\n\
-         const FX_COLUMNS: u32 = {}u;\nconst FX_ROWS: u32 = {}u;\n{}{}",
-        crate::rock::world_source_for(high),
+         const FX_FIRE: u32 = {}u;\nconst FX_EMBER: u32 = {}u;\n\
+         const FX_COLUMNS: u32 = {columns}u;\nconst FX_ROWS: u32 = {rows}u;\n{}",
+        crate::rock::world_source(),
         flags::STRETCH,
         flags::ADDITIVE,
         flags::GROUND,
         flags::SOFT,
         flags::WIND,
         flags::FLICKER,
-        columns,
-        rows,
-        high_flags,
-        crate::variant::select(include_str!("shaders/particles.wgsl"), high)
+        flags::FIRE,
+        flags::EMBER,
+        include_str!("shaders/particles.wgsl")
     )
 }
 
 pub(crate) struct ParticlesGpu {
     pipeline: wgpu::RenderPipeline,
-    /// What the pipeline is made with, for the one made from the other
-    /// shader text (`other_pipeline`).
-    layout: wgpu::PipelineLayout,
     instances: wgpu::Buffer,
-    atlas_group: wgpu::BindGroup,
-    atlas_bytes: u64,
     /// What the atlas groups are made with.
     atlas_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    /// The RGBA atlas of High and Ultra (`particle_atlas.rs`): made when the
-    /// tier first is High, at 128 texels a picture, and replaced by the 256
-    /// texel one when Ultra's is built (on a worker thread).
-    rich: Option<RichAtlas>,
+    /// The pictures (`particle_atlas.rs`), at 128 texels each until the 256
+    /// texel ones are built for Ultra (on a worker thread).
+    atlas: Atlas,
     /// Ultra's atlas on its way from the worker thread.
     ultra_job: Option<mpsc::Receiver<Vec<AtlasLevel>>>,
     ultra_made: bool,
     /// Whether the last tier asked for was Ultra (a finer atlas that arrives
     /// after the tier has fallen is not used).
     ultra_wanted: bool,
-    /// Whether the last tier asked for drew with the High and Ultra text.
-    was_rich: bool,
-    /// The effects clock at the last flush, and when the last fire particle
-    /// written to the ring is certainly dead. `flags::FIRE` is also the soot
-    /// bit (`flags::SOOT`), so this covers the soot of a fire's smoke, which
-    /// Standard's text draws as plain smoke but which lives as long as the
-    /// smoke does.
+    /// The effects clock at the last flush.
     clock: f32,
-    fire_dies: f32,
     ring: Ring,
     /// Particles spawned since the last frame, waiting to be written.
     pending: Vec<ParticleInstance>,
@@ -509,23 +425,20 @@ pub(crate) struct ParticlesGpu {
 /// One mip of an atlas: width, height and texels.
 type AtlasLevel = (u32, u32, Vec<u8>);
 
-/// The atlas of High and Ultra as the GPU has it.
-struct RichAtlas {
+/// An atlas as the GPU has it.
+struct Atlas {
     group: wgpu::BindGroup,
     bytes: u64,
 }
 
-/// A texture of mip `levels` of `texel` bytes each, written and bound with
-/// `sampler`: the bind group and the bytes it holds.
-fn atlas_group(
+/// `levels` on the GPU, bound with `sampler`.
+fn upload(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
-    levels: &[(u32, u32, Vec<u8>)],
-    format: wgpu::TextureFormat,
-    texel: u32,
-) -> (wgpu::BindGroup, u64) {
+    levels: &[AtlasLevel],
+) -> Atlas {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("particle atlas"),
         size: wgpu::Extent3d {
@@ -536,7 +449,7 @@ fn atlas_group(
         mip_level_count: levels.len() as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format,
+        format: wgpu::TextureFormat::Rgba8Unorm,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
@@ -553,7 +466,7 @@ fn atlas_group(
             texels,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(*w * texel),
+                bytes_per_row: Some(*w * 4),
                 rows_per_image: Some(*h),
             },
             wgpu::Extent3d {
@@ -579,7 +492,7 @@ fn atlas_group(
             },
         ],
     });
-    (group, bytes)
+    Atlas { group, bytes }
 }
 
 /// What the clouds and lights leave in the drawn image's alpha, which is 1
@@ -592,15 +505,12 @@ const MARKS: wgpu::BlendComponent = wgpu::BlendComponent {
     operation: wgpu::BlendOperation::Add,
 };
 
-/// The particle pipeline made from the Standard world shader (`high` false)
-/// or from the High and Ultra one.
 fn pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     hdr: crate::Hdr,
-    high: bool,
 ) -> wgpu::RenderPipeline {
-    let shader = crate::shader::module(device, "particles.wgsl", shader_source_for(high));
+    let shader = crate::shader::module(device, "particles.wgsl", shader_source());
     let instance_layout = wgpu::VertexBufferLayout {
         array_stride: size_of::<ParticleInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
@@ -661,9 +571,7 @@ pub(crate) fn make(
     queue: &wgpu::Queue,
     world_layout: &wgpu::BindGroupLayout,
     hdr: crate::Hdr,
-    high: bool,
 ) -> ParticlesGpu {
-    let levels = atlas();
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("particle atlas"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -694,52 +602,40 @@ pub(crate) fn make(
             },
         ],
     });
-    let (atlas_group, atlas_bytes) = atlas_group(
+    let atlas = upload(
         device,
         queue,
         &atlas_layout,
         &sampler,
-        &levels,
-        wgpu::TextureFormat::R8Unorm,
-        1,
+        &particle_atlas::atlas(particle_atlas::HIGH_CELL),
     );
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("particles"),
         bind_group_layouts: &[Some(world_layout), Some(&atlas_layout)],
         immediate_size: 0,
     });
-    let pipeline = pipeline(device, &layout, hdr, high);
-    let mut gpu = ParticlesGpu {
-        pipeline,
-        layout,
+    ParticlesGpu {
+        pipeline: pipeline(device, &layout, hdr),
         instances: device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("particles"),
             size: (MAX_PARTICLES * size_of::<ParticleInstance>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }),
-        atlas_group,
-        atlas_bytes,
         atlas_layout,
         sampler,
-        rich: None,
+        atlas,
         ultra_job: None,
         ultra_made: false,
         ultra_wanted: false,
-        was_rich: false,
         clock: 0.0,
-        fire_dies: 0.0,
         ring: Ring::default(),
         pending: Vec::new(),
         battle: BattleFx::default(),
         spells: spells::Spells::default(),
         world_layout: world_layout.clone(),
         hdr,
-    };
-    if high {
-        gpu.prepare(device, queue, crate::Tier::High);
     }
-    gpu
 }
 
 /// Trim a flood of queued particles to what the ring holds, the newest.
@@ -749,49 +645,24 @@ fn keep_newest(pending: &mut Vec<ParticleInstance>) {
 }
 
 impl ParticlesGpu {
-    /// The fixed ring buffer plus the atlases, for the static GPU memory total.
+    /// The fixed ring buffer, for the static GPU memory total.
     pub fn fixed_bytes(&self) -> u64 {
-        self.instances.size() + self.atlas_bytes
+        self.instances.size()
     }
 
-    /// The RGBA atlas of High and Ultra as it is now (0 until it is made; it
-    /// is made, and swapped for Ultra's finer one, after the renderer is).
-    pub fn rich_bytes(&self) -> u64 {
-        self.rich.as_ref().map_or(0, |r| r.bytes) + self.battle.bytes()
+    /// The pictures as they are now: the atlas (swapped for Ultra's finer one
+    /// once it is built) and the battle effects' sheets.
+    pub fn picture_bytes(&self) -> u64 {
+        self.atlas.bytes + self.battle.bytes()
     }
 
-    /// Have the atlas the tier draws from: High and Ultra's RGBA one, made
-    /// at the first need (about 50 ms in a release build on the main thread, once;
-    /// measured on one machine), and for Ultra the finer one,
-    /// built on a worker thread and swapped in when it is ready
-    /// ([`ParticlesGpu::flush`]), so the pictures never wait on it.
+    /// Get ready to draw at `tier`: Ultra's finer atlas is built on a worker
+    /// thread and swapped in when it is ready ([`ParticlesGpu::flush`]), so the
+    /// pictures never wait on it.
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tier: crate::Tier) {
         self.ultra_wanted = tier == crate::Tier::Ultra;
         self.battle.prepare(device, queue, self.hdr, tier);
-        self.spells
-            .prepare(device, &self.world_layout, self.hdr, tier);
-        let rich = tier != crate::Tier::Standard;
-        if self.was_rich && !rich && self.fire_dies > self.clock {
-            // Standard's text has no flame pictures: a tongue or fireball
-            // still flying would be drawn as a flat blob. The soot of a
-            // fire's smoke shares the FIRE bit, so it is counted here too
-            // and goes with them (Standard would draw it as an opaque
-            // charcoal puff). The governor brings the tier down only when
-            // frames are already slow, so the particles of the moment go
-            // with it.
-            self.clear();
-        }
-        self.was_rich = rich;
-        if !rich {
-            return;
-        }
-        if self.rich.is_none() {
-            self.upload_rich(
-                device,
-                queue,
-                &particle_atlas::atlas(particle_atlas::HIGH_CELL),
-            );
-        }
+        self.spells.prepare(device, &self.world_layout, self.hdr);
         if tier == crate::Tier::Ultra && !self.ultra_made && self.ultra_job.is_none() {
             let (tx, rx) = mpsc::channel();
             let started = std::thread::Builder::new()
@@ -807,24 +678,6 @@ impl ParticlesGpu {
         }
     }
 
-    fn upload_rich(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        levels: &[(u32, u32, Vec<u8>)],
-    ) {
-        let (group, bytes) = atlas_group(
-            device,
-            queue,
-            &self.atlas_layout,
-            &self.sampler,
-            levels,
-            wgpu::TextureFormat::Rgba8Unorm,
-            4,
-        );
-        self.rich = Some(RichAtlas { group, bytes });
-    }
-
     /// Swap in Ultra's finer atlas when the worker thread has built it.
     fn poll_ultra(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let Some(rx) = &self.ultra_job else { return };
@@ -835,7 +688,7 @@ impl ParticlesGpu {
                 // Ultra is next asked for.
                 self.ultra_made = self.ultra_wanted;
                 if self.ultra_wanted {
-                    self.upload_rich(device, queue, &levels);
+                    self.atlas = upload(device, queue, &self.atlas_layout, &self.sampler, &levels);
                 }
             }
             Err(mpsc::TryRecvError::Empty) => {}
@@ -866,13 +719,13 @@ impl ParticlesGpu {
         self.battle.clear();
     }
 
-    /// How to read the battle effects' picture sheets, for High and Ultra.
+    /// Take the pack of the battle effects' picture sheets.
     pub fn set_sheets(
         &mut self,
         device: &wgpu::Device,
-        read: battle_fx::ReadSheets,
+        pack: battle_fx::SheetPack,
     ) -> Result<(), String> {
-        self.battle.set_pack(device, &self.world_layout, read)
+        self.battle.set_pack(device, &self.world_layout, pack)
     }
 
     pub fn sheets_ready(&self) -> bool {
@@ -904,9 +757,6 @@ impl ParticlesGpu {
                 .fold(0.0, f32::max);
         for p in &mut self.pending {
             p.start += now;
-            if p.meta[1] & flags::FIRE != 0 {
-                self.fire_dies = self.fire_dies.max(p.start + p.life);
-            }
         }
         let mut done = 0;
         for (first, count) in self.ring.push(self.pending.len(), dies) {
@@ -923,28 +773,9 @@ impl ParticlesGpu {
         self.pending.clear();
     }
 
-    /// The pipeline made from the world shader's other text: `high` is the
-    /// text it is made from (the one in `pipeline` is the first tier's).
-    pub fn other_pipeline(
-        &self,
-        device: &wgpu::Device,
-        hdr: crate::Hdr,
-        high: bool,
-    ) -> wgpu::RenderPipeline {
-        pipeline(device, &self.layout, hdr, high)
-    }
-
     /// Draw the slots that may still hold a live particle (the shader skips
-    /// the dead among them) into the world pass, with `other` (the pipeline
-    /// of the other shader text) where the tier wants it. Returns the draw
-    /// calls. `rich` is whether the pipeline in use is made from the High and
-    /// Ultra text, which reads the RGBA atlas.
-    pub fn draw(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        other: Option<&wgpu::RenderPipeline>,
-        rich: bool,
-    ) -> u32 {
+    /// the dead among them) into the world pass. Returns the draw calls.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> u32 {
         // The clouds before the sparks and embers among them, which are small
         // and bright and show through; under both, the spells' shapes.
         let clouds = self.spells.draw(pass) + self.battle.draw(pass);
@@ -952,12 +783,8 @@ impl ParticlesGpu {
         if runs[0].1 == 0 {
             return clouds;
         }
-        pass.set_pipeline(other.unwrap_or(&self.pipeline));
-        let group = match (&self.rich, rich) {
-            (Some(r), true) => &r.group,
-            _ => &self.atlas_group,
-        };
-        pass.set_bind_group(1, group, &[]);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(1, &self.atlas.group, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
         let mut calls = clouds;
         for (first, end) in runs.into_iter().filter(|&(first, end)| end > first) {
@@ -1024,43 +851,8 @@ mod tests {
     }
 
     #[test]
-    fn every_picture_fades_to_nothing_before_its_border() {
-        let (w, h, texels) = &atlas()[0];
-        let (w, h) = (*w as usize, *h as usize);
-        assert_eq!((w, h), (CELL * CELLS[0], CELL * CELLS[1]));
-        for cell in 0..CELLS[0] * CELLS[1] {
-            let (ox, oy) = ((cell % CELLS[0]) * CELL, (cell / CELLS[0]) * CELL);
-            let mut edge = 0;
-            let mut centre = 0;
-            for i in 0..CELL {
-                for (x, y) in [(i, 0), (i, CELL - 1), (0, i), (CELL - 1, i)] {
-                    edge = edge.max(texels[(oy + y) * w + ox + x]);
-                }
-            }
-            for y in CELL / 4..CELL * 3 / 4 {
-                for x in CELL / 4..CELL * 3 / 4 {
-                    centre = centre.max(texels[(oy + y) * w + ox + x]);
-                }
-            }
-            assert_eq!(edge, 0, "picture {cell} reaches its border");
-            assert!(centre > 100, "picture {cell} is empty at its centre");
-        }
-    }
-
-    #[test]
-    fn the_atlas_has_its_mips() {
-        let levels = atlas();
-        assert_eq!(levels.len(), MIPS);
-        for pair in levels.windows(2) {
-            assert_eq!((pair[1].0, pair[1].1), (pair[0].0 / 2, pair[0].1 / 2));
-        }
-        let bytes: usize = levels.iter().map(|l| l.2.len()).sum();
-        assert!(bytes < 200_000, "the atlas is {bytes} bytes");
-    }
-
-    #[test]
     fn the_particle_shader_has_its_entry_points() {
-        let source = shader_source_for(true);
+        let source = shader_source();
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         let names: Vec<&str> = module

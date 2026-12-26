@@ -1,5 +1,5 @@
 // The hero abilities' and faction powers' shapes (`particles/spells.rs`, which
-// says what each is). Appended to the High and Ultra world shader, so it shares
+// says what each is). Appended to the world shader, so it shares
 // `Globals`, the ground's height, the fog of war and the air.
 //
 // Every pattern is worked out from its place in the shape: no textures. A
@@ -275,7 +275,6 @@ fn sp_sigil(in: SigilOut, px: f32) -> Paint {
         // Characters between the two circles.
         let n = 14.0;
         let slot = sweep * n;
-        let mid = (floor(slot) + 0.5) / n;
         let local = vec2<f32>((fract(slot) - 0.5) * TURN * 0.86 / n, u - 0.862) / 0.17;
         ink += sp_line(sp_glyph(local.xy, floor(slot) + seed), 0.07, pu / 0.17) * step(abs(local.x), 0.75);
         ink *= on;

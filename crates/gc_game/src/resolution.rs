@@ -20,7 +20,7 @@
 
 use std::sync::OnceLock;
 
-use gc_render::{Quality, Renderer, Spend, Tier};
+use gc_render::{Quality, Spend, Tier};
 use gc_ui::settings::GraphicsPreset;
 
 /// Frames measured before each decision (about half a second at 60 fps).
@@ -43,25 +43,18 @@ pub struct Aim {
 /// What `preset` asks for; `None` for a fixed full resolution (High and
 /// Ultra).
 pub fn aim(preset: GraphicsPreset) -> Option<Aim> {
-    // The realistic look draws these two at about half size already, and the
-    // renderer no smaller than two fifths.
-    let floor = |painted, realistic| {
-        if Renderer::realistic() {
-            realistic
-        } else {
-            painted
-        }
-    };
+    // (These two are drawn at about half size already, and the renderer draws
+    // no smaller than two fifths.)
     match preset {
         GraphicsPreset::High | GraphicsPreset::Ultra => None,
         // Lower only when the frames fall behind.
         GraphicsPreset::Balanced => Some(Aim {
-            floor: floor(0.7, 0.75),
+            floor: 0.75,
             busy: 0.85,
         }),
         // Keep the GPU half idle, for the battery's sake and a cooler laptop.
         GraphicsPreset::Battery => Some(Aim {
-            floor: floor(0.5, 0.8),
+            floor: 0.8,
             busy: 0.5,
         }),
     }
@@ -181,15 +174,15 @@ mod tests {
 
 /// What the governor can take away, in the order it does: Ultra's heaviest
 /// extras first (the renderer's `SHED_ORDER`), then the Ultra tier itself
-/// (down to High's looks), and for High the looks above Balanced's.
+/// (down to High's looks), and for High what it has above Balanced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Held {
     /// This many of Ultra's extras are off (`gc_render::SHED_ORDER`).
     Extras(u8),
-    /// Ultra's tier is off: High's looks, with Ultra's ground textures gone.
+    /// Ultra's tier is off: High's looks.
     High,
-    /// High's tier is off: Balanced's picture.
-    Standard,
+    /// High's extras are off: Balanced's picture.
+    Balanced,
 }
 
 /// Windows over the target, in a row, before a look is shed (a second and a
@@ -284,7 +277,7 @@ impl Governor {
             (_, 0) => None,
             (GraphicsPreset::Ultra, l) if l > gc_render::SHED_STEPS => Some(Held::High),
             (GraphicsPreset::Ultra, l) => Some(Held::Extras(l)),
-            (GraphicsPreset::High, _) => Some(Held::Standard),
+            (GraphicsPreset::High, _) => Some(Held::Balanced),
             _ => None,
         }
     }
@@ -364,7 +357,7 @@ impl Governor {
     }
 }
 
-/// What each preset spends on the realistic look, lightest first.
+/// What each preset spends on the look, lightest first.
 const BATTERY: Spend = Spend {
     size: 50,
     blades: 0,
@@ -393,16 +386,7 @@ const HIGH: Spend = Spend {
 /// for the ones High also has, the ground's marks), so a look shed four steps
 /// earlier does not come back at the most overloaded step.
 pub fn drawn(preset: GraphicsPreset, level: u8) -> Quality {
-    let at = |level| {
-        if let Some(trial) = trial() {
-            trial
-        } else if Renderer::realistic() {
-            realistic(preset, level)
-        } else {
-            let (tier, shed) = painted(preset, level);
-            (tier, shed, Spend::default())
-        }
-    };
+    let at = |level| trial().unwrap_or_else(|| rung(preset, level));
     let (tier, shed, spend) = at(level);
     Quality {
         tier,
@@ -418,7 +402,6 @@ pub fn drawn(preset: GraphicsPreset, level: u8) -> Quality {
 /// this follows the preset the game starts at.
 pub fn halve_maps(preset: GraphicsPreset) -> u8 {
     match preset {
-        _ if !Renderer::realistic() => 0,
         GraphicsPreset::Battery => 2,
         GraphicsPreset::Balanced => 1,
         GraphicsPreset::High | GraphicsPreset::Ultra => 0,
@@ -447,9 +430,9 @@ fn trial() -> Option<(Tier, u8, Spend)> {
     })
 }
 
-/// The realistic look is one look at every preset: none falls to Standard's
-/// text, which has only the painted one.
-fn realistic(preset: GraphicsPreset, level: u8) -> (Tier, u8, Spend) {
+/// What `preset` draws at the governor's `level`: one look at every rung,
+/// less of it lower down.
+fn rung(preset: GraphicsPreset, level: u8) -> (Tier, u8, Spend) {
     match (preset, level) {
         (GraphicsPreset::Ultra, l) if l <= gc_render::SHED_STEPS => {
             (Tier::Ultra, l, Spend::default())
@@ -460,17 +443,6 @@ fn realistic(preset: GraphicsPreset, level: u8) -> (Tier, u8, Spend) {
             (Tier::High, gc_render::SHED_FLUTTER_AT, BALANCED)
         }
         (GraphicsPreset::Battery, _) => (Tier::High, gc_render::SHED_STEPS, BATTERY),
-    }
-}
-
-fn painted(preset: GraphicsPreset, level: u8) -> (Tier, u8) {
-    match (preset, level) {
-        (GraphicsPreset::Ultra, l) if l > gc_render::SHED_STEPS => {
-            (Tier::High, gc_render::SHED_STEPS)
-        }
-        (GraphicsPreset::Ultra, l) => (Tier::Ultra, l),
-        (GraphicsPreset::High, 0) => (Tier::High, 0),
-        _ => (Tier::Standard, 0),
     }
 }
 
@@ -499,7 +471,7 @@ pub fn held_line(preset: GraphicsPreset, held: Held, stays_off: bool) -> String 
         Held::High => {
             format!("Ultra has eased down to High's looks to hold the frame rate; {later}.")
         }
-        Held::Standard => {
+        Held::Balanced => {
             format!("High has eased down to Balanced's looks to hold the frame rate; {later}.")
         }
     }
@@ -554,16 +526,20 @@ mod capability_tests {
     #[test]
     fn what_is_drawn_follows_the_ladder() {
         use gc_render::Tier;
-        assert_eq!(painted(GraphicsPreset::Ultra, 0), (Tier::Ultra, 0));
-        assert_eq!(painted(GraphicsPreset::Ultra, 3), (Tier::Ultra, 3));
+        let at = |preset, level| {
+            let (tier, shed, _) = rung(preset, level);
+            (tier, shed)
+        };
+        assert_eq!(at(GraphicsPreset::Ultra, 0), (Tier::Ultra, 0));
+        assert_eq!(at(GraphicsPreset::Ultra, 3), (Tier::Ultra, 3));
         assert_eq!(
-            painted(GraphicsPreset::Ultra, gc_render::SHED_STEPS + 1),
+            at(GraphicsPreset::Ultra, gc_render::SHED_STEPS + 1),
             (Tier::High, gc_render::SHED_STEPS)
         );
         // Ground marks are shed at their step and stay off down the ladder,
         // High's looks included, and a High preset keeps them.
         for level in 0..=gc_render::SHED_STEPS + 1 {
-            let (tier, shed) = painted(GraphicsPreset::Ultra, level);
+            let (tier, shed, _) = rung(GraphicsPreset::Ultra, level);
             let marks = gc_render::Quality {
                 tier,
                 clarity: false,
@@ -577,7 +553,7 @@ mod capability_tests {
                 "level {level}"
             );
         }
-        let (tier, shed) = painted(GraphicsPreset::High, 0);
+        let (tier, shed, _) = rung(GraphicsPreset::High, 0);
         assert!(
             gc_render::Quality {
                 tier,
@@ -588,13 +564,14 @@ mod capability_tests {
             .trample_gate()
                 > 0.0
         );
-        assert_eq!(painted(GraphicsPreset::High, 0), (Tier::High, 0));
-        assert_eq!(painted(GraphicsPreset::High, 1), (Tier::Standard, 0));
-        assert_eq!(painted(GraphicsPreset::Balanced, 4), (Tier::Standard, 0));
+        assert_eq!(at(GraphicsPreset::High, 0), (Tier::High, 0));
+        for (preset, level) in [(GraphicsPreset::High, 1), (GraphicsPreset::Balanced, 4)] {
+            assert_eq!(at(preset, level), (Tier::High, gc_render::SHED_FLUTTER_AT));
+        }
     }
 
     #[test]
-    fn a_lighter_preset_of_the_realistic_look_never_costs_more() {
+    fn a_lighter_preset_never_costs_more() {
         use gc_render::Tier;
         // Every rung from Ultra untouched down to Battery, the governor's
         // included.
@@ -605,7 +582,7 @@ mod capability_tests {
                 (GraphicsPreset::Balanced, 0),
                 (GraphicsPreset::Battery, 0),
             ])
-            .map(|(p, l)| realistic(p, l))
+            .map(|(p, l)| rung(p, l))
             .collect();
         for w in rungs.windows(2) {
             let ((ta, _, a), (tb, _, b)) = (w[0], w[1]);
@@ -619,9 +596,7 @@ mod capability_tests {
                 "{w:?}"
             );
         }
-        // None falls to Standard, which has only the painted look, and Ultra
-        // is what it was before there was a spend.
-        assert!(rungs.iter().all(|r| r.0 >= Tier::High));
+        // Ultra is what it was before there was a spend.
         assert_eq!(rungs[0], (Tier::Ultra, 0, Spend::default()));
     }
 
@@ -632,7 +607,7 @@ mod capability_tests {
         // count: step n is off from a shed of n.
         let on = |shed: u8, at: u8| shed < at;
         for level in 0..=gc_render::SHED_STEPS + 1 {
-            let (tier, shed) = painted(GraphicsPreset::Ultra, level);
+            let (tier, shed, _) = rung(GraphicsPreset::Ultra, level);
             let q = Quality {
                 tier,
                 clarity: false,
@@ -647,7 +622,7 @@ mod capability_tests {
             assert_eq!(on(q.shed, SHED_PCSS_AT), level < SHED_PCSS_AT);
         }
         // The governor's first three steps take these, one a step.
-        assert_eq!(painted(GraphicsPreset::Ultra, 1), (Tier::Ultra, 1));
+        assert_eq!(rung(GraphicsPreset::Ultra, 1).1, 1);
         assert!(held_line(GraphicsPreset::Ultra, Held::Extras(1), false).contains("sun shafts"));
     }
 
@@ -695,7 +670,7 @@ mod capability_tests {
             for (p, h) in [
                 (GraphicsPreset::Ultra, Held::Extras(n)),
                 (GraphicsPreset::Ultra, Held::High),
-                (GraphicsPreset::High, Held::Standard),
+                (GraphicsPreset::High, Held::Balanced),
             ] {
                 for stays in [false, true] {
                     let line = held_line(p, h, stays);
@@ -904,7 +879,7 @@ mod governor_tests {
             g.update(60.0, BUDGET, GraphicsPreset::High);
         }
         assert_eq!(g.level(), 1);
-        assert_eq!(g.held(GraphicsPreset::High), Some(Held::Standard));
+        assert_eq!(g.held(GraphicsPreset::High), Some(Held::Balanced));
         // Taken to Balanced in the menu, nothing is held.
         assert_eq!(g.update(10.0, BUDGET, GraphicsPreset::Balanced), 0);
         assert_eq!(g.held(GraphicsPreset::Balanced), None);

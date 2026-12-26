@@ -1,11 +1,10 @@
-// The realistic look's weather in the world shader (weather.rs): the sky
-// read from the dome, the deck's shadows on the land, fog that rolls, wet
-// ground with standing water, and snow with a surface.
+// The weather in the world shader (weather.rs): the sky read from the dome, the
+// deck's shadows on the land, fog that rolls, wet ground with standing water,
+// and snow with a surface.
 //
-// This file is not a shader by itself. `weather::apply` puts it after the
-// High and Ultra text of world.wgsl, whose own functions of these names it
-// has renamed (`..._painted`), so everything that calls them (the ground, the
-// water, the grass, the scenery, the soldiers) calls these.
+// This file is not a shader by itself. `weather::apply` puts it after
+// world.wgsl, which calls its functions (as the water, the grass, the scenery
+// and the soldiers do).
 
 // The whole sky, clouds and all (weather_sky.wgsl): longitude across, the
 // square root of the height up; alpha is how much of what is behind the
@@ -49,11 +48,6 @@ fn sky_color(d: vec3<f32>, disc: bool) -> vec3<f32> {
     }
     let s = dot(d, g.sun_dir.xyz);
     return sky.rgb + g.sun_color.rgb * (smoothstep(0.99985, 0.99992, s) * 14.0 * sky.a * sky.a);
-}
-
-// The dome has the clouds in it already.
-fn sky_clouds(d: vec3<f32>, sun_side: f32) -> vec4<f32> {
-    return vec4<f32>(0.0);
 }
 
 @fragment
@@ -286,14 +280,11 @@ fn snow_blanket(xz: vec2<f32>, lying: f32) -> f32 {
     let n = wx(xz / 41.0).b * 0.6 + wx(xz / 9.3 + 0.21).b * 0.4;
     let kept = lying * wx_kept_edge(xz, lying);
     let edge = mix(0.86, 0.02, sqrt(kept));
-    if REAL {
-        // A little snow is a thin crust the grass stands through, ragged and
-        // fading out at its rim; only a lot of it is white to a clean edge.
-        let much = smoothstep(0.12, 0.7, kept);
-        let ragged = n + (wx(xz / 2.7 + 0.37).b - 0.5) * 0.22 * (1.0 - much);
-        return smoothstep(edge, edge + mix(0.34, 0.13, much), ragged) * mix(0.55, 1.0, much);
-    }
-    return smoothstep(edge, edge + 0.13, n);
+    // A little snow is a thin crust the grass stands through, ragged and
+    // fading out at its rim; only a lot of it is white to a clean edge.
+    let much = smoothstep(0.12, 0.7, kept);
+    let ragged = n + (wx(xz / 2.7 + 0.37).b - 0.5) * 0.22 * (1.0 - much);
+    return smoothstep(edge, edge + mix(0.34, 0.13, much), ragged) * mix(0.55, 1.0, much);
 }
 
 // The height of the drifts at `xz` (tiles of a repeat), long across the wind
@@ -323,7 +314,7 @@ fn wx_snow(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     let combed = smoothstep(0.38, 0.62, wx(xz / 83.0 + 0.6).b);
     let h = wx_drift(xz, combed);
     // The wind cuts drifts in deep snow; a thin or melting patch lies flat.
-    let deep = select(1.0, mix(0.15, 0.7, smoothstep(0.35, 0.9, lying)), REAL);
+    let deep = mix(0.15, 0.7, smoothstep(0.35, 0.9, lying));
     let slope = vec2<f32>(wx_drift(xz + vec2<f32>(e, 0.0), combed) - h, wx_drift(xz + vec2<f32>(0.0, e), combed) - h) / e;
     r.n = normalize(m.n - vec3<f32>(slope.x, 0.0, slope.y) * (1.25 * white * deep));
     // Fresh on the crests, old and blue in the hollows.
@@ -380,9 +371,6 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
     // Earth shines when wet. Under grass the blades hide it: a meadow that
     // shone all over would read as snow against the light.
     let shine = 1.0 - 0.9 * m.grass;
-    if !REAL {
-        r.rough = min(r.rough, mix(PLAIN_GROUND, mix(0.52, 0.34, damp), smoothstep(0.15, 0.6, wet) * shine));
-    }
     r.wet = max(r.wet * (1.0 - 0.5 * pool), damp * soak * 0.22 * shine);
     if pool > 0.0 {
         let silt = vec3<f32>(0.055, 0.044, 0.032);
@@ -397,17 +385,15 @@ fn wx_wet(world: vec3<f32>, m: GroundMat, pixel: f32) -> GroundMat {
             }
             r.n = normalize(r.n + vec3<f32>(ring.x, 0.0, ring.y) * (0.8 * pool * falling));
         }
-        r.rough = mix(r.rough, select(0.11, PLAIN_GROUND, REAL), pool);
+        r.rough = mix(r.rough, PLAIN_GROUND, pool);
         r.wet = max(r.wet, pool);
         r.grass = m.grass * (1.0 - pool);
         r.ao = mix(m.ao, 1.0, pool);
-        // What a pool mirrors is the sky, seen from any height: more of it
-        // than water's own few parts in a hundred, or it reads as a stain.
+        // What a pool mirrors is the sky, in water's own way: dark seen from
+        // above, bright along the ground.
         let v = normalize(g.camera_pos.xyz - world);
         let up = reflect(-v, r.n);
-        // The realistic look keeps to water's own way: dark seen from above,
-        // bright along the ground.
-        let part = select(0.22, 0.03 + 0.20 * pow(1.0 - clamp(v.y, 0.0, 1.0), 3.0), REAL);
+        let part = 0.03 + 0.20 * pow(1.0 - clamp(v.y, 0.0, 1.0), 3.0);
         r.glow += dulled(sky_color(vec3<f32>(up.x, abs(up.y), up.z), false)) * (part * pool * mix(1.0, 0.5, g.quality.y));
     }
     // Drops bursting on whatever they hit.
@@ -436,5 +422,5 @@ fn light_ground(world: vec3<f32>, m: GroundMat, pixel: f32) -> vec4<f32> {
     if !m.deep {
         dressed = wx_snow(world, wx_wet(world, m, pixel), pixel);
     }
-    return light_ground_painted(world, dressed, pixel);
+    return light_dressed(world, dressed, pixel);
 }

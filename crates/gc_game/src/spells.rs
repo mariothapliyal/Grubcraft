@@ -1,9 +1,9 @@
 //! How the hero abilities and faction powers look (docs/44-hero-abilities.md,
-//! docs/03-factions.md) in the realistic look: each its own shapes on the
-//! ground at its true reach ([`Sigil`]), cuts, beams and chains in the air
-//! ([`Ribbon`]), and fire, smoke and lights in its faction's colours: the
-//! Clans' vermilion and gold, the Choir's pale prism, the Brood's acid green
-//! and bruise purple, the Concord's ghost green and ledger gold.
+//! docs/03-factions.md): each its own shapes on the ground at its true reach
+//! ([`Sigil`]), cuts, beams and chains in the air ([`Ribbon`]), and fire, smoke
+//! and lights in its faction's colours: the Clans' vermilion and gold, the
+//! Choir's pale prism, the Brood's acid green and bruise purple, the Concord's
+//! ghost green and ledger gold.
 //!
 //! Only a picture. A cast is told by the simulation ([`Spells::cast`]); what a
 //! power does to a regiment is seen from its state each frame

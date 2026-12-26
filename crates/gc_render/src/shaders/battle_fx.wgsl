@@ -1,5 +1,5 @@
 // The battle effects drawn from animated picture sheets (`battle_fx.rs`,
-// which says what each instance holds). Appended to the High and Ultra world
+// which says what each instance holds). Appended to the world
 // shader, so it shares `Globals`, `sunlight_soft`, `local_lights`, `finish`
 // and the fog of war.
 //

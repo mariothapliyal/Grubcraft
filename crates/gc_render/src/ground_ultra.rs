@@ -174,21 +174,17 @@ pub(crate) fn material_table(materials: &[GroundMaterial]) -> String {
     out
 }
 
-/// The world shader as `tier` draws the Ultra ground: the Standard source with the Ultra ground in
-/// it and the pack's material table written in front.
+/// The world shader as `tier` draws the Ultra ground: the world shader with the
+/// Ultra ground in it and the pack's material table written in front.
 pub(crate) fn world_source(materials: &[GroundMaterial], tier: Tier) -> Result<String, String> {
     let head = rock::world_head();
-    let body = crate::shadow_ultra::apply(&rock::world_body(true))?;
+    let body = crate::shadow_ultra::apply(&rock::world_body())?;
     let whole = format!(
         "{head}{}{}{}{}",
         material_table(materials),
         splice(&body)?,
         section("functions"),
-        if crate::real::on() {
-            crate::grass::source()
-        } else {
-            String::new()
-        },
+        crate::grass::source(),
     );
     Ok(rock::at_tier(
         &crate::faction_ground::hook(whole, materials)?,
@@ -219,8 +215,8 @@ pub(crate) struct GroundLooks {
     pub terrain: wgpu::RenderPipeline,
     /// The scenery's, with the Ultra bark (see scenery_ultra.rs).
     pub scenery: wgpu::RenderPipeline,
-    /// The blades of grass, with the realistic look.
-    pub grass: Option<crate::grass::Grass>,
+    /// The blades of grass.
+    pub grass: crate::grass::Grass,
     /// The kept ground's two pipelines, where it is on.
     pub kept: Option<(wgpu::RenderPipeline, wgpu::RenderPipeline)>,
 }
@@ -236,7 +232,7 @@ pub(crate) struct Layouts {
 impl UltraGround {
     /// Upload the ground, the scenery's kits and the factions' ground, and
     /// build the pipelines, when the GPU takes BC7 and enough array layers;
-    /// otherwise none (Ultra then draws the Standard ground). The textures'
+    /// otherwise none (world.wgsl's own plain ground is drawn then). The textures'
     /// sides are `halved` times.
     pub fn new(
         up: &mut Uploader<'_>,
@@ -411,7 +407,7 @@ impl GroundLooks {
         // A shader or pipeline a backend refuses (its own code generation can
         // fail where naga's validation passed) would otherwise only reach the
         // uncaptured-error handler and leave the terrain undrawn: with the
-        // scope it is an `Err`, and Ultra falls back to the Standard ground.
+        // scope it is an `Err`, and the plain ground is drawn.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let shader = crate::shader::module(device, "world.wgsl, Ultra ground", source);
         let pipeline = |layout: &wgpu::PipelineLayout, fs: &str| {
@@ -430,8 +426,7 @@ impl GroundLooks {
             )
         };
         let terrain = pipeline(&layouts.world, "fs_terrain");
-        let grass = crate::real::on()
-            .then(|| crate::grass::Grass::new(device, &layouts.world, &shader, hdr));
+        let grass = crate::grass::Grass::new(device, &layouts.world, &shader, hdr);
         let kept = layouts
             .keep
             .as_ref()
@@ -619,8 +614,8 @@ mod tests {
 
     #[test]
     fn the_splices_each_find_their_text_once_and_in_order() {
-        let source = splice(&rock::world_body(true)).expect("every splice applies");
-        // The Ultra pieces are in, the Standard ones they replace are out.
+        let source = splice(&rock::world_body()).expect("every splice applies");
+        // The Ultra pieces are in, the plain ones they replace are out.
         assert!(source.contains("ug_slot(li.x"));
         assert!(source.contains("rock_surface_ultra(UR_KIT0 + k0, world"));
         assert!(source.contains("ur_land(xz)"));
@@ -633,7 +628,7 @@ mod tests {
     #[test]
     fn the_splices_apply_to_a_crlf_checkout_too() {
         // Windows checkouts may turn the shader's line ends into CRLF.
-        let crlf = rock::world_body(true).replace('\n', "\r\n");
+        let crlf = rock::world_body().replace('\n', "\r\n");
         let source = splice(&crlf).expect("every splice applies");
         assert!(source.contains("ug_slot(li.x"));
     }
@@ -645,12 +640,12 @@ mod tests {
     }
 
     #[test]
-    fn the_standard_source_knows_nothing_of_ultra() {
-        let standard = rock::world_source_for(false);
-        assert!(!standard.contains("ug_"));
-        assert!(!standard.contains("gm_mean"));
-        assert!(!standard.contains("ROCK_LAYER"));
-        assert!(!standard.contains("ur_amp"));
+    fn highs_source_knows_nothing_of_ultra() {
+        let high = rock::world_source();
+        assert!(!high.contains("ug_"));
+        assert!(!high.contains("gm_mean"));
+        assert!(!high.contains("ROCK_LAYER"));
+        assert!(!high.contains("ur_amp"));
     }
 
     /// The relief (stage 2) is one lane of the globals, `ext.z`, which is
@@ -694,7 +689,7 @@ mod tests {
 
     #[test]
     fn the_ultra_source_validates_and_has_every_entry_point() {
-        for tier in [Tier::Standard, Tier::High, Tier::Ultra] {
+        for tier in [Tier::High, Tier::Ultra] {
             let source = world_source(&pack_materials(), tier).expect("builds");
             assert!(!source.contains("g.quality.x"), "the tier is written in");
             let module = naga::front::wgsl::parse_str(&source)

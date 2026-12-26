@@ -1,11 +1,10 @@
-//! Town life (docs/34-ambient-life.md "Town life as built", docs/26
-//! Towns): the touches that make a base look worked in beyond its smoke and
-//! windows. A forge throws sparks and flares at its door; once a player's
-//! town is walled its gates and towers hang lanterns at dusk; an ox cart
-//! stands parked by every store; and where a store stands well away from
-//! its hall a cart goes between them. A picture only: not in the
-//! simulation, not saved, not sent, in nobody's way (soldiers walk through
-//! the carts as they do through every other ambient thing).
+//! Town life (docs/34-ambient-life.md "Town life as built", docs/26 Towns): the
+//! touches that make a base look worked in beyond its smoke and windows. A
+//! forge throws sparks and flares at its door; the gates and towers hang
+//! lanterns at dusk; an ox cart stands parked by every store; and where a store
+//! stands well away from its hall a cart goes between them. A picture only: not
+//! in the simulation, not saved, not sent, in nobody's way (soldiers walk
+//! through the carts as they do through every other ambient thing).
 
 use std::collections::HashMap;
 
@@ -80,20 +79,18 @@ fn mouth(look: &Look) -> (Vec3, Vec2) {
     (Vec3::new(at.x, look.base + look.top * 0.22, at.y), facing)
 }
 
-/// Make this frame's touches of town life for the building `look`, which
-/// the viewer can see: forge sparks and glow, and, with `walled` (the
-/// viewer's own town is walled: an enemy's ring is not for them to know),
-/// lanterns on its gates and towers at dusk. `dt` is the effects time since
-/// the last frame, `dusk` how dark the light is (0 by day to 1) and
-/// `distance` how far the camera is.
-pub fn emit(look: &Look, walled: bool, dt: f32, dusk: f32, distance: f32, fx: &mut Field) {
+/// Make this frame's touches of town life for the building `look`, which the
+/// viewer can see: forge sparks and glow, and lanterns on its gates and towers
+/// at dusk. `dt` is the effects time since the last frame, `dusk` how dark the
+/// light is (0 by day to 1) and `distance` how far the camera is.
+pub fn emit(look: &Look, dt: f32, dusk: f32, distance: f32, fx: &mut Field) {
     if !look.finished || look.hp < SMOKES_BELOW {
         return;
     }
     let dt = dt.min(MOST_DT);
     match look.part {
         Part::Forge => forge(look, dt, dusk, distance, fx),
-        Part::Gate | Part::Tower if walled => lanterns(look, dt, dusk, distance, fx),
+        Part::Gate | Part::Tower => lanterns(look, dt, dusk, distance, fx),
         _ => {}
     }
 }
@@ -585,17 +582,11 @@ mod tests {
     }
 
     /// Particles made over `seconds` of frames.
-    fn made(
-        l: &Look,
-        walled: bool,
-        dusk: f32,
-        distance: f32,
-        seconds: f32,
-    ) -> Vec<gc_render::Particle> {
+    fn made(l: &Look, dusk: f32, distance: f32, seconds: f32) -> Vec<gc_render::Particle> {
         let mut fx = Field::new(None);
         let mut out = Vec::new();
         for _ in 0..(seconds * 30.0) as usize {
-            emit(l, walled, 1.0 / 30.0, dusk, distance, &mut fx);
+            emit(l, 1.0 / 30.0, dusk, distance, &mut fx);
             out.extend(fx.frame(1.0 / 30.0, 1.0, Vec2::ZERO, 200.0, |_| 0.0));
         }
         out
@@ -604,8 +595,8 @@ mod tests {
     #[test]
     fn a_finished_forge_throws_sparks_more_at_dusk() {
         let f = forge_look();
-        let day = made(&f, false, 0.0, 20.0, 20.0).len();
-        let dusk = made(&f, false, 1.0, 20.0, 20.0).len();
+        let day = made(&f, 0.0, 20.0, 20.0).len();
+        let dusk = made(&f, 1.0, 20.0, 20.0).len();
         assert!(day > 10, "{day}");
         assert!(dusk > day, "{dusk} {day}");
     }
@@ -624,12 +615,12 @@ mod tests {
         let f = forge_look();
         let mut fx = Field::new(None);
         for _ in 0..30 {
-            emit(&f, false, 1.0 / 30.0, 1.0, 20.0, &mut fx);
+            emit(&f, 1.0 / 30.0, 1.0, 20.0, &mut fx);
         }
         assert!(!fx.take_glows().is_empty());
         let mut fx = Field::new(None);
         for _ in 0..30 {
-            emit(&f, false, 1.0 / 30.0, 0.0, 20.0, &mut fx);
+            emit(&f, 1.0 / 30.0, 0.0, 20.0, &mut fx);
         }
         // A flare of a burst may glow by day, but a steady lamp would be 30.
         assert!(fx.take_glows().len() < 15);
@@ -639,21 +630,21 @@ mod tests {
     fn unfinished_hurt_and_far_forges_make_nothing() {
         let mut f = forge_look();
         f.finished = false;
-        assert!(made(&f, false, 1.0, 20.0, 5.0).is_empty());
+        assert!(made(&f, 1.0, 20.0, 5.0).is_empty());
         let mut f = forge_look();
         f.hp = 0.3;
-        assert!(made(&f, false, 1.0, 20.0, 5.0).is_empty());
-        assert!(made(&forge_look(), false, 1.0, FORGE_REACH + 5.0, 5.0).is_empty());
+        assert!(made(&f, 1.0, 20.0, 5.0).is_empty());
+        assert!(made(&forge_look(), 1.0, FORGE_REACH + 5.0, 5.0).is_empty());
         let mut none = forge_look();
         none.part = Part::None;
-        assert!(made(&none, false, 1.0, 20.0, 5.0).is_empty());
+        assert!(made(&none, 1.0, 20.0, 5.0).is_empty());
     }
 
     #[test]
     fn the_choirs_forge_glints_in_its_own_light() {
         let mut f = forge_look();
         f.stuff = stuff(Some(Faction::Choir), Armour::Structure);
-        assert!(made(&f, false, 1.0, 20.0, 10.0).len() > 5);
+        assert!(made(&f, 1.0, 20.0, 10.0).len() > 5);
     }
 
     fn gate() -> Look {
@@ -696,28 +687,27 @@ mod tests {
     }
 
     #[test]
-    fn lanterns_only_in_a_walled_town_at_dusk_and_fade_with_distance() {
+    fn lanterns_only_at_dusk_and_fade_with_distance() {
         for l in [gate(), tower()] {
-            let glows = |walled, dusk, distance| {
+            let glows = |dusk, distance| {
                 let mut fx = Field::new(None);
                 for _ in 0..30 {
-                    emit(&l, walled, 1.0 / 30.0, dusk, distance, &mut fx);
+                    emit(&l, 1.0 / 30.0, dusk, distance, &mut fx);
                 }
                 fx.take_glows().len()
             };
-            assert!(glows(true, 1.0, 20.0) > 0);
-            assert_eq!(glows(false, 1.0, 20.0), 0, "an open town");
-            assert_eq!(glows(true, 0.0, 20.0), 0, "by day");
-            assert_eq!(glows(true, 1.0, 200.0), 0, "far off");
+            assert!(glows(1.0, 20.0) > 0);
+            assert_eq!(glows(0.0, 20.0), 0, "by day");
+            assert_eq!(glows(1.0, 200.0), 0, "far off");
             let strongest = |distance| {
                 let mut fx = Field::new(None);
-                emit(&l, true, 1.0 / 30.0, 1.0, distance, &mut fx);
+                emit(&l, 1.0 / 30.0, 1.0, distance, &mut fx);
                 (fx.take_glows().iter()).fold(0.0f32, |m, g| m.max(g.strength))
             };
             assert!(strongest(20.0) > strongest(65.0));
             let mut unfinished = l;
             unfinished.finished = false;
-            assert_eq!(made(&unfinished, true, 1.0, 20.0, 5.0).len(), 0);
+            assert_eq!(made(&unfinished, 1.0, 20.0, 5.0).len(), 0);
         }
     }
 

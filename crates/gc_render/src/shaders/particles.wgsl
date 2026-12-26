@@ -49,16 +49,13 @@ struct FxOut {
     // Height of this corner, of the ground under the particle, and how far
     // above the ground it fades in (0 for no fade).
     @location(7) height: vec3<f32>,
-//#if high
     // How far through its life (x), its age in seconds (y), its seed from 0
     // to 1 (z) and the turn of its picture (w).
     @location(8) life: vec4<f32>,
     // The light of the fires round it (rgb, HDR), and how warm it still is
     // from the fire it was born in (a).
     @location(9) glow: vec4<f32>,
-//#endif
 };
-//#if high
 const FEW_LIGHTS: u32 = 8u;
 
 // The light the lamps and fires of the frame give a particle at `world`: from
@@ -91,7 +88,6 @@ fn particle_lights(world: vec3<f32>, whole: bool) -> vec3<f32> {
     }
     return sum;
 }
-//#endif
 
 // Where a particle has got to after `t` seconds from its spawn point: its
 // push, a constant acceleration (lift less gravity, up) and drag, in closed
@@ -120,12 +116,10 @@ fn vs_particle(p: FxIn) -> FxOut {
     }
     let u = age / p.life;
     let flags = p.bits.y;
-//#if high
     // The FIRE bit means fire on a particle that adds light, and the soot of
     // a fire's smoke on one that does not.
     let is_fire = (flags & FX_FIRE) != 0u && (flags & FX_ADDITIVE) != 0u;
     let is_soot = (flags & FX_FIRE) != 0u && (flags & FX_ADDITIVE) == 0u;
-//#endif
     let seed = f32(p.bits.w);
 
     var world = p.pos + fx_displacement(p, age);
@@ -152,9 +146,7 @@ fn vs_particle(p: FxIn) -> FxOut {
     let corner = vec2<f32>(f32(p.vi & 1u) * 2.0 - 1.0, f32(p.vi >> 1u) * 2.0 - 1.0);
     var offset: vec3<f32>;
     var lit_uv: vec2<f32>;
-//#if high
     var turn = 0.0;
-//#endif
     if (flags & FX_STRETCH) != 0u {
         // A streak along the velocity as seen from the camera, its head at
         // the particle and its tail behind.
@@ -168,16 +160,12 @@ fn vs_particle(p: FxIn) -> FxOut {
         lit_uv = vec2<f32>(0.0);
     } else {
         let spin = f32(i32(p.bits.z) - select(0, 256, p.bits.z > 127u)) * 0.25;
-//#if high
         var angle = seed * (6.2832 / 256.0) + spin * age;
         if is_fire && p.bits.x >= 8u && p.bits.x < 12u {
             // A flame tongue stands up, and only leans and wavers.
             angle = (seed * (1.0 / 256.0) - 0.5) * 0.5 + 0.12 * sin(age * 6.0 + seed);
         }
         turn = angle;
-//#else
-        let angle = seed * (6.2832 / 256.0) + spin * age;
-//#endif
         let cs = cos(angle);
         let sn = sin(angle);
         let turned = vec2<f32>(corner.x * cs - corner.y * sn, corner.x * sn + corner.y * cs);
@@ -194,32 +182,24 @@ fn vs_particle(p: FxIn) -> FxOut {
 
     // Colour and opacity along its life: in fast, out slowly.
     let col = mix(p.color, p.color_end, u);
-//#if high
     // A fire's smoke keeps its opacity to the end and leaves by the fade.
     // It also comes in slowly (over its first quarter of life, about the first
     // tile of its rise), so the flame at the fire's foot shows and the dark
     // column stands above it.
     let rise = select(smoothstep(0.0, 0.1, u), smoothstep(0.04, 0.24, u), is_soot);
     var alpha = select(col.a, p.color.a, is_soot) * rise * (1.0 - smoothstep(0.35, 1.0, u));
-//#else
-    var alpha = col.a * smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.35, 1.0, u));
-//#endif
     if (flags & FX_FLICKER) != 0u {
         alpha *= 0.8 + 0.2 * sin(g.misc.z * (11.0 + seed * 0.05) + seed * 1.7);
     }
     // Out of sight in the fog of war: hidden where the viewer cannot see.
     let seen = seen_at(world.xz);
     alpha *= smoothstep(0.55, 0.9, seen);
-//#if high
     // A fire's green is its heat, not a colour.
     let rgb = select(
         srgb_to_linear(col.rgb) * (0.1 + 0.9 * seen),
         vec3<f32>(col.g, 0.0, 0.0),
         is_fire,
     );
-//#else
-    let rgb = srgb_to_linear(col.rgb) * (0.1 + 0.9 * seen);
-//#endif
     out.color = vec4<f32>(rgb, alpha);
 
     // Light at the particle's centre; the puff is shaded across its face
@@ -238,7 +218,6 @@ fn vs_particle(p: FxIn) -> FxOut {
         out.amb = ambient_light(vec3<f32>(0.0, 0.5, 0.0));
     }
 
-//#if high
     // Smoke takes light from the fires round it, and a puff born in a fire
     // is still lit from within.
     var glow = vec4<f32>(0.0);
@@ -250,7 +229,6 @@ fn vs_particle(p: FxIn) -> FxOut {
     }
     out.glow = glow;
     out.life = vec4<f32>(u, age, seed * (1.0 / 255.0), turn);
-//#endif
     // The air in front. `finish` is linear in its colour, so two probes
     // give what it adds and what it lets through.
     let f0 = finish(vec3<f32>(0.0), world);
@@ -259,23 +237,14 @@ fn vs_particle(p: FxIn) -> FxOut {
 
     let soft = select(0.0, radius * 0.8 + 0.05, (flags & FX_SOFT) != 0u);
     out.height = vec3<f32>(corner_world.y, ground, soft);
-//#if high
     out.cell = vec3<f32>(
         f32(p.bits.x % FX_COLUMNS) / FX_CELLS.x,
         f32(p.bits.x / FX_COLUMNS) / FX_CELLS.y,
         select(select(0.0, 1.0, (flags & FX_ADDITIVE) != 0u), 2.0, is_fire) - select(0.0, 1.0, is_soot),
     );
-//#else
-    out.cell = vec3<f32>(
-        f32(p.bits.x % FX_COLUMNS) / FX_CELLS.x,
-        f32(p.bits.x / FX_COLUMNS) / FX_CELLS.y,
-        select(0.0, 1.0, (flags & FX_ADDITIVE) != 0u),
-    );
-//#endif
     return out;
 }
 
-//#if high
 // The alpha of light that covers nothing: the more it adds, the further under
 // nothing, by too little to see (`MARKS` in particles.rs).
 fn fx_mark(light: vec3<f32>) -> f32 {
@@ -398,34 +367,9 @@ fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
         fired += min(warm * mix(1.0, 0.4, dim), vec3<f32>(0.5, 0.2, 0.06));
         // A cool floor of sky light, a little more with height, that grows as
         // the light fails, so a column of soot is a blue-grey body against a
-        // dark night ground instead of black on black (Standard's smoke is).
+        // dark night ground instead of black on black.
         fired += vec3<f32>(0.011, 0.016, 0.033) * dim * (0.6 + 0.4 * u);
     }
     let c = fired * in.air.w + in.air.rgb;
     return vec4<f32>(c * a, a);
 }
-//#else
-@fragment
-fn fs_particle(in: FxOut) -> @location(0) vec4<f32> {
-    let at = in.cell.xy + (in.uv.xy * 0.5 + 0.5) * (vec2<f32>(1.0) / FX_CELLS);
-    let density = textureSample(fx_atlas, fx_sampler, at).r;
-    var a = in.color.a * density;
-    if in.height.z > 0.0 {
-        a *= smoothstep(0.0, in.height.z, in.height.x - in.height.y);
-    }
-    if a < 0.004 {
-        discard;
-    }
-    if in.cell.z > 0.5 {
-        // Light added to the frame, dimmed by the air.
-        return vec4<f32>(in.color.rgb * (a * FX_GAIN * in.air.w), 0.0);
-    }
-    let n = vec3<f32>(in.uv.zw, sqrt(max(1.0 - dot(in.uv.zw, in.uv.zw), 0.0)));
-    let ndl = dot(n, in.sun_local.xyz);
-    let direct = in.sun * (smoothstep(-0.35, 1.0, ndl) + in.sun_local.w);
-    // The sky fills a puff more than it would a flat surface.
-    let lit = in.color.rgb * (direct + in.amb * 1.6);
-    let c = lit * in.air.w + in.air.rgb;
-    return vec4<f32>(c * a, a);
-}
-//#endif

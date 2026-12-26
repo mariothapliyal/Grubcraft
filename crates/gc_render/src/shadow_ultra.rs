@@ -1,14 +1,14 @@
-//! Ultra's shadows and the sun's light in the air: the High and Ultra text of
+//! Ultra's shadows and the sun's light in the air: the text of
 //! the world shader with its `sunlight_taps` and `finish` put behind two
 //! that read a second shadow map, filter an edge by how far its blocker is and
 //! march a few steps through the air (`shaders/shadow_ultra.wgsl`).
 //!
-//! It is spliced in only for the Ultra entries (the Ultra ground, scenery and
-//! soldiers, which are made when the preset is Ultra), as a rename of the two
-//! functions and text after the body, so the text of Standard and of High is
-//! the file as it was, byte for byte (a test holds the renames to one place
-//! each). With the Ultra looks off the new `sunlight_taps` calls the old one
-//! under its new name.
+//! It is spliced in for the Ultra entries (the Ultra ground, scenery and
+//! soldiers, which every preset draws where their packs are there), as a rename
+//! of the two functions and text after the body, so the plain fallback's text
+//! is the file as it is (a test holds the renames to one place each). With the
+//! Ultra looks off the new `sunlight_taps` calls the old one under its new
+//! name.
 
 /// The text of the shader's pieces with LF line ends (a Windows checkout may
 /// turn the file's into CRLF, and the anchors span lines).
@@ -50,8 +50,7 @@ const RENAMES: [(&str, &str); 2] = [
     ),
 ];
 
-/// `body` (the High and Ultra cut of world.wgsl, LF line ends) with the
-/// Ultra shadows in it.
+/// `body` (the cut of world.wgsl, LF line ends) with the Ultra shadows in it.
 pub(crate) fn apply(body: &str) -> Result<String, String> {
     let mut out = body.replace("\r\n", "\n");
     for (from, to) in RENAMES {
@@ -87,8 +86,8 @@ mod tests {
     }
 
     #[test]
-    fn the_renames_each_apply_once_to_the_high_text() {
-        let text = apply(&crate::rock::world_body(true)).expect("applies");
+    fn the_renames_each_apply_once() {
+        let text = apply(&crate::rock::world_body()).expect("applies");
         assert!(text.contains("fn sunlight_taps_fixed("));
         assert!(text.contains("fn finish_air("));
         assert!(text.contains("fn sunlight_taps("));
@@ -98,27 +97,22 @@ mod tests {
     }
 
     #[test]
-    fn standard_and_high_know_nothing_of_it() {
-        for high in [false, true] {
-            let text = crate::rock::world_source_for(high);
-            assert!(!text.contains("shadow_near"), "high {high}");
-            assert!(!text.contains("NearShadow"), "high {high}");
-            assert!(!text.contains("shaft_light"), "high {high}");
-            assert!(!text.contains("sunlight_taps_fixed"), "high {high}");
+    fn high_knows_nothing_of_it() {
+        let text = crate::rock::world_source();
+        for word in [
+            "shadow_near",
+            "NearShadow",
+            "shaft_light",
+            "sunlight_taps_fixed",
+        ] {
+            assert!(!text.contains(word), "{word}");
         }
-    }
-
-    #[test]
-    fn the_standard_text_has_no_second_finish_to_rename() {
-        // The renames find one of each in the High cut; the Standard cut has
-        // its own and is never given the Ultra shadows.
-        assert!(apply(&crate::rock::world_body(false)).is_ok());
     }
 
     #[test]
     fn the_ultra_text_has_lf_line_ends_whatever_the_checkout() {
         let crlf = |t: &str| t.replace("\r\n", "\n").replace('\n', "\r\n");
-        let body = crate::rock::world_body(true);
+        let body = crate::rock::world_body();
         assert_eq!(apply(&crlf(&body)).unwrap(), apply(&body).unwrap());
         assert!(!ultra().contains('\r'));
         assert!(!apply(&body).unwrap().contains('\r'));
@@ -126,7 +120,7 @@ mod tests {
 
     #[test]
     fn the_ultra_world_shader_with_the_shadows_validates() {
-        let source = crate::rock::world_head() + &apply(&crate::rock::world_body(true)).unwrap();
+        let source = crate::rock::world_head() + &apply(&crate::rock::world_body()).unwrap();
         let module = validate(&source);
         for name in ["fs_terrain", "vs_terrain", "fs_block", "fs_soldier"] {
             assert!(
