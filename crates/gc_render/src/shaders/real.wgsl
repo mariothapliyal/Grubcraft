@@ -1,4 +1,4 @@
-// The realistic look's colours (real.rs). `REAL` is written in front.
+// The colours of open ground (real.rs).
 
 // Open grass: lush in the wet, olive, and straw on the dry rises, in patches
 // from a hundred tiles down to a few (`patch`, baked a tile: ecology.rs's

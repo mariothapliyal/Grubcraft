@@ -5,7 +5,7 @@
 //! [`Renderer::set_terrain`](crate::Renderer::set_terrain) only uploads.
 
 use crate::{CHUNK_TILES, Terrain, chunk_floors, ecology, ground_slopes, look, rock, water_base};
-use crate::{real, river_texels, water, water_data};
+use crate::{river_texels, water, water_data};
 
 /// A map's ground, ready to upload.
 pub struct BakedTerrain {
@@ -29,8 +29,8 @@ pub struct BakedTerrain {
     /// map's texels for it; both empty when every tile's is the map's.
     pub(crate) water_base: Vec<f32>,
     pub(crate) river: Vec<u8>,
-    /// What the water's own surface needs (water.rs), where it is drawn.
-    pub(crate) water: Option<water::WaterGround>,
+    /// What the water's own surface needs (water.rs).
+    pub(crate) water: water::WaterGround,
     /// The falls, the current and the distance to the shore.
     pub(crate) water_data: Vec<[u8; 4]>,
     /// What the ground's colour follows: water, hollows, sun, trees.
@@ -51,8 +51,8 @@ pub(crate) struct Square<T> {
 impl BakedTerrain {
     /// Work `t` out. `canopy` is how thickly trees stand over each tile, row
     /// by row (a count scaled to the crowns, 8 or more for a full stand),
-    /// for the ground's colour: darker, mossier ground under them (High and
-    /// Ultra). Empty for a map with no trees.
+    /// for the ground's colour: darker, mossier ground under them.
+    /// Empty for a map with no trees.
     pub fn new(t: &Terrain<'_>, canopy: &[u8]) -> BakedTerrain {
         assert_eq!(t.heights.len(), (t.size * t.size) as usize);
         let tiles = (t.size - 1) / t.samples_per_tile;
@@ -83,7 +83,7 @@ impl BakedTerrain {
                 cliff: cliff_mask(t, tiles),
                 occlusion: Square { side, texels },
                 river: river_texels(water_base.len(), |i| water_base[i], |_| 0.0),
-                water: real::on().then(|| water::WaterGround::new(t, tiles, &water_base)),
+                water: water::WaterGround::new(t, tiles, &water_base),
                 water_base,
                 water_data,
                 ecology: ecology.join().expect(join),

@@ -392,9 +392,9 @@ impl Running {
         {
             buildings::push_nodes(&self.world, &mut self.instances);
         }
-        // (The realistic look draws the Choir's lines and fields, the flow
-        // along the Brood's veins and what a power hastes its own way:
-        // `draw_spells.rs`.)
+        // (With the effects' sheets `draw_spells.rs` draws the Choir's lines
+        // and fields, the flow along the Brood's veins and what a power
+        // hastes.)
         let old_look = !self.spells.on();
         buildings::push_veins(
             &self.world,

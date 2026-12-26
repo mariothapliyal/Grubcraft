@@ -3,10 +3,9 @@
 // This file is not a shader by itself. `ground_ultra::world_source` puts it
 // into a copy of world.wgsl: the "functions" section is appended, and each
 // other section replaces the piece of `ground_material` named in
-// ground_ultra.rs, so the Standard shader (Battery, Balanced, High) is not
-// touched and costs nothing for what only Ultra does. The material table
-// (`gm_mean`, `gm_chroma`, `gm_own`, `gm_tile`, `gm_normal`, `gm_k`) is
-// written in front of it from the pack.
+// ground_ultra.rs, so the plain ground, drawn when the packs or BC7 are
+// missing, is not touched. The material table (`gm_mean`, `gm_chroma`, `gm_own`,
+// `gm_tile`, `gm_normal`, `gm_k`) is written in front of it from the pack.
 
 // ==== functions
 // ---------------------------------------------------------------- Ultra ground
@@ -22,7 +21,7 @@
 const UG_STRETCH: f32 = 0.65;
 // The lookups' screen derivatives are scaled by this, a third of a mip finer
 // than the plain choice: with 16x anisotropy the extra grain costs little and
-// keeps a lawn from looking softer than the Standard path's at the same range.
+// keeps a lawn from looking softer than the plain path's at the same range.
 const UG_SHARP: f32 = 0.8;
 // How far (in prior and height) a layer may fall behind the top one and
 // still show: the width of the blend.
@@ -48,7 +47,7 @@ const UG_SIDE: f32 = 1024.0;
 const UR_KIT0: i32 = 13;
 
 // How much of the turned lookup at `p` (x, z) a layer uses: exactly 0 or 1
-// over a little under half the ground, a wider window than the Standard path's.
+// over a little under half the ground, a wider window than the plain path's.
 fn ug_blend(p: vec2<f32>) -> f32 {
     return smoothstep(0.2, 0.8, vnoise(p * 0.045 + vec2<f32>(5.0, 17.0)));
 }
@@ -304,7 +303,7 @@ fn ug_march(layer: i32, xz: vec2<f32>, total: vec2<f32>, lod: f32, m: f32, steps
 
 // A layer's colour on `base`, the palette's colour there: its light and dark
 // and (as much as `chroma` keeps) its hue on the palette, or its own colour
-// as far as `own` says. Under Clarity the palette leads, as on the Standard path.
+// as far as `own` says. Under Clarity the palette leads, as on the plain path.
 fn ug_albedo(layer: i32, base: vec3<f32>, tex: vec3<f32>) -> vec3<f32> {
     let ratio = min(tex / gm_mean(u32(layer)), vec3<f32>(3.0));
     var chroma = gm_chroma(u32(layer));
@@ -313,7 +312,7 @@ fn ug_albedo(layer: i32, base: vec3<f32>, tex: vec3<f32>) -> vec3<f32> {
         chroma = min(chroma, 0.35);
         own = 0.0;
     }
-    if REAL && g.quality.y < 0.5 {
+    if g.quality.y < 0.5 {
         // The scan leads: more of its own light and dark, and its own colour.
         let r = pow(ratio, vec3<f32>(1.35));
         return mix(base * muted(r, max(chroma, 0.7)), tex * 0.75, max(own, 0.3));
@@ -321,7 +320,7 @@ fn ug_albedo(layer: i32, base: vec3<f32>, tex: vec3<f32>) -> vec3<f32> {
     return mix(base * muted(ratio, chroma), tex, own);
 }
 
-// The mud's and the worn track's own earth, as the Standard path paints it
+// The mud's and the worn track's own earth, as the plain path paints it
 // (soaked ground "has to be plain to see"): the kit adds grain and its light
 // and dark to this, not to the grass or soil under it.
 fn ug_mud() -> vec3<f32> {
@@ -354,7 +353,7 @@ struct UgOut {
 fn ug_slot(layer: i32, ta: vec4<f32>, base: vec3<f32>, xz: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, m: f32) -> UgOut {
     var o: UgOut;
     o.col = ug_albedo(layer, base, ta.rgb);
-    if REAL && layer == 4 {
+    if layer == 4 {
         o.col = real_earth(o.col) * 1.1;
     }
     let n = ug_normal(layer, xz, dx, dy, m);
@@ -686,7 +685,7 @@ fn ur_kit_fix(i: i32) -> vec3<f32> {
 
 // The hue the land's and the altitude's rock gives a stone (the kits' shares
 // of each kit's own mean hue, at luminance 1): the scenery shader's stones are
-// the Standard Rock035 detail with this multiplied in.
+// the plain Rock035 detail with this multiplied in.
 fn ur_stone_hue(land: vec4<f32>, h: f32) -> vec3<f32> {
     let sw = ur_kit_weights(land, h);
     let hue = sw.x * ur_kit_hue(0) + sw.y * ur_kit_hue(1) + sw.z * ur_kit_hue(2) + sw.w * ur_kit_hue(3);
@@ -752,12 +751,9 @@ fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
         var hg = Habitat(vec3<f32>(0.0), 0.0, 0.0);
         if has_look {
             pat = look & 15u;
-            var cover = 1.0;
-            if REAL {
-                let near = ug_pattern(look_at, look_tiles);
-                pat = u32(near.x);
-                cover = near.y;
-            }
+            let near = ug_pattern(look_at, look_tiles);
+            pat = u32(near.x);
+            let cover = near.y;
             if pat > 0u {
                 hg = habitat_ground(pat, xz, pixel);
                 hg.k = hg.k * cover;
@@ -780,7 +776,7 @@ fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
             case GROUND_GRAVEL: { pri[6] = clamp(hg.k * 1.2, 0.0, 1.0); }
             case GROUND_MOSS: { pri[8] = clamp(hg.k * 1.8, 0.0, 1.0); }
             case GROUND_BOG: { pri[8] = hg.k * 0.5; }
-            case GROUND_RIPPLE: { pri[9] = hg.k * select(0.7, 1.25, REAL); }
+            case GROUND_RIPPLE: { pri[9] = hg.k * 1.25; }
             case GROUND_HEATHER, GROUND_STRAW, GROUND_FLOWERS: { pri[2] = hg.k * 0.6; }
             default: {}
         }
@@ -954,9 +950,7 @@ fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
                 }
                 case GROUND_DAMP: { wet = hg.wet; }
                 case GROUND_RIPPLE, GROUND_CRUST, GROUND_BONE, GROUND_STRAW: {
-                    if !REAL {
-                        albedo = mix(albedo, hg.albedo, hg.k);
-                    } else if pat != GROUND_RIPPLE {
+                    if pat != GROUND_RIPPLE {
                         // Paint, on the surface under it. (Sand is its layer.)
                         albedo = mix(albedo, real_earth(hg.albedo) * (0.55 + 0.9 * ug_h), hg.k * 0.8);
                     }
@@ -983,12 +977,10 @@ fn ug_pattern(at: vec2<f32>, tiles: f32) -> vec2<f32> {
             // where the track is thin.
             let pt = ug_color(11, pxz, dpx.xz, dpy.xz, ug_blend(xz));
             var path_col = mix(albedo * 0.42, ug_albedo(11, ug_track(), pt.rgb), grass_k) * grit;
-            if REAL {
-                // Trodden turf, not a gravel path: the scan is pale stones.
-                let trodden = srgb_to_linear(vec3<f32>(0.33, 0.29, 0.225));
-                let grain = muted(min(pt.rgb / gm_mean(11u), vec3<f32>(2.5)), 0.4);
-                path_col = mix(albedo * 0.55, trodden * grain, 0.35 + 0.45 * grass_k) * grit;
-            }
+            // Trodden turf, not a gravel path: the scan is pale stones.
+            let trodden = srgb_to_linear(vec3<f32>(0.33, 0.29, 0.225));
+            let grain = muted(min(pt.rgb / gm_mean(11u), vec3<f32>(2.5)), 0.4);
+            path_col = mix(albedo * 0.55, trodden * grain, 0.35 + 0.45 * grass_k) * grit;
             let path_k = smoothstep(0.1, 0.9, worn + (pt.w - ug_h) * 0.35 * worn) * 0.9;
             albedo = mix(albedo, path_col, path_k);
         }

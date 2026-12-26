@@ -73,7 +73,6 @@ fn tip_of(kind: u32) -> vec3<f32> {
 
 // (`tipped` is in world.wgsl, shared with the soldiers and buildings.)
 
-//#if high
 // How hard the wind leans on the crowns now, from the weather's own wind
 // (`g.wind.z`, tiles a second): 0.45 in a dead calm, about 1 at the
 // preview's breeze (0.7), more than 2 in a storm, so a storm visibly shakes
@@ -119,7 +118,6 @@ const FLUTTER: f32 = 0.035;
 // move (the vertex stage), so the light on a crown moves with the wind.
 const SWAY_TILT: f32 = 0.5;
 
-//#endif
 // Where one vertex of one instance stands, and its normal.
 fn place(v: SceneryIn) -> vec3<f32> {
     let left = vec2<f32>(v.facing.y, -v.facing.x);
@@ -139,21 +137,13 @@ fn place(v: SceneryIn) -> vec3<f32> {
     // Rocks and bases do not move: skip the wind for them. A tree lying
     // down does not either.
     if v.color.a > 0.0 {
-//#if high
         sway = gust(v.at, v.tint.a) * (v.color.a * SWAY_MAX * v.scale * cos(t.x) * wind_strength());
-//#else
-        sway = gust(v.at, v.tint.a) * (v.color.a * SWAY_MAX * v.scale * cos(t.x));
-//#endif
     }
-//#if high
     var shake = vec3<f32>(0.0);
     if v.color.a > 0.0 && t.x <= 0.0 {
         shake = leaf_flutter(v);
     }
     return vec3<f32>(flat_xz.x + sway.x + shake.x, ground + local.y + shake.y, flat_xz.y + sway.y + shake.z);
-//#else
-    return vec3<f32>(flat_xz.x + sway.x, ground + local.y, flat_xz.y + sway.y);
-//#endif
 }
 
 @vertex
@@ -165,15 +155,11 @@ fn vs_scenery(v: SceneryIn) -> SceneryOut {
     if t.x > 0.0 {
         nl = tipped(nl, t);
     }
-//#if high
     var n_xz = left * nl.x + v.facing * nl.z;
     if v.color.a > 0.0 && t.x <= 0.0 {
         let lean = gust(v.at, v.tint.a) * (v.color.a * wind_strength());
         n_xz = n_xz + lean * SWAY_TILT;
     }
-//#else
-    let n_xz = left * nl.x + v.facing * nl.z;
-//#endif
     var out: SceneryOut;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
     out.world = world;
@@ -425,27 +411,22 @@ fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0
     } else if in.kind == DETAIL_FOLIAGE {
         albedo = seasonal_foliage(albedo);
     }
-//#if high
     // Far crowns, past the detail's reach, get one coarse lookup of the
     // leaf map so a wood is not a flat green.
     if in.kind != DETAIL_FOLIAGE && in.kind < DETAIL_STONE && in.kind != DETAIL_NONE && eye >= TREE_REACH && in.leaf > 0.02 {
         let far = scenery_sample(2, in.local.xz * (FOLIAGE_SCALE * 0.4) + vec2<f32>(in.local.y * 0.7, 0.0), dpx.xz * (FOLIAGE_SCALE * 0.4), dpy.xz * (FOLIAGE_SCALE * 0.4), MOSS_MEAN);
         albedo = albedo * mix(vec3<f32>(1.0), muted(far.ratio, 0.5), in.leaf * 0.55);
     }
-//#endif
-    if REAL {
-        albedo = real_leaf(albedo, select(select(0.0, in.leaf, in.kind != DETAIL_NONE), 1.0, in.kind == DETAIL_FOLIAGE));
-    }
+    albedo = real_leaf(albedo, select(select(0.0, in.leaf, in.kind != DETAIL_NONE), 1.0, in.kind == DETAIL_FOLIAGE));
     albedo *= 1.0 - OCCLUDED_DARK * in.occ;
     albedo *= 1.0 - WET_DARK * drench(n);
     let unsnowed = albedo;
     // Snow on what faces up, the Highland's peaks' too.
     albedo = mix(albedo, SNOW_ALBEDO, dusting(n, in.at) * SNOW_ON_SCENERY);
-//#if high
     var c: vec3<f32>;
     let foliage = in.leafy > 0.5 && in.kind != DETAIL_NONE && in.kind < DETAIL_STONE;
     if foliage && max(in.leaf, select(0.0, 1.0, in.kind == DETAIL_FOLIAGE)) > 0.02 {
-        c = crown_light(in, albedo, unsnowed, n, front);
+        c = crown_light(in, albedo, unsnowed, n);
     } else {
         c = shade_ao(albedo, n, in.world, model_contact(in.world, in.local.y), vec3<f32>(0.0));
         let behind = max(dot(-n, g.sun_dir.xyz), 0.0);
@@ -454,29 +435,17 @@ fn fs_scenery(in: SceneryOut, @builtin(front_facing) front: bool) -> @location(0
             c += glow * g.sun_color.a * (1.0 - air_amount(in.world, distance(in.world, g.camera_pos.xyz)));
         }
     }
-//#else
-    var c = shade_ao(albedo, n, in.world, model_contact(in.world, in.local.y), vec3<f32>(0.0));
-    // Leaves and blades pass light on: with the sun behind them they glow,
-    // yellower than they are lit from the front.
-    let behind = max(dot(-n, g.sun_dir.xyz), 0.0);
-    if in.leafy > 0.5 && behind > 0.0 {
-        let glow = unsnowed * vec3<f32>(1.2, 1.1, 0.7) * g.sun_color.rgb * behind * sunlight_soft(in.world, -n);
-        c += glow * g.sun_color.a * (1.0 - air_amount(in.world, distance(in.world, g.camera_pos.xyz)));
-    }
-//#endif
     return vec4<f32>(veil(c, in.world.xz), 1.0);
 }
 
-//#if high
 // ------------------------------------------------------- foliage lighting
 //
-// High and Ultra light a crown as a body of leaves and not as a heap of
-// facets: the normal is bent toward the crown's own middle (from the
-// model-space position the fragment already has, no new data), the sun's
-// light wraps round the leaves, a leaf sheen catches the sun at the leaf's
-// own angle, and the light that comes through a leaf scales with how thin
-// the place is (the baked occlusion: the crown's rim is thin, its heart
-// thick).
+// A crown is lit as a body of leaves and not as a heap of facets: the normal is
+// bent toward the crown's own middle (from the model-space position the
+// fragment already has, no new data), the sun's light wraps round the leaves, a
+// leaf sheen catches the sun at the leaf's own angle, and the light that comes
+// through a leaf scales with how thin the place is (the baked occlusion: the
+// crown's rim is thin, its heart thick).
 
 // Where a tree's crown is centred over its foot, in tiles at scale 1 (the
 // baked crowns' leaf vertices average 3.0), and a bush's.
@@ -491,7 +460,7 @@ const LEAF_WRAP: f32 = 0.45;
 const LEAF_SHEEN: f32 = 0.2;
 const LEAF_GLOSS: f32 = 28.0;
 
-fn crown_light(in: SceneryOut, albedo: vec3<f32>, unsnowed: vec3<f32>, n: vec3<f32>, front: bool) -> vec3<f32> {
+fn crown_light(in: SceneryOut, albedo: vec3<f32>, unsnowed: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let foliage = in.kind == DETAIL_FOLIAGE;
     let lf = select(in.leaf, 1.0, foliage);
     // Bent normal: from the crown's middle out through the fragment, in the
@@ -539,7 +508,6 @@ fn crown_light(in: SceneryOut, albedo: vec3<f32>, unsnowed: vec3<f32>, n: vec3<f
     return c;
 }
 
-//#endif
 // How bright a leaf's own colour is, to carry its light and dark over to
 // a season's colour.
 fn leaf_bright(albedo: vec3<f32>) -> f32 {

@@ -106,8 +106,7 @@ pub(crate) const MODEL_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
 ];
 
 /// The instance attributes the world pass reads: the flags (the highlight
-/// is the second byte), the team colour and, for the High and Ultra hem, the
-/// lift (the Standard text declares only what it uses).
+/// is the second byte), the team colour and, for the hem, the lift.
 pub(crate) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Unorm8x4,
@@ -995,7 +994,7 @@ pub(crate) struct Parts<'a> {
     detail_sampler: &'a wgpu::Sampler,
 }
 
-/// The world pass's group: the Standard one (`detail` the 256 px pack), or the
+/// The world pass's group: High's (`detail` the 256 px pack), or the
 /// Ultra one (its pack and its sampler).
 pub(crate) fn draw_group(
     device: &wgpu::Device,
@@ -1079,9 +1078,7 @@ pub(crate) fn skin_group(
 }
 
 pub(crate) struct SoldiersGpu {
-    /// The pipelines' layout and the textured ones', for those made from the
-    /// other shader text (`other_pipelines`) and Ultra's.
-    layout: wgpu::PipelineLayout,
+    /// The textured pipelines' layout, for Ultra's.
     pub textured_layout: wgpu::PipelineLayout,
     /// The third group of the textured ones: a family's maps.
     maps_layout: wgpu::BindGroupLayout,
@@ -1232,16 +1229,6 @@ pub(crate) fn kept_vertex_buffers() -> [Option<wgpu::VertexBufferLayout<'static>
             attributes: &KEPT_SHADE,
         }),
     ]
-}
-
-/// The pipelines of the frame's soldiers from one of the world shader's
-/// texts: the models painted in vertex colours and the textured ones,
-/// skinned and kept.
-pub(crate) struct SoldierPipelines {
-    plain: wgpu::RenderPipeline,
-    textured: wgpu::RenderPipeline,
-    kept: wgpu::RenderPipeline,
-    kept_textured: wgpu::RenderPipeline,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1523,7 +1510,6 @@ pub(crate) fn make(
         mapped_at_creation: false,
     });
     SoldiersGpu {
-        layout,
         textured_layout,
         maps_layout,
         pipeline,
@@ -1565,43 +1551,6 @@ pub(crate) fn make(
 }
 
 impl SoldiersGpu {
-    /// The coloured and the textured soldiers' pipelines made from `shader`,
-    /// the world shader's other text (the ones in `self` are the first
-    /// tier's).
-    pub fn other_pipelines(
-        &self,
-        device: &wgpu::Device,
-        shader: &wgpu::ShaderModule,
-        hdr: crate::Hdr,
-    ) -> SoldierPipelines {
-        let (buffers, kept) = (vertex_buffers(), kept_vertex_buffers());
-        let make = |layout, label, vs, fs, cull_mode, buffers: &[_]| {
-            soldier_pipeline(
-                device,
-                layout,
-                shader,
-                label,
-                vs,
-                crate::Target::Color(hdr, fs),
-                cull_mode,
-                buffers,
-            )
-        };
-        let plain =
-            |label, vs, buffers: &[_]| make(&self.layout, label, vs, "fs_soldier", None, buffers);
-        let textured = |label, vs, buffers: &[_]| {
-            let back = Some(wgpu::Face::Back);
-            let fs = "fs_soldier_textured";
-            make(&self.textured_layout, label, vs, fs, back, buffers)
-        };
-        SoldierPipelines {
-            plain: plain("soldiers", "vs_soldier", &buffers),
-            textured: textured("textured soldiers", "vs_soldier_textured", &buffers),
-            kept: plain("kept soldiers", "vs_still", &kept),
-            kept_textured: textured("kept textured soldiers", "vs_still_textured", &kept),
-        }
-    }
-
     /// The Ultra world-pass group for the uploaded models, from the Ultra
     /// detail that is made.
     pub(crate) fn make_ultra_group(&mut self, device: &wgpu::Device) {
@@ -2008,7 +1957,6 @@ impl SoldiersGpu {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         shadow: bool,
-        other: Option<&SoldierPipelines>,
         which: Which,
     ) -> (u32, u32, u64) {
         let (mut calls, mut drawn, mut tris) = (0, 0, 0);
@@ -2051,8 +1999,8 @@ impl SoldiersGpu {
                 pass.set_pipeline(match (kind, ultra) {
                     ((true, _), _) => &self.ghost_pipeline,
                     ((false, true), Some((u, _))) => &u.pipeline,
-                    ((false, true), None) => other.map_or(&self.textured_pipeline, |o| &o.textured),
-                    ((false, false), _) => other.map_or(&self.pipeline, |o| &o.plain),
+                    ((false, true), None) => &self.textured_pipeline,
+                    ((false, false), _) => &self.pipeline,
                 });
                 let detail = ultra.filter(|_| kind == (false, true));
                 pass.set_bind_group(1, detail.map_or(&models.bind_group, |(_, g)| g), &[]);
@@ -2100,10 +2048,8 @@ impl SoldiersGpu {
                     if textured_now != Some(textured) {
                         pass.set_pipeline(match (textured, ultra) {
                             (true, Some((u, _))) => &u.kept,
-                            (true, None) => {
-                                other.map_or(&self.kept_textured_pipeline, |o| &o.kept_textured)
-                            }
-                            (false, _) => other.map_or(&self.kept_pipeline, |o| &o.kept),
+                            (true, None) => &self.kept_textured_pipeline,
+                            (false, _) => &self.kept_pipeline,
                         });
                         let detail = ultra.filter(|_| textured);
                         pass.set_bind_group(1, detail.map_or(&models.bind_group, |(_, g)| g), &[]);

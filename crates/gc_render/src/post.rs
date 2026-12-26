@@ -23,14 +23,12 @@ pub(crate) struct PostGpu {
     prefilter: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
-    /// The glow's first and last steps as High and Ultra draw them (Karis
-    /// averaging, a lower threshold, a warm halation on the coarse levels).
+    /// The glow's first and last steps (Karis averaging, a lower threshold, a
+    /// warm halation on the coarse levels).
     prefilter_hq: wgpu::RenderPipeline,
     up_hq: wgpu::RenderPipeline,
-    /// The composite of the Standard text, and of the High and Ultra text
-    /// (`PostGpu::composite` picks).
-    composite_std: wgpu::RenderPipeline,
-    composite_hq: wgpu::RenderPipeline,
+    /// Grades the frame onto the screen.
+    pub composite: wgpu::RenderPipeline,
     glow: bool,
     /// The grade (see [`Grade`]), read by the composite and the glow.
     grade: wgpu::Buffer,
@@ -41,8 +39,8 @@ pub(crate) struct PostGpu {
     lut_key: Cell<Option<GradeKey>>,
     /// Frames to wait before the table is made again (see `LUT_EVERY`).
     lut_wait: Cell<u32>,
-    /// Whether the High and Ultra glow is the one drawn this frame.
-    hq: Cell<bool>,
+    /// Whether the plain glow is the one drawn this frame (Clarity's).
+    plain: Cell<bool>,
 }
 
 /// The picture's own motion: the screen shake and the letterbox bars
@@ -92,28 +90,25 @@ struct Grade {
     /// Tilt-shift strength, sun shaft strength, and the sun's place on the
     /// screen.
     focus: [f32; 4],
-    /// x: the tier (0 standard, 1 High, 2 Ultra), y: 1 for the hue-keeping
-    /// film curve and the grade table (0 for the plain curve), z: unused,
-    /// w: the height of the glow's first level in texels.
+    /// x: unused, y: 1 for the hue-keeping film curve and the grade table (0
+    /// for the plain curve, as Clarity has), z: unused, w: the height of the glow's first level in texels.
     mode: [f32; 4],
-    /// The glow of High and Ultra: x the threshold, y the knee, z how
-    /// strongly it adds (a multiplier on the glow's own strength), w how warm
-    /// the coarse levels are (the halation).
+    /// The glow: x the threshold, y the knee, z how strongly it adds (a
+    /// multiplier on the glow's own strength), w how warm the coarse levels are
+    /// (the halation).
     bloom: [f32; 4],
-    /// The weather's veils (High and Ultra). x: rain, y: snow, z: the
-    /// waste's dust (each 0 to 1), w: how many layers of rain and snow to
-    /// draw (0 for none).
+    /// The weather's veils. x: rain, y: snow, z: the waste's dust (each 0 to
+    /// 1), w: how many layers of rain and snow to draw (0 for none).
     air: [f32; 4],
     /// x: how far the rain leans across the screen (a shear of its streaks),
     /// y: how strong the veils are at this zoom, z: 1 where Ultra's
     /// extras (the lens ghosts) are on, w: how many distortions there are.
     view: [f32; 4],
-    /// Heat haze and shock rings (High and Ultra), at most
-    /// [`MAX_DISTORTIONS`]: the source's place on the screen (xy, a share of
-    /// its size), its radius (z, a share of the screen's height) and its
-    /// strength (w, a share of the screen's height the picture is moved by;
-    /// above zero a column of shimmering air over a fire, below it a ring
-    /// of shocked air). `view.w` counts them.
+    /// Heat haze and shock rings, at most [`MAX_DISTORTIONS`]: the source's
+    /// place on the screen (xy, a share of its size), its radius (z, a share of
+    /// the screen's height) and its strength (w, a share of the screen's height
+    /// the picture is moved by; above zero a column of shimmering air over a
+    /// fire, below it a ring of shocked air). `view.w` counts them.
     distort: [[f32; 4]; MAX_DISTORTIONS],
     /// The way out of the eye through the screen: its middle, and what a step
     /// of 1 across and up the screen (-1 to 1) adds. Rain and snow fall
@@ -289,12 +284,11 @@ pub(crate) fn make(
             texture(4),
         ],
     });
-    // Two texts of the one file (`variant.rs`): Standard's is what it always
-    // was, and High and Ultra's has the filmic curve, the grade table and the
-    // weather veils. Neither pays for the other's code.
-    let module = |label, high| crate::shader::module(device, label, source(high));
-    let shader = module("post.wgsl", false);
-    let shader_high = module("post.wgsl, High and Ultra", true);
+    let shader = crate::shader::module(
+        device,
+        "post.wgsl",
+        crate::real::text("post.wgsl", include_str!("shaders/post.wgsl")),
+    );
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("post"),
         mag_filter: wgpu::FilterMode::Linear,
@@ -303,51 +297,50 @@ pub(crate) fn make(
     });
     // The glow chain's pipelines draw into the HDR format; `None` for
     // `chain` is the composite, drawing to the screen.
-    let pipeline =
-        |shader: &wgpu::ShaderModule, label, fs, chain: Option<Option<wgpu::BlendState>>| {
-            let (layout, format, blend) = match chain {
-                Some(blend) => (&chain_layout, hdr_format, blend),
-                None => (&composite_layout, screen_format, None),
-            };
-            let strength = if glow { BLOOM_STRENGTH } else { 0.0 };
-            let constants: &[(&str, f64)] = match chain {
-                Some(_) => &[],
-                None => &[("BLOOM_STRENGTH", strength)],
-            };
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some(label),
-                bind_group_layouts: &[Some(layout)],
-                immediate_size: 0,
-            });
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: shader,
-                    entry_point: Some("vs_fullscreen"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some(fs),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants,
-                        ..Default::default()
-                    },
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+    let pipeline = |label, fs, chain: Option<Option<wgpu::BlendState>>| {
+        let (layout, format, blend) = match chain {
+            Some(blend) => (&chain_layout, hdr_format, blend),
+            None => (&composite_layout, screen_format, None),
         };
+        let strength = if glow { BLOOM_STRENGTH } else { 0.0 };
+        let constants: &[(&str, f64)] = match chain {
+            Some(_) => &[],
+            None => &[("BLOOM_STRENGTH", strength)],
+        };
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(label),
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_fullscreen"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fs),
+                compilation_options: wgpu::PipelineCompilationOptions {
+                    constants,
+                    ..Default::default()
+                },
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
     let lut = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("grade table"),
         size: wgpu::Extent3d {
@@ -374,18 +367,12 @@ pub(crate) fn make(
     });
     PostGpu {
         hdr_format,
-        prefilter: pipeline(&shader, "glow prefilter", "fs_bloom_prefilter", Some(None)),
-        down: pipeline(&shader, "glow down", "fs_bloom_down", Some(None)),
-        up: pipeline(&shader, "glow up", "fs_bloom_up", Some(add)),
-        prefilter_hq: pipeline(
-            &shader_high,
-            "glow prefilter hq",
-            "fs_bloom_prefilter_hq",
-            Some(None),
-        ),
-        up_hq: pipeline(&shader_high, "glow up hq", "fs_bloom_up_hq", Some(add)),
-        composite_std: pipeline(&shader, "composite", "fs_composite", None),
-        composite_hq: pipeline(&shader_high, "composite hq", "fs_composite", None),
+        prefilter: pipeline("glow prefilter", "fs_bloom_prefilter", Some(None)),
+        down: pipeline("glow down", "fs_bloom_down", Some(None)),
+        up: pipeline("glow up", "fs_bloom_up", Some(add)),
+        prefilter_hq: pipeline("glow prefilter hq", "fs_bloom_prefilter_hq", Some(None)),
+        up_hq: pipeline("glow up hq", "fs_bloom_up_hq", Some(add)),
+        composite: pipeline("composite", "fs_composite", None),
         chain_layout,
         composite_layout,
         sampler,
@@ -394,7 +381,7 @@ pub(crate) fn make(
         lut_view,
         lut_key: Cell::new(None),
         lut_wait: Cell::new(0),
-        hq: Cell::new(false),
+        plain: Cell::new(false),
         grade: device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("grade"),
             size: size_of::<Grade>() as u64,
@@ -404,28 +391,10 @@ pub(crate) fn make(
     }
 }
 
-/// The post shader's text for Standard (`high` false) or for High and Ultra.
-fn source(high: bool) -> String {
-    crate::variant::select(
-        &crate::real::text("post.wgsl", include_str!("shaders/post.wgsl")),
-        high,
-    )
-}
-
 /// The fewest frames between two makes of the grade table.
 const LUT_EVERY: u32 = 8;
 
 impl PostGpu {
-    /// The pipeline that grades the frame onto the screen: the High and Ultra
-    /// one when this frame's grade is theirs (`write_grade` says).
-    pub fn composite(&self) -> &wgpu::RenderPipeline {
-        if self.hq.get() {
-            &self.composite_hq
-        } else {
-            &self.composite_std
-        }
-    }
-
     /// Upload the grade of `look`, and the time for the film grain.
     #[allow(clippy::too_many_arguments)]
     pub fn write_grade(
@@ -443,13 +412,9 @@ impl PostGpu {
         screened: &Screened,
     ) {
         // Clarity keeps the plain curve and the plain glow, whatever the tier.
-        let tier = if quality.clarity {
-            Tier::Standard
-        } else {
-            quality.tier
-        };
-        self.hq.set(tier != Tier::Standard);
-        if tier != Tier::Standard {
+        let plain = quality.clarity;
+        self.plain.set(plain);
+        if !plain {
             let key = GradeKey::of(look);
             // The table is made on the CPU, so a look that moves every frame
             // (the clock, the land under the camera, the weather) is let be
@@ -476,10 +441,9 @@ impl PostGpu {
                 );
             }
         }
-        let ultra = tier == Tier::Ultra;
+        let ultra = !plain && quality.tier == Tier::Ultra;
         // Ultra's extras go while the governor holds the sky's off.
         let extras = ultra && quality.shed_lane() < 8.5;
-        let veils = tier != Tier::Standard;
         let grade = Grade {
             tone: [look.exposure, look.contrast, look.saturation, look.vignette],
             shadow_tint: rgba(look.shadow_tint, 0.0),
@@ -505,15 +469,15 @@ impl PostGpu {
                 cinema.sun[1],
             ],
             mode: [
-                tier.lane(),
-                f32::from(u8::from(tier != Tier::Standard && filmic)),
+                0.0,
+                f32::from(u8::from(!plain && filmic)),
                 0.0,
                 (world_height / 2).max(1) as f32,
             ],
             // The plain glow: a threshold of 2.2 and a knee of 0.8, as it always
-            // was. High and Ultra: light from about the white of sunlit paint
+            // was. The full one: light from about the white of sunlit paint
             // glows, over a knee that starts it near 0.55, less strongly and with a warm halation.
-            bloom: if tier == Tier::Standard {
+            bloom: if plain {
                 [2.2, 0.8, 1.0, 0.0]
             } else {
                 [
@@ -524,14 +488,14 @@ impl PostGpu {
                 ]
             },
             air: [
-                if veils { air.rain } else { 0.0 },
-                if veils { air.snow } else { 0.0 },
-                if veils { air.dust } else { 0.0 },
+                if plain { 0.0 } else { air.rain },
+                if plain { 0.0 } else { air.snow },
+                if plain { 0.0 } else { air.dust },
                 // Three layers on High, five (two nearer ones) on Ultra.
-                match (veils, extras) {
-                    (false, _) => 0.0,
-                    (true, false) => 3.0,
-                    (true, true) => 5.0,
+                match (plain, extras) {
+                    (true, _) => 0.0,
+                    (false, false) => 3.0,
+                    (false, true) => 5.0,
                 },
             ],
             view: [
@@ -540,12 +504,8 @@ impl PostGpu {
                 // view's far zooms, where these take over.
                 0.55 + 0.45 * ((air.zoom - 40.0) / 90.0).clamp(0.0, 1.0),
                 f32::from(u8::from(extras)),
-                // Under Clarity (the plain tier above) there is no haze.
-                if tier == Tier::Standard {
-                    0.0
-                } else {
-                    screened.count as f32
-                },
+                // Under Clarity there is no haze.
+                if plain { 0.0 } else { screened.count as f32 },
             ],
             distort: screened.distort,
             ray: screened.ray.map(|v| v.extend(0.0).to_array()),
@@ -731,10 +691,10 @@ impl PostGpu {
         let Some(first) = t.levels.first() else {
             return 0;
         };
-        let (prefilter, up) = if self.hq.get() {
-            (&self.prefilter_hq, &self.up_hq)
-        } else {
+        let (prefilter, up) = if self.plain.get() {
             (&self.prefilter, &self.up)
+        } else {
+            (&self.prefilter_hq, &self.up_hq)
         };
         pass(encoder, prefilter, &t.groups()[0], &first.view, clear);
         for pair in t.levels.windows(2) {

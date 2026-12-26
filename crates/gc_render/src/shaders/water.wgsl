@@ -1,5 +1,5 @@
-// The water's own surface, for the realistic look on High and Ultra
-// (water.rs). It goes behind the Ultra world shader and uses its functions.
+// The water's own surface (water.rs). It goes behind the Ultra world shader and
+// uses its functions.
 //
 // The ground is drawn first as a dry bed. Over it go two draws of one mesh:
 // `fs_water_through` dims what is under the surface by the way its light goes
@@ -274,11 +274,7 @@ fn wt_mirror(wp: vec3<f32>, r: vec3<f32>, sun: f32, off: f32) -> vec3<f32> {
     let d = normalize(vec3<f32>(r.x, max(r.y, 0.03), r.z));
     let side = d.xz / max(length(d.xz), 1e-3);
     let climb = d.y / max(length(d.xz), 1e-3);
-    var sky = sky_color(d, false);
-    if g.light_meta.w > 0.02 {
-        let cl = sky_clouds(d, pow(max(dot(d, g.sun_dir.xyz), 0.0), 3.0));
-        sky = mix(sky, cl.rgb, cl.a);
-    }
+    let sky = sky_color(d, false);
     // Clear of the land's height by the time it gets there.
     if climb * max(off, 1.0) > 5.0 {
         return sky;
@@ -410,9 +406,9 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // A fen's water is brown, a highland's cold: a third of the land's hue.
     var body = clear * mix(vec3<f32>(1.0), water_albedo(xz) / vec3<f32>(0.0116, 0.0467, 0.0467), 0.35);
     let cloudy = 0.8 + 0.4 * run.height;
-    // (Darker in the realistic look, whose storm sun is strong and warm: it
-    // would light the silt to the colour of dry sand.)
-    body = mix(body, WT_SILT * select(1.0, 0.4, REAL) * cloudy, w.flood);
+    // (Dark, for the storm's sun is strong and warm: it would light the silt to
+    // the colour of dry sand.)
+    body = mix(body, WT_SILT * 0.4 * cloudy, w.flood);
     // Thin crests let the light through.
     let crest = max(mix(still.height, run.height, runs) - 0.5, 0.0) * 0.9;
     body = body * (1.0 + crest * open);
@@ -429,13 +425,11 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
     // (Within the shore map's reach the finer distance.)
     let land_off = select(wd.a * SHORE_REACH - 1.0, max(ashore, 0.0), ashore < 3.0) * (1.0 - 0.9 * w.dug);
     var mirror = wt_mirror(wp, r, sun, land_off);
-    if REAL {
-        // Rain breaks the mirror up, and the river under it is dark and cold
-        // with only a gleam of the low sun's sky.
-        let rain = smoothstep(0.4, 0.9, g.misc.w);
-        let cold = luma(mirror) * vec3<f32>(0.80, 1.0, 1.12);
-        mirror = mix(mirror, mix(cold, mirror, 0.35) / (1.6 + 2.5 * luma(mirror)), rain);
-    }
+    // Rain breaks the mirror up, and the river under it is dark and cold
+    // with only a gleam of the low sun's sky.
+    let rain = smoothstep(0.4, 0.9, g.misc.w);
+    let cold = luma(mirror) * vec3<f32>(0.80, 1.0, 1.12);
+    mirror = mix(mirror, mix(cold, mirror, 0.35) / (1.6 + 2.5 * luma(mirror)), rain);
     // Under heavy cloud the sun has no edge to glitter with.
     let dull = 1.0 - 0.85 * smoothstep(0.35, 0.8, g.light_meta.w);
     var glint = g.sun_color.rgb * min(wt_glint(n, v, lost) * 0.6, 0.8) * sun * edge * dull;

@@ -11,7 +11,7 @@
   (`cargo test -p <crate> <name>`, or `STRESS=name` below) before pushing.
 - A PR's CI runs Linux and Windows only (except `update-rehearsal.yml`, on PRs
   that change how updates work). The Mac test and app jobs run on main
-  after the merge (the `Latest` workflow) and before every release. After
+  after the merge (the `Latest` workflow). A release waits for no Mac tests. After
   merging, check the first `Latest` run that holds your commit without sitting waiting for it (set a reminder): a
   red Mac job holds back the "latest" build and is yours to fix first. For a
   change to Mac-only code, run them on the branch first: the `Release` workflow

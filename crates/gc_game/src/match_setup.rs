@@ -53,6 +53,9 @@ pub(crate) struct UnitTable {
     pub(crate) heroes: Vec<gc_ai::army::HeroType>,
 }
 
+/// How far the camera stands from the ground as a match starts, in tiles.
+const START_ZOOM: f32 = 58.0;
+
 impl UnitTable {
     /// Whether type `unit` is undead: flagged so in Conquest, else it never
     /// routs (living workers never rout either, but only in Conquest).
@@ -1214,11 +1217,7 @@ impl Running {
             }
         });
         self.tell_minds();
-        self.start_zoom(if gc_render::Renderer::realistic() {
-            58.0
-        } else {
-            80.0
-        });
+        self.start_zoom(START_ZOOM);
         self.cut_to(self.own_place(me));
         self.lay_out(c.desk);
     }
@@ -1292,11 +1291,7 @@ impl Running {
         let focus = start.unwrap_or_else(|| self.own_place(me));
         self.camera.focus = focus;
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
-        self.start_zoom(if gc_render::Renderer::realistic() {
-            58.0
-        } else {
-            80.0
-        });
+        self.start_zoom(START_ZOOM);
     }
 
     /// Seat the sides of a restaged battle as they were named in its

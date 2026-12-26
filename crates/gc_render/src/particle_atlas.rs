@@ -1,11 +1,8 @@
-//! The particle atlas of High and Ultra: sixteen pictures of four channels.
+//! The particle atlas: sixteen pictures of four channels, a 4 by 4 grid of
+//! RGBA8 pictures, so that smoke can be eroded and shaded and fire can be drawn
+//! from flame tongues:
 //!
-//! Standard keeps the small single-channel atlas of `particles.rs` (four
-//! columns by two rows). High and Ultra draw from this one instead, a 4 by 4
-//! grid of RGBA8 pictures, so that smoke can be eroded and shaded and fire can
-//! be drawn from flame tongues:
-//!
-//! - the four puffs (cells 0 to 3): R the density (the Standard picture), G
+//! - the four puffs (cells 0 to 3): R the density, G
 //!   the thickness (how much smoke the light has to get through), B a second
 //!   noise that tiles inside its cell (what erodes a puff into wisps, and what
 //!   Ultra scrolls to churn its inside), A the thin fringe where a puff is
@@ -131,7 +128,7 @@ pub(crate) fn atlas(cell: usize) -> Vec<(u32, u32, Vec<u8>)> {
                 };
                 let pixel = match index {
                     0..=7 => {
-                        let shape = Shape::STANDARD[index];
+                        let shape = Shape::PLAIN[index];
                         let d = density(shape, x, y);
                         let thick = d.powf(1.4);
                         let fringe = 4.0 * d * (1.0 - d);
@@ -215,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn the_red_channel_of_the_old_pictures_is_the_old_density() {
+    fn the_red_channel_of_the_plain_pictures_is_their_density() {
         let levels = atlas(HIGH_CELL);
         let (w, texels) = (levels[0].0 as usize, &levels[0].2);
         for cell in 0..8 {
@@ -223,7 +220,7 @@ mod tests {
             for (tx, ty) in [(64, 64), (30, 90), (100, 20)] {
                 let x = (tx as f32 + 0.5) / HIGH_CELL as f32 * 2.0 - 1.0;
                 let y = (ty as f32 + 0.5) / HIGH_CELL as f32 * 2.0 - 1.0;
-                let want = (density(Shape::STANDARD[cell], x, y) * 255.0 + 0.5) as u8;
+                let want = (density(Shape::PLAIN[cell], x, y) * 255.0 + 0.5) as u8;
                 assert_eq!(texels[((oy + ty) * w + ox + tx) * 4], want);
             }
         }

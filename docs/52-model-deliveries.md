@@ -108,11 +108,11 @@ The packs are not committed.
 
 The packs are too big to build into the game: all four factions' 2.3 GB would pass the 2 GB a Windows program may have, and the Mac app would hold them twice. They lie beside it as compressed files, which it reads when it starts.
 
-The art was first released on 26 December 2026. A build that lists art files (`assets/art.list`) draws the realistic look and has no older models in it; `GC_REAL=0` or `1` (a dev knob) says otherwise for one run. Putting files on the art release makes them public for good, which is Mario's decision.
+The art was first released on 26 December 2026. A build that lists art files (`assets/art.list`) has no older models in it. Putting files on the art release makes them public for good, which is Mario's decision.
 
 ### While art is being made
 
-Put `.pak` files in `assets/revamp/` (git ignores it), or name another folder in `GRUBCRAFT_ART`. To try new packs, empty `assets/art.list` in your checkout (and don't commit that): the game then reads them as they are when it starts, with `GC_REAL=1` for the new look: no rebuild, nothing to compress. Those packs are then all the models the game has.
+Put `.pak` files in `assets/revamp/` (git ignores it), or name another folder in `GRUBCRAFT_ART`. To try new packs, empty `assets/art.list` in your checkout (and don't commit that): the game then reads them as they are when it starts: no rebuild, nothing to compress. Those packs are then all the models the game has.
 
 ### Releasing art
 
@@ -126,7 +126,7 @@ From then on `scripts/art-files.py fetch` brings the files into `assets/art/` (g
 
 `gc_artbake --ship PACKS --out ART` compresses every pack of a folder with zstd and writes `art.list`, which has a line per file: the pack's name, both sizes and the file's SHA-256 ([`gc_assets::shipped`](../crates/gc_assets/src/shipped.rs)). `.pak` files stay as they are, so deleting that module and `ship.rs` undoes it.
 
-Four packs do not join the soldiers and buildings (`gc_art::files::Apart`). With loose packs each has a folder of its own, and `--ship` looks in those too: `plants/scenery.pak` (trees, bushes, grass and rocks), `faction-ground/faction-ground.pak` (the ground of each faction's land) `effects/effects.pak` (the battle effects' picture sheets) and `portraits/portraits.png` with `portraits.txt` (the portraits of the new models and the names of their cells, which `--ship` makes one pack of; they are left out, and the log says so, if the names are not those of `assets/portraits.txt`). Only the realistic look loads the ground and the sheets, and both are let go once the GPU has them; below High the sheets are read again when they are first wanted. The village's houses, haystack, fence, stall and banners come in the wild packs, and `gc_game::models` copies them out with their maps, by their old scenery names, while each pack is in memory.
+Four packs do not join the soldiers and buildings (`gc_art::files::Apart`). With loose packs each has a folder of its own, and `--ship` looks in those too: `plants/scenery.pak` (trees, bushes, grass and rocks), `faction-ground/faction-ground.pak` (the ground of each faction's land) `effects/effects.pak` (the battle effects' picture sheets) and `portraits/portraits.png` with `portraits.txt` (the portraits of the new models and the names of their cells, which `--ship` makes one pack of; they are left out, and the log says so, if the names are not those of `assets/portraits.txt`). The ground and the sheets are let go once the GPU has them. The village's houses, haystack, fence, stall and banners come in the wild packs, and `gc_game::models` copies them out with their maps, by their old scenery names, while each pack is in memory.
 
 - **Why zstd and not xz**: xz is about a tenth smaller, but too slow to read at every start, so the game would unpack 2.3 GB at its first run and keep both. The packs' own bytes unpack from zstd in about 4 seconds on one thread, and the 16 MB frames let several share the work.
 - **Knowing its art**: the program has the list compiled in and wants exactly those files. The size of each is checked at the start and each frame's checksum as it is unpacked; the SHA-256 only after a download or before a repair.

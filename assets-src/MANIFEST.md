@@ -1151,7 +1151,7 @@ The small marks (`Shrine Stone`, `Rally Pennant`, `Waystation Ruin`, `Waystation
 
 ## The factions' ground (`assets/revamp/faction-ground/faction-ground.pak`, not in git)
 
-Twelve kits at 1,024 px, three a faction, for the ground of each faction's land in the realistic look (`docs/31-surface-detail.md`, "The factions' ground"). The roster and its order are `assets-src/faction-ground/materials.json`. The Clans' three are scans as they are; the other nine are our own work, made by `tools/ground_textures/faction_{brood,concord,choir}.py` from noise and shapes with some of the scans below in them (brood_resin and choir_shards use none). To make them again, with the scans in `sets/`:
+Twelve kits at 1,024 px, three a faction, for the ground of each faction's land (`docs/31-surface-detail.md`, "The factions' ground"). The roster and its order are `assets-src/faction-ground/materials.json`. The Clans' three are scans as they are; the other nine are our own work, made by `tools/ground_textures/faction_{brood,concord,choir}.py` from noise and shapes with some of the scans below in them (brood_resin and choir_shards use none). To make them again, with the scans in `sets/`:
 
 ```sh
 python3 -I tools/ground_textures/fetch.py sets polyhaven:dirt_floor polyhaven:grey_stone_path polyhaven:farm_furrows polyhaven:tiger_rock polyhaven:brown_mud_dry polyhaven:roots polyhaven:mud_cracked_dry_riverbed_002 polyhaven:moon_dusted_03 polyhaven:monastery_stone_floor polyhaven:mud_cracked_dry_03 polyhaven:marble_cliff_02

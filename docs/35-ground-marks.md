@@ -111,7 +111,7 @@ adapter's own limit (every desktop GPU we target allows 128 or more).
 
 ## On the Conquest map
 
-The marks are drawn in every match that ticks a world, Conquest included: nothing in `ScarView` or the shader looks at the mode. On a Conquest map the felled tiles of a clearing worker, the scorch of a Concord burning, the tracks and fights of armies and the stumps all show on open ground, and the soaked ground of rain does too. A faction's own land (tilled Clans fields, Brood flesh and so on, [33](33-faction-lands.md)) is drawn over the marks. In the realistic look it shows them in its own way: worn tiles as a path of that faction's kind, and scorch as char and ash. In the painted looks ground a faction has made its own is never shown trodden bare or charred. Checked on `--conquest four_teeth` with forced marks on 2026-10-24.
+The marks are drawn in every match that ticks a world, Conquest included: nothing in `ScarView` or the shader looks at the mode. On a Conquest map the felled tiles of a clearing worker, the scorch of a Concord burning, the tracks and fights of armies and the stumps all show on open ground, and the soaked ground of rain does too. A faction's own land (tilled Clans fields, Brood flesh and so on, [33](33-faction-lands.md)) is drawn over the marks. It shows them in its own way: worn tiles as a path of that faction's kind, and scorch as char and ash. Checked on `--conquest four_teeth` with forced marks on 2026-10-24.
 
 ## Not yet
 

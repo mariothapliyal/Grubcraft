@@ -19,32 +19,27 @@ pub const WARP: f32 = 0.5;
 /// which never reads higher than the heightmap's top, so it adds nothing.
 pub const RELIEF_MAX: f32 = SMALL_RELIEF + CRAG_RELIEF + SPIRE_RELIEF;
 
-/// The world shader's own text, with both tiers' parts (`variant.rs`);
-/// `world_body` picks one. The Ultra ground splices into the High and Ultra
-/// text, see ground_ultra.rs.
+/// The world shader's own text. Ultra's ground splices into it, see
+/// ground_ultra.rs.
 pub(crate) const WORLD: &str = include_str!("shaders/world.wgsl");
 
-/// The world shader's text for Standard (`high` false) or for High and Ultra.
-pub(crate) fn world_body(high: bool) -> String {
-    let body = crate::variant::select(&crate::real::text("world.wgsl", WORLD), high);
+/// The world shader without the constants in front of it.
+pub(crate) fn world_body() -> String {
+    let body = crate::real::text("world.wgsl", WORLD);
     let body = crate::bridge_bend::apply(&body).expect("bridges bend in world.wgsl");
-    if high && crate::real::on() {
-        return crate::weather::apply(&body).expect("the weather goes into world.wgsl");
-    }
-    body
+    crate::weather::apply(body)
 }
 
-/// The world shader for the Ultra entries: the High and Ultra text with
-/// Ultra's shadows and light in the air in it (shadow_ultra.rs), and the
-/// constants in front.
+/// The world shader for the Ultra entries: with Ultra's shadows and light in
+/// the air in it (shadow_ultra.rs), and the constants in front.
 pub(crate) fn world_source_ultra() -> Result<String, String> {
-    Ok(world_head() + &crate::shadow_ultra::apply(&world_body(true))?)
+    Ok(world_head() + &crate::shadow_ultra::apply(&world_body())?)
 }
 
 /// `text` for a pipeline that only ever draws at `tier`: it is written in as
-/// a number, so the GPU's compiler drops the other tiers' looks. Left in,
+/// a number, so the GPU's compiler drops the other tier's looks. Left in,
 /// never taken, they cost the ground a tenth of a big fight's frame. (Not for
-/// the plants' shader, which High and Ultra share.)
+/// the plants' shader, which every tier shares.)
 pub(crate) fn at_tier(text: &str, tier: crate::Tier) -> String {
     text.replace("g.quality.x", &format!("{:?}", tier.lane()))
 }
@@ -67,10 +62,9 @@ pub(crate) fn world_head() -> String {
     head
 }
 
-/// The world shader with the constants in front of it, for Standard
-/// (`high` false) or for High and Ultra.
-pub(crate) fn world_source_for(high: bool) -> String {
-    world_head() + &world_body(high)
+/// The world shader with the constants in front of it.
+pub(crate) fn world_source() -> String {
+    world_head() + &world_body()
 }
 
 /// The cliff mask texture's contents: for each half-tile cell, 0 unless

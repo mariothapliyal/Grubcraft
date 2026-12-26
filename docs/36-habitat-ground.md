@@ -18,7 +18,7 @@ when the map is loaded, four bytes a tile (`Terrain::look`):
 | R, G, B | what the grass colour is multiplied by (128 leaves it as it is, 255 doubles it) |
 | A | a pattern drawn over the grass: one of the `GROUND_*` kinds in `gc_render`, 0 for none |
 
-In the realistic look on Ultra, beaches and bone drifts are the ground kit's
+On Ultra, beaches and bone drifts are the ground kit's
 sand with no paint over it, crust, bone and straw take the texture under
 them, and a pattern gives way to its neighbours over a tile (`ug_pattern` in
 `world_ultra.wgsl`).

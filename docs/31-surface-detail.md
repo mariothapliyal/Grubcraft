@@ -51,6 +51,8 @@ The first stage of the next-generation graphics plan. It is render only: no simu
 
 ### The tiers
 
+*Since 26 December 2026 the `Standard` tier described here is gone: every preset draws the same look, Battery, Balanced and High at `Tier::High` and Ultra at `Tier::Ultra`, and `Spend` says how much of it each pays for ([12](12-performance.md)). This page keeps what each stage did and measured at the time; read "Standard" as history.*
+
 `gc_render::Tier` is `Standard` (Battery and Balanced), `High` and `Ultra`, and `gc_game` sets it every frame from the Graphics preset with `Renderer::set_quality` (`--quality battery|balanced|high|ultra` overrides the saved preset for one run, as the other dev flags do). `Quality::clarity` goes with it: Clarity keeps the water plain, with no sparkle, no light patterns on the bed and no flotsam.
 
 - **Ultra is a new Graphics preset**, after High (`GraphicsPreset::ALL` has four entries). It sizes the world as High does (always full resolution) and thins no effects. **The Settings menu does not offer it yet** (`GraphicsPreset::MENU` is Battery, Balanced, High; the stepper shows Ultra only when a hand-edited file sets it): Ultra's extra cost is meant to be held by the frame-time governor of the plan's stage 3, and in this build Ultra, like High, turns the resolution governor off, so on a weak GPU nothing would give way. `--quality ultra` and the settings file reach it. A saved settings file with a preset this build does not know loads as the default, Balanced, rather than failing to load (a tolerant `Deserialize`, so a file written by a later build still opens in this one). The other way is not forgiven: a file saved with `graphics: Ultra` makes an older build reject the whole file (it falls back to defaults and keeps a `.broken` copy), which matters when bisecting or downgrading with Ultra set.
@@ -122,9 +124,9 @@ Real-game screenshots, before and after, are in `/mnt/project-files/screenshots/
 
 The adapter preference (a discrete GPU before an integrated one), the `Capabilities` struct the plan's later stages read, the frame-time governor that would move the tier by itself, and moving the settings before the renderer is built: none of these were needed for the tier switch, and the first needs hardware to test on that the cloud container does not have. The water's firelight is checked only against a forced test light (no replay has a fire beside water at night), and the glitter and the caustics only in the sunlit scenes above.
 
-## Water, stage 2: a surface of its own (2026-12-25, the realistic look)
+## Water, stage 2: a surface of its own (2026-12-25)
 
-With `GC_REAL=1` the ground no longer paints the water into itself. The ground is drawn as a dry bed and the water is a mesh laid over it, so the bed, reeds, stones and wading soldiers are all seen through it, and it can swell, freeze, run low or stand in a moat without the ground knowing. The standard tiers and the old look keep the water of stage 1.
+The ground no longer paints the water into itself. The ground is drawn as a dry bed and the water is a mesh laid over it, so the bed, reeds, stones and wading soldiers are all seen through it, and it can swell, freeze, run low or stand in a moat without the ground knowing. The standard tiers and the old look keep the water of stage 1.
 
 ### How it is drawn (`water.rs`, `shaders/water.wgsl`)
 
@@ -163,7 +165,6 @@ The game digs what the rules say: each finished channel tile gives its piece of 
 - **Under a gate's causeway** nothing is cut: the causeway's own piece lies on the ground, and the ditch ends square against it.
 - **On a slope** a piece tips with the ground, so a run has no steps in it.
 - **On an earth bank** men are drawn up its slope and over its crest, and in a dry moat down on its bed. A frozen one keeps its water under ice, and they walk on that.
-- Where the water is the old kind (High and Ultra without `GC_REAL`, and the lower tiers) a full moat shows the piece with water modelled in it.
 
 `MOAT_SCENE=out.gcr cargo test --release -p gc_game moat_scene -- --ignored` records a match to look at: workers dig a two-wide moat with a bend from the river, with a palisade, a gate and an earth bank, and six regiments march out over the causeway and back. Seen there: the moat fills from the river as it is dug, and the regiments cross with none stuck. `MOAT_FACTION=Brood` (`Concord`, `Choir`) has another faction dig it, and `MOAT_WINTER=1` plays on till the river and the moat freeze, the army crosses the ice and a regiment too heavy for it breaks through.
 
@@ -591,6 +592,8 @@ The third stage of the next-generation graphics plan (`/mnt/project-files/plans/
 
 ### Two shader texts (the Windows smoke run)
 
+*Gone since 26 December 2026, with the Standard tier: there is one text of each shader, and `variant.rs` and `looks.rs` went with it.*
+
 The first version of this stage left the High and Ultra looks in the shared `world.wgsl` and `post.wgsl` behind the quality lane, so every tier compiled them. On Windows every pipeline goes through FXC, and the stage broke the smoke run on the software GPU (WARP): the run, which takes about seven minutes on main, no longer finished in fifteen. Measured with the real FXC (`d3dcompiler_47.dll` under Wine, naga's HLSL as wgpu writes it, one compile a pipeline, the same machine for both): the world pipelines' FXC time went from 128.5 s to 170.9 s (+33%); the terrain shader (three pipelines, `fs_terrain`, `_keep`, `_kept`) from 41.6 s to 57.5 s each, its bytecode from 595 KB to 679 KB; `fs_soldier_textured` doubled (26 to 53 KB), `fs_composite` tripled (8.3 to 24 KB), `fs_block` and `fs_soldier` grew by a third. Nothing in the shaders stands out as a pathological construct (the loops are few and bounded; the added code is straight arithmetic and a few more reads), it is that much more code in the shaders that were already the largest in the game, with the Standard tier carrying all of it behind branches. Only Windows CI can say whether this was the whole of the smoke run's slowdown (no WARP was available to run the frames), but a Standard shader that is the same text as main's cannot be slower than main's.
 
 So the project rule (the Standard tier does not pay for High and Ultra code) now holds in the shader text, not in a branch: `variant.rs` cuts two texts from one file, a part between `//#if high` and `//#endif` (with an optional `//#else` for what only Standard has) belongs to the High and Ultra text, and the Standard text comes out **byte for byte what main had** (checked against main's `world.wgsl` and `post.wgsl` when this was made; `the_standard_text_has_none_of_the_high_looks` keeps the High code and lanes out of it, and `shaders_validate` runs both texts of every shader through naga and its MSL writer). To change a shader that has both texts, edit the shared lines once and the part in the one text it concerns; keep a function's Standard version as it was.
@@ -893,7 +896,7 @@ Lavapipe at 1280 by 720, `--gpu-times --no-governor`, 40 frames, GPU time per fr
 
 ## The factions' ground (2026-12-25)
 
-In the realistic look, the ground of each faction's land (docs/33) is
+The ground of each faction's land (docs/33) is
 drawn from textures: twelve kits, three a faction, in
 `assets/revamp/faction-ground/faction-ground.pak`. The pack goes in git no more than the
 revamp's other packs do, and without it the lands look as they did.

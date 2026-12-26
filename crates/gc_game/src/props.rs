@@ -1,7 +1,6 @@
-//! Small things the realistic look draws as textured models in place of
-//! their boxes: graves, items, ladders, arrows, standards, rafts and the
-//! chips knocked off buildings. A model the pack lacks, and every one with
-//! the painted look on, leaves the boxes as they are.
+//! Small things drawn as textured models in place of their boxes: graves,
+//! items, ladders, arrows, standards, rafts and the chips knocked off
+//! buildings. A model the pack lacks leaves its box as it is.
 
 use gc_data::Faction;
 use gc_sim::structures::Trap;
@@ -119,11 +118,8 @@ pub struct Props {
 }
 
 impl Props {
-    /// The models `find` has by name; none of them unless `realistic`.
-    pub fn new(find: impl Fn(&str) -> Option<usize>, realistic: bool) -> Props {
-        if !realistic {
-            return Props::default();
-        }
+    /// The models `find` has by name.
+    pub fn new(find: impl Fn(&str) -> Option<usize>) -> Props {
         // A faction without its own ladder takes the plain one.
         let plain = find(LADDERS[Faction::EmberClans.index()]);
         Props {
@@ -284,7 +280,7 @@ mod tests {
     use super::*;
     use crate::field::Arrows;
 
-    /// The models with the realistic look's props among them, or `None` in a
+    /// The models with the props among them, or `None` in a
     /// checkout without the art files, whose list is empty: there these tests
     /// have nothing to look at.
     fn models() -> Option<Models<'static>> {
@@ -293,12 +289,12 @@ mod tests {
         (there || !gc_art::files::list().is_empty()).then_some(models)
     }
 
-    /// The art of the pack with the realistic look's props.
-    fn realistic() -> Option<(Models<'static>, Art)> {
+    /// The art of the pack with the props.
+    fn dressed() -> Option<(Models<'static>, Art)> {
         let models = models()?;
         let table = crate::buildings::Table::new(&crate::data::load());
         let mut art = Art::new(&models, &table, None);
-        art.props = Props::new(|n| models.by_name(n), true);
+        art.props = Props::new(|n| models.by_name(n));
         art.begin(
             Vec3::new(0.0, 20.0, 0.0),
             Vec3::NEG_Y,
@@ -318,7 +314,7 @@ mod tests {
 
     #[test]
     fn an_arrow_points_along_its_flight() {
-        let Some((_models, mut art)) = realistic() else {
+        let Some((_models, mut art)) = dressed() else {
             return;
         };
         let model = art.props.arrow.unwrap();
@@ -339,7 +335,7 @@ mod tests {
     #[test]
     fn a_crystal_stands_on_end_with_its_point_up() {
         use crate::ambient::yards::{Placed, Thing};
-        let Some((models, mut art)) = realistic() else {
+        let Some((models, mut art)) = dressed() else {
             return;
         };
         for k in 0..3 {
@@ -384,7 +380,7 @@ mod tests {
 
     #[test]
     fn the_models_point_and_stand_as_they_are_drawn() {
-        let Some((models, art)) = realistic() else {
+        let Some((models, art)) = dressed() else {
             return;
         };
         let bounds = |m: usize| {
@@ -411,7 +407,7 @@ mod tests {
 
     #[test]
     fn a_shaken_regiments_banner_is_its_teams() {
-        let Some((models, art)) = realistic() else {
+        let Some((models, art)) = dressed() else {
             return;
         };
         let red = [220, 40, 40];
@@ -435,7 +431,7 @@ mod tests {
 
     #[test]
     fn a_ladder_reaches_the_top() {
-        let Some((models, art)) = realistic() else {
+        let Some((models, art)) = dressed() else {
             return;
         };
         for m in art.props.ladders {
@@ -452,13 +448,9 @@ mod tests {
 
     #[test]
     fn a_missing_model_gives_the_boxes() {
-        let models = crate::models::load().unwrap();
-        let none = Props::new(|_| None, true);
-        let painted = Props::new(|n| models.by_name(n), false);
-        for p in [none, painted] {
-            assert!(p.arrow.is_none() && p.item.is_none() && p.grave(1).is_none());
-        }
-        let Some((_models, mut art)) = realistic() else {
+        let none = Props::new(|_| None);
+        assert!(none.arrow.is_none() && none.item.is_none() && none.grave(1).is_none());
+        let Some((_models, mut art)) = dressed() else {
             return;
         };
         let mut arrows = Arrows::new(4);

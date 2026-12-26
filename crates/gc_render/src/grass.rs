@@ -1,5 +1,5 @@
-//! Blades of grass near the camera, for the realistic look on Ultra
-//! (`shaders/grass.wgsl`). The CPU only says which patches of ground are
+//! Blades of grass near the camera, drawn on every preset but
+//! Battery (`shaders/grass.wgsl`). The CPU only says which patches of ground are
 //! near and in view; the vertex shader makes the blades.
 
 use glam::{Mat4, Vec3};

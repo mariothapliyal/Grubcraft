@@ -1,9 +1,8 @@
-//! Smooth edges and full resolution from many frames, for the realistic look:
-//! the world is drawn with one sample a pixel, smaller than the screen
-//! (`Spend::size`) and moved by a part of a pixel each frame, and
-//! `shaders/temporal.wgsl` gathers the frames into one picture of the screen's
-//! size. It takes the place of the multisampling, at under half of what a
-//! frame costs with it.
+//! Smooth edges and full resolution from many frames: the world is drawn with
+//! one sample a pixel, smaller than the screen (`Spend::size`) and moved by a
+//! part of a pixel each frame, and `shaders/temporal.wgsl` gathers the frames
+//! into one picture of the screen's size. It takes the place of the
+//! multisampling, at under half of what a frame costs with it.
 //!
 //! `GC_TEMPORAL=0` turns it off, to compare.
 
@@ -24,7 +23,7 @@ const CUT_TILES: f32 = 8.0;
 const CUT_TURN: f32 = 0.85;
 
 pub(crate) fn wanted() -> bool {
-    crate::real::on() && std::env::var("GC_TEMPORAL").map_or(true, |v| v != "0")
+    std::env::var("GC_TEMPORAL").map_or(true, |v| v != "0")
 }
 
 /// `Temporal` in the shader.

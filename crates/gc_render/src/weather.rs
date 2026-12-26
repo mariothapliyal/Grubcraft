@@ -1,71 +1,25 @@
-//! The realistic look's weather and sky (docs/53-weather-and-sky.md).
+//! The weather and the sky (docs/53-weather-and-sky.md).
 //!
-//! Two parts. [`apply`] puts `shaders/weather.wgsl` into the High and Ultra
-//! text of the world shader: it renames world.wgsl's own sky, cloud shadow,
-//! mist, snow and `light_ground` functions and adds new ones of those names,
-//! (and `shaders/lands.wgsl`, the ground of the lands' habitats, the same way),
-//! so the ground, the water, the grass, the scenery and the soldiers all
-//! draw the new weather with no change to their files. [`WeatherGpu`] owns the two
-//! textures those read: tiling noise made once, and a dome with the whole sky
-//! and its clouds in it, a 32nd of it made again each frame
-//! (`shaders/weather_sky.wgsl`).
-//!
-//! Only with `GC_REAL=1`; the painted look keeps its text byte for byte.
+//! Two parts. [`apply`] puts `shaders/weather.wgsl` (the sky, the clouds'
+//! shadows, the mist, the snow and the wet) and `shaders/lands.wgsl` (the
+//! ground of the lands' habitats) behind the world shader, which calls them.
+//! [`WeatherGpu`] owns the two textures those read: tiling noise made once, and
+//! a dome with the whole sky and its clouds in it, a 32nd of it made again each
+//! frame (`shaders/weather_sky.wgsl`).
 
 use crate::grade_lut::luma;
 use crate::look::{Look, rgba};
 
-/// The names world.wgsl's own functions take, and the constants that are
-/// scaled. Each `from` must be there exactly once.
-const RENAMES: [(&str, &str); 11] = [
-    ("fn clouds(", "fn clouds_painted("),
-    ("fn sky_color(", "fn sky_color_painted("),
-    ("fn sky_clouds(", "fn sky_clouds_painted("),
-    ("fn fs_sky(", "fn fs_sky_painted("),
-    ("fn fog_bank(", "fn fog_bank_painted("),
-    ("fn gut_fog(", "fn gut_fog_painted("),
-    ("fn snow_blanket(", "fn snow_blanket_painted("),
-    ("fn light_ground(", "fn light_ground_painted("),
-    // (shaders/lands.wgsl)
-    ("fn habitat_ground(", "fn habitat_ground_painted("),
-    // Snow on a roof, a helmet or a crown is as white as on the ground; a
-    // team's colours are spared where the models shade them.
-    (
-        "const SNOW_ON_MODELS: f32 = ",
-        "const SNOW_ON_MODELS: f32 = 1.15 * ",
-    ),
-    (
-        "const SNOW_ON_SCENERY: f32 = ",
-        "const SNOW_ON_SCENERY: f32 = 1.26 * ",
-    ),
-];
-
-/// `body` (the High and Ultra cut of world.wgsl) with the weather in it.
-pub(crate) fn apply(body: &str) -> Result<String, String> {
-    let mut out = body.replace("\r\n", "\n");
-    for (from, to) in RENAMES {
-        let count = out.matches(from).count();
-        if count != 1 {
-            return Err(format!(
-                "world.wgsl has {count} of `{from}` (the weather renames it)"
-            ));
-        }
-        out = out.replace(from, to);
-    }
+/// `body` (world.wgsl) with the weather and the lands behind it.
+pub(crate) fn apply(mut body: String) -> String {
     for (name, built_in) in [
         ("weather.wgsl", include_str!("shaders/weather.wgsl")),
         ("lands.wgsl", include_str!("shaders/lands.wgsl")),
     ] {
-        out.push('\n');
-        out.push_str(&crate::real::text(name, built_in).replace("\r\n", "\n"));
+        body.push('\n');
+        body.push_str(&crate::real::text(name, built_in).replace("\r\n", "\n"));
     }
-    Ok(out)
-}
-
-/// Whether the world's shader draws the fog that lies on the ground (the
-/// mist on the water and the Gut Fog) at `tier`, so no puffs need to.
-pub fn draws_ground_fog(tier: crate::Tier) -> bool {
-    crate::real::on() && tier != crate::Tier::Standard
+    body
 }
 
 pub(crate) fn sky_source() -> String {
@@ -107,9 +61,7 @@ pub(crate) struct WeatherGpu {
     /// Bindings 27 and 28 of the world's group.
     pub dome: wgpu::TextureView,
     pub noise: wgpu::TextureView,
-    /// `None` with the painted look, which has two blank texels in place of
-    /// the pictures.
-    passes: Option<Passes>,
+    passes: Passes,
 }
 
 struct Passes {
@@ -142,12 +94,7 @@ pub(crate) fn layout_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 impl WeatherGpu {
     pub fn new(device: &wgpu::Device) -> WeatherGpu {
-        let on = crate::real::on();
         let texture = |label, [width, height]: [u32; 2], format| {
-            let mut usage = wgpu::TextureUsages::TEXTURE_BINDING;
-            if on {
-                usage |= wgpu::TextureUsages::STORAGE_BINDING;
-            }
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -160,22 +107,15 @@ impl WeatherGpu {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format,
-                    usage,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::STORAGE_BINDING,
                     view_formats: &[],
                 })
                 .create_view(&Default::default())
         };
-        let dome = texture(
-            "sky dome",
-            if on { DOME } else { [1, 1] },
-            wgpu::TextureFormat::Rgba16Float,
-        );
-        let noise = texture(
-            "weather noise",
-            if on { [NOISE; 2] } else { [1, 1] },
-            wgpu::TextureFormat::Rgba8Unorm,
-        );
-        let passes = on.then(|| Passes::new(device, &dome, &noise));
+        let dome = texture("sky dome", DOME, wgpu::TextureFormat::Rgba16Float);
+        let noise = texture("weather noise", [NOISE; 2], wgpu::TextureFormat::Rgba8Unorm);
+        let passes = Passes::new(device, &dome, &noise);
         WeatherGpu {
             dome,
             noise,
@@ -185,19 +125,7 @@ impl WeatherGpu {
 
     /// The bytes the pictures take on the GPU.
     pub fn gpu_bytes(&self) -> u64 {
-        if self.passes.is_none() {
-            return 12;
-        }
         u64::from(DOME[0] * DOME[1]) * 8 + u64::from(NOISE * NOISE) * 4
-    }
-
-    /// Nothing drawn this frame reads the sky (Standard's text does not): the
-    /// next [`draw`](Self::draw) makes the dome whole.
-    pub fn rest(&mut self) {
-        if let Some(p) = &mut self.passes {
-            p.shown = None;
-            p.last_time = None;
-        }
     }
 
     /// Bring the sky up to `look` at `time` seconds, under a `wind` in tiles a
@@ -212,9 +140,7 @@ impl WeatherGpu {
         wind: [f32; 2],
         timer: Option<&mut crate::timing::GpuTimer>,
     ) {
-        let Some(p) = &mut self.passes else {
-            return;
-        };
+        let p = &mut self.passes;
         let dt = p.last_time.map_or(0.0, |t| (time - t).clamp(0.0, 0.25));
         p.last_time = Some(time);
         // Always along the prevailing wind, as the shadows on the land go:
@@ -411,12 +337,17 @@ impl Passes {
 mod tests {
     use super::*;
 
-    /// The names world.wgsl's own functions had, all still there to call.
     #[test]
     fn the_weather_goes_into_the_world_shader() {
-        let world = apply(&crate::rock::world_body(true)).expect("applies");
-        for (from, _) in RENAMES.iter().take(7) {
-            assert_eq!(world.matches(from).count(), 1, "{from}");
+        let world = crate::rock::world_body();
+        for name in [
+            "sky_color",
+            "clouds",
+            "fog_bank",
+            "snow_blanket",
+            "light_ground",
+        ] {
+            assert_eq!(world.matches(&format!("fn {name}(")).count(), 1, "{name}");
         }
         let [x, y] = WIND_DIR.to_array();
         assert!(world.contains(&format!("const WIND_DIR = vec2<f32>({x}, {y});")));

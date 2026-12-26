@@ -184,7 +184,7 @@ pub fn load_detail() -> Result<Detail<'static>, String> {
 
 /// The embedded Ultra surface detail (`assets/detail-ultra.pak`: the
 /// classes at 512 px). It is part of the executable but reaches the GPU only on the Ultra preset. A failure
-/// means the committed pack is broken, so Ultra keeps the Standard detail.
+/// means the committed pack is broken, so Ultra keeps High's detail.
 pub fn load_detail_ultra() -> Result<Detail<'static>, String> {
     let pack = Pack::parse(gc_art::detail_ultra())
         .map_err(|e| format!("embedded detail-ultra pack: {e}"))?;
@@ -207,12 +207,9 @@ pub fn load_ground() -> Result<(Ground<'static>, Ground<'static>), String> {
     Ok((ground, extra))
 }
 
-/// The pack `which` beside the game, if it is there and the realistic look,
-/// the only one to draw it, is on. What is wrong with it goes in `faults`.
+/// The pack `which` beside the game, if it is there. What is wrong with it
+/// goes in `faults`.
 pub fn apart(which: Apart, faults: &mut Vec<Fault>) -> Option<Aligned> {
-    if !gc_render::Renderer::realistic() {
-        return None;
-    }
     gc_art::files::apart(which).unwrap_or_else(|fault| {
         logln!("grubcraft: art file off: {fault}");
         faults.push(fault);
@@ -220,30 +217,23 @@ pub fn apart(which: Apart, faults: &mut Vec<Fault>) -> Option<Aligned> {
     })
 }
 
-/// The ground of each faction's land in its pack's `bytes`, which the
-/// realistic look draws on Ultra.
+/// The ground of each faction's land in its pack's `bytes`.
 pub fn faction_ground(bytes: &[u8]) -> Result<Ground<'_>, String> {
     let pack = Pack::parse(bytes).map_err(|e| format!("faction ground pack: {e}"))?;
     Ground::factions_from_pack(&pack).map_err(|e| format!("faction ground pack: {e}"))
 }
 
 /// Give the renderer the battle effects' picture sheets, if their art file is
-/// there. It draws with them in the realistic look, on High and Ultra: at a
-/// lower `tier` they are read again once they are wanted.
+/// there.
 pub fn set_effect_sheets(
     renderer: &mut gc_render::Renderer,
-    tier: gc_render::Tier,
     faults: &mut Vec<Fault>,
 ) -> Result<(), String> {
     let Some(pack) = apart(Apart::Effects, faults) else {
         return Ok(());
     };
     gc_assets::effects::Effects::parse(pack.bytes())?;
-    let now = (tier != gc_render::Tier::Standard).then_some(pack);
-    renderer.set_effect_sheets(Box::new(move || {
-        let pack = now.or_else(|| apart(Apart::Effects, &mut Vec::new()));
-        pack.map(|p| Box::new(p) as Box<dyn AsRef<[u8]>>)
-    }))
+    renderer.set_effect_sheets(Box::new(pack))
 }
 
 /// What a soldier is doing, which picks the clip he plays.
@@ -1208,7 +1198,7 @@ pub struct Look {
 
 /// The tone byte a unit's body is drawn with: a siege engine, whole or
 /// wrecked, has one of its own, which no man is given. Nor is he given the
-/// neutral one: the realistic look takes that for a building, without his
+/// neutral one: the shader takes that for a building, without his
 /// side's colours.
 pub fn tone_of(tone: u8, engine: bool) -> u8 {
     match tone {
