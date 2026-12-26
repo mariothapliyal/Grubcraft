@@ -120,7 +120,7 @@ impl<N: Network> Menu<N> {
                 } else {
                     theme::INK_MUTED
                 },
-                self.no_matches
+                (self.no_matches.or(self.playing_on.as_deref()))
                     .unwrap_or("Command regiments across the body of a fallen Titan"),
             );
             let line = Rect::new(LEFT, mark.bottom() + 32, 360, 1);

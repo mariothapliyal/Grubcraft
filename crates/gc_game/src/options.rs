@@ -8,6 +8,8 @@ use crate::{camera, conquest, fx_demo, models, showroom};
 
 pub(crate) struct Options {
     pub(crate) seed: u64,
+    /// Whether `--seed` was given: the menu starts on it, else on new land.
+    pub(crate) seed_given: bool,
     /// A described map to open on (`--map`) instead of the seeded one.
     pub(crate) map: Option<gc_map::MapDef>,
     /// Start on an empty field with nobody moving on their own.
@@ -107,6 +109,7 @@ impl Options {
     fn new() -> Options {
         Options {
             seed: gc_ui::lobby::DEFAULT_MAP_SEED,
+            seed_given: false,
             map: None,
             sandbox: false,
             frames: None,
@@ -329,7 +332,13 @@ pub(crate) fn parse_args() -> Options {
         }
         let value = args.next().unwrap_or_default();
         let ok = match flag.as_str() {
-            "--seed" => value.parse().map(|v| opts.seed = v).is_ok(),
+            "--seed" => match value.parse() {
+                Ok(v) => {
+                    (opts.seed, opts.seed_given) = (v, true);
+                    true
+                }
+                Err(_) => false,
+            },
             "--players" => match value.parse() {
                 Ok(v @ 2..=6) => {
                     opts.players = v;
