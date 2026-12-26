@@ -759,6 +759,7 @@
         (
             role: "Economy, support",
             hired_at: "Sanctum of Echoes",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 27, melee_damage: 2),
             flags: [Crystal],
             abilities: [
@@ -802,6 +803,7 @@
         (
             role: "Damage",
             hired_at: "Sanctum of Echoes",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 29, melee_damage: 1, missile_damage: 2),
             flags: [Crystal, DirectFire, AntiAir],
             abilities: [
@@ -844,6 +846,7 @@
         (
             role: "Control",
             hired_at: "Sanctum of Echoes",
+            cost: (grub: 200, marrow: 50),
             per_level: (hp: 34, melee_damage: 2),
             flags: [Crystal],
             abilities: [

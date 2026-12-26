@@ -59,8 +59,7 @@ pub fn short_name(faction: Faction) -> &'static str {
 }
 
 /// What a hero costs in a Field Battle army at level 1 unless
-/// [`FIELD_HERO_PRICES`] names him (every hero is hired for the same in
-/// Conquest); each level past the first adds
+/// [`FIELD_HERO_PRICES`] names him; each level past the first adds
 /// [`gc_data::army::LEVEL_PERCENT`] of it.
 pub const FIELD_HERO_POINTS: u32 = 600;
 

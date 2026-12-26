@@ -336,6 +336,8 @@ pub struct Trade {
 pub struct Hero {
     pub role: String,
     pub hired_at: String,
+    /// What a hire costs.
+    pub cost: Cost,
     pub per_level: Growth,
     #[serde(default)]
     pub flags: Vec<Flag>,

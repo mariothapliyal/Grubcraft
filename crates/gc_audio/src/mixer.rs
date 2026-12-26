@@ -7,8 +7,8 @@
 //! A sound with several takes plays one at random, never the last one again,
 //! a little faster or slower and louder or softer each time. A sound to one
 //! side reaches the far ear later, softer and duller, as in life. Everything
-//! goes through one reverb, the place the battle is in, and a compressor that
-//! keeps a skirmish and a great battle both clear.
+//! but the music goes through one reverb, the place the battle is in, and a
+//! compressor that keeps a skirmish and a great battle both clear.
 
 use crate::adpcm::Decoder;
 use crate::bank::{Bank, Bus, Clip, SoundId};
@@ -73,21 +73,38 @@ const REVERB_SEND: f32 = 0.55;
 /// How much of a sound close by does, and of the battle's beds.
 const NEAR_SEND: f32 = 0.16;
 const BED_SEND: f32 = 0.10;
-/// How far (dB) music and beds drop under a charge crash, a collapse, a
+/// How much of music and beds goes (4 dB) under a charge crash, a collapse, a
 /// horn or a voice.
-const DUCK_DB: f32 = 4.0;
+const DUCK_DEPTH: f32 = 0.37;
 /// Seconds (time constants) the duck takes to come on and to let go.
 const DUCK_ATTACK: f32 = 0.03;
 const DUCK_RELEASE: f32 = 0.35;
+/// Seconds (time constant) until crash upon crash stops working; what is
+/// said to the player and the rout horn always get their way.
+const DUCK_TIRES: f32 = 6.0;
 
-/// The compressor over the whole mix: how loud it lets things be before it
-/// holds them back, how hard, what it gives back after, and how fast (time
-/// constants, seconds) it takes hold and lets go.
+/// The compressor over everything but the music, which plays on over it: how
+/// loud it lets things be before it holds them back, how hard, what it gives
+/// back after, and how fast (time constants, seconds) it takes hold and lets
+/// go.
 const SQUEEZE_FROM: f32 = 0.30;
 const SQUEEZE: f32 = 0.55;
 const SQUEEZE_MAKEUP: f32 = 1.35;
 const SQUEEZE_ATTACK: f32 = 0.004;
 const SQUEEZE_RELEASE: f32 = 0.22;
+
+/// A din that goes on settles, as an ear gets used to it, so that a long
+/// fight leaves room for the music and for its own great moments: from how
+/// loud, how much, how far down at most, and how fast (time constants,
+/// seconds) it settles and is forgotten. What music and beds make way for
+/// ([`ducks`]) breaks through.
+const SETTLE_FROM: f32 = 0.16;
+const SETTLE: f32 = 0.9;
+const SETTLE_MOST: f32 = 0.55;
+const SETTLE_ATTACK: f32 = 5.0;
+const SETTLE_RELEASE: f32 = 3.0;
+/// How much louder a theme's two layers are in the thick of a battle than in a calm.
+const MUSIC_BATTLE_LIFT: f32 = 0.4;
 
 /// The limiter after it: no peak passes [`LIMIT`]. It hears everything
 /// [`LOOK_AHEAD`] seconds before it is played, so it is already turning down
@@ -120,16 +137,23 @@ fn echoes(sound: SoundId) -> bool {
 
 /// Whether music and beds make way for `sound`.
 fn ducks(sound: SoundId) -> bool {
-    sound.bus() == Bus::Voices
+    calls(sound)
+        || sound.bus() == Bus::Voices
         || matches!(
             sound,
             SoundId::LineCrash
                 | SoundId::Blast
                 | SoundId::Collapse
-                | SoundId::RoutHorn
                 | SoundId::Shatter
                 | SoundId::Rally
         )
+}
+
+/// Whether `sound` is meant for the player, who must hear it however loud the
+/// battle is. The others that music and beds make way for come thick and fast
+/// in a great battle, and tire (see [`DUCK_TIRES`]).
+fn calls(sound: SoundId) -> bool {
+    sound.is_voice_line() || sound == SoundId::RoutHorn
 }
 
 /// Intensity (0..1) moves this fraction of the way to its target per second.
@@ -304,8 +328,10 @@ struct Voice {
     delay: u32,
     /// How much of it goes to the reverb.
     send: f32,
-    /// How fully music and beds make way for it (0 not at all).
+    /// How fully music and beds make way for it (0 not at all), and whether
+    /// that tires (see [`calls`]).
     duck: f32,
+    tires: bool,
     /// Frames left of its fade-out, for a voice whose place was taken.
     fade: u32,
 }
@@ -470,10 +496,16 @@ pub struct Mixer {
     reverb: Reverb,
     /// What the voices of a block send to the reverb.
     send: [f32; BLOCK],
-    /// The gain on music and beds now (1: not ducked).
+    /// How far music and beds make way now (0: not at all).
     duck: f32,
+    /// How much of the last seconds a crash asked for that.
+    asked: f32,
+    /// How loud everything but the music has been over the last seconds.
+    din: f32,
+    /// The gain that settles it now (1: not settled).
+    settle: f32,
     dice: Dice,
-    /// How loud the whole mix has been, for the compressor.
+    /// How loud everything but the music is, for the compressor.
     loud: f32,
     /// The limiter: the frames it holds back, the peak among them and its
     /// gain now.
@@ -509,6 +541,7 @@ impl Mixer {
             delay: 0,
             send: 0.0,
             duck: 0.0,
+            tires: false,
             fade: 0,
         };
         let beds = SoundId::BEDS.map(|id| bank.clip(id).map(|clip| BedLayer::new(id, clip, rate)));
@@ -533,7 +566,10 @@ impl Mixer {
             waiting: [None; MAX_WAITING],
             reverb: Reverb::new(rate),
             send: [0.0; BLOCK],
-            duck: 1.0,
+            duck: 0.0,
+            asked: 0.0,
+            din: 0.0,
+            settle: 1.0,
             dice: Dice {
                 state: 0x9e37_79b9,
                 last: [0; 256],
@@ -743,6 +779,7 @@ impl Mixer {
             } else {
                 0.0
             },
+            tires: !calls(sound),
             fade: 0,
             sound,
             take,
@@ -806,20 +843,24 @@ impl Mixer {
         let seconds = frames as f32 / self.rate as f32;
         self.start_due(frames as u32);
         self.send[..frames].fill(0.0);
-        let (duck, mut sent) = self.effects(out);
+        let (crash, call, mut sent) = self.effects(out);
 
         let glide = (seconds * BED_RATE).min(1.0);
         // Music and beds make way for what must be heard: quickly, and come
         // back slowly.
-        let target = 1.0 - (1.0 - 10f32.powf(-DUCK_DB / 20.0)) * duck.min(1.0);
-        let tau = if target < self.duck {
+        self.asked += (crash - self.asked) * (1.0 - (-seconds / DUCK_TIRES).exp());
+        if self.asked < 1e-6 {
+            self.asked = 0.0;
+        }
+        let target = call.max(crash - self.asked);
+        let tau = if target > self.duck {
             DUCK_ATTACK
         } else {
             DUCK_RELEASE
         };
-        let was = self.duck;
+        let was = 1.0 - DUCK_DEPTH * self.duck;
         self.duck += (target - self.duck) * (1.0 - (-seconds / tau).exp());
-        let duck_slope = (self.duck - was) / frames as f32;
+        let duck_slope = (1.0 - DUCK_DEPTH * self.duck - was) / frames as f32;
         for bed in self.beds.iter_mut().flatten() {
             if bed.silent() {
                 // Out of earshot: the next fade-in starts where it is told,
@@ -856,6 +897,7 @@ impl Mixer {
             }
         }
         self.reverb.run(&self.send[..frames], sent, out);
+        self.squeeze(out, seconds);
 
         // A theme change fades the old music out, swaps it, and fades up.
         if let Some(next) = self.theme_next {
@@ -876,9 +918,10 @@ impl Mixer {
             if (self.intensity_target - self.intensity).abs() < 1e-4 {
                 self.intensity = self.intensity_target;
             }
-            let level = self.music_volume * MUSIC_LEVEL * self.theme_gain;
+            let level = self.music_volume * MUSIC_LEVEL * SQUEEZE_MAKEUP * self.theme_gain;
             // The calm layer thins out as the battle layer comes in.
             let (calm, battle) = if music.battle.is_some() {
+                let level = level * (1.0 + MUSIC_BATTLE_LIFT * self.intensity);
                 (level * (1.0 - 0.6 * self.intensity), level * self.intensity)
             } else {
                 (level, 0.0)
@@ -900,22 +943,45 @@ impl Mixer {
             }
         }
 
-        self.squeeze(out);
+        self.limit(out);
     }
 
-    /// Hold back what is too loud and lift the rest, then the master volume.
-    fn squeeze(&mut self, out: &mut [f32]) {
+    /// Hold back what is too loud and lift the rest, and let a din that goes
+    /// on settle (see [`SETTLE`]).
+    fn squeeze(&mut self, out: &mut [f32], seconds: f32) {
         let pace = |seconds: f32| 1.0 - (-1.0 / (seconds * self.rate as f32)).exp();
         let (attack, release) = (pace(SQUEEZE_ATTACK), pace(SQUEEZE_RELEASE));
-        let (limit_attack, limit_release) = (pace(LIMIT_ATTACK), pace(LIMIT_RELEASE));
-        let hold = ((LOOK_AHEAD * self.rate as f32) as usize).clamp(1, MOST_AHEAD);
-        for frame in out.chunks_exact_mut(2) {
+        let tau = if self.loud > self.din {
+            SETTLE_ATTACK
+        } else {
+            SETTLE_RELEASE
+        };
+        self.din += (self.loud - self.din) * (1.0 - (-seconds / tau).exp());
+        let down = (self.din / SETTLE_FROM).max(1.0).powf(-SETTLE);
+        let settle = 1.0 - (1.0 - down.max(SETTLE_MOST)) * (1.0 - self.duck);
+        // Ramped across the block, so a change never clicks.
+        let from = self.settle;
+        let slope = (settle - from) / (out.len() / 2) as f32;
+        self.settle = settle;
+        for (i, frame) in out.chunks_exact_mut(2).enumerate() {
             let now = frame[0].abs().max(frame[1].abs());
             let by = if now > self.loud { attack } else { release };
             self.loud += by * (now + FILTER_FLOOR - self.loud);
             let over = self.loud / SQUEEZE_FROM;
             let gain = if over > 1.0 { over.powf(-SQUEEZE) } else { 1.0 };
-            let now = now * gain * SQUEEZE_MAKEUP;
+            let gain = gain * SQUEEZE_MAKEUP * (from + slope * i as f32);
+            frame[0] *= gain;
+            frame[1] *= gain;
+        }
+    }
+
+    /// Let no peak past [`LIMIT`], then the master volume.
+    fn limit(&mut self, out: &mut [f32]) {
+        let pace = |seconds: f32| 1.0 - (-1.0 / (seconds * self.rate as f32)).exp();
+        let (limit_attack, limit_release) = (pace(LIMIT_ATTACK), pace(LIMIT_RELEASE));
+        let hold = ((LOOK_AHEAD * self.rate as f32) as usize).clamp(1, MOST_AHEAD);
+        for frame in out.chunks_exact_mut(2) {
+            let now = frame[0].abs().max(frame[1].abs());
             self.peak = now.max(self.peak - limit_release * self.peak + FILTER_FLOOR);
             let target = (LIMIT / self.peak).min(1.0);
             let by = if target < self.limit {
@@ -924,11 +990,7 @@ impl Mixer {
                 limit_release
             };
             self.limit += by * (target - self.limit);
-            let held = [
-                frame[0] * gain * SQUEEZE_MAKEUP,
-                frame[1] * gain * SQUEEZE_MAKEUP,
-            ];
-            let out = std::mem::replace(&mut self.ahead[self.ahead_at], held);
+            let out = std::mem::replace(&mut self.ahead[self.ahead_at], [frame[0], frame[1]]);
             self.ahead_at = (self.ahead_at + 1) % hold;
             for (s, held) in frame.iter_mut().zip(out) {
                 *s = soft_clip(held * self.limit) * self.master;
@@ -953,15 +1015,16 @@ impl Mixer {
     }
 
     /// Add the sound effects to a block of at most [`BLOCK`] frames, and what
-    /// they send to the reverb. Returns how much room they ask music and beds
-    /// to make, and whether they sent anything.
-    fn effects(&mut self, out: &mut [f32]) -> (f32, bool) {
+    /// they send to the reverb. Returns how much room music and beds should
+    /// make for crashes and cries, and for what is said to the player, and
+    /// whether anything was sent.
+    fn effects(&mut self, out: &mut [f32]) -> (f32, f32, bool) {
         let send = &mut self.send;
         let mut sent = false;
 
         let buses = self.buses;
         let fade_frames = (STEAL_FADE * self.rate as f32).max(1.0);
-        let mut duck = 0.0f32;
+        let (mut crash, mut call) = (0.0f32, 0.0f32);
         for (i, v) in self.voices.iter_mut().chain(&mut self.tails).enumerate() {
             if !v.active {
                 continue;
@@ -975,7 +1038,8 @@ impl Mixer {
             v.heard = true;
             let tail = i >= MAX_VOICES;
             if !tail {
-                duck = duck.max(v.duck * buses[v.bus]);
+                let most = if v.tires { &mut crash } else { &mut call };
+                *most = most.max(v.duck * buses[v.bus]);
             }
             let wet = v.send * 0.5;
             sent |= wet > 0.0 && left + right > 0.0;
@@ -1015,7 +1079,7 @@ impl Mixer {
                 *send += s * (left + right) * wet;
             }
         }
-        (duck, sent)
+        (crash, call, sent)
     }
 }
 
@@ -1907,16 +1971,78 @@ mod tests {
     }
 
     #[test]
+    fn a_din_that_goes_on_settles_and_the_music_does_not() {
+        let (mut mixer, tx) = bed_rig();
+        let din = |mixer: &mut Mixer| peak(&render(mixer, RATE as usize));
+        for b in 0..4 {
+            tx.push(bed(b, 255, 0, 0));
+        }
+        render(&mut mixer, RATE as usize);
+        let early = din(&mut mixer);
+        render(&mut mixer, RATE as usize * 25);
+        let late = din(&mut mixer);
+        assert!(late < early * 0.75, "{early} then {late}");
+        assert!(late > early * SETTLE_MOST * 0.9, "{early} then {late}");
+
+        let (mut mixer, tx, _) = rig(2000);
+        tx.push(Command::MusicVolume(255));
+        render(&mut mixer, RATE as usize);
+        let early = din(&mut mixer);
+        render(&mut mixer, RATE as usize * 25);
+        let late = din(&mut mixer);
+        assert!((late / early - 1.0).abs() < 0.02, "{early} then {late}");
+    }
+
+    #[test]
+    fn crash_upon_crash_stops_working_and_a_horn_does_not() {
+        let (mut mixer, tx) = real();
+        all_layers(&tx);
+        // The most that music and beds make way, and the din comes back up,
+        // in the half second after `sound`.
+        let mut after = |sound| {
+            tx.push(play(sound, 255, 0, 200));
+            (0..24).fold((0.0f32, 0.0f32), |(duck, settle), _| {
+                render(&mut mixer, 1000);
+                (duck.max(mixer.duck), settle.max(mixer.settle))
+            })
+        };
+        // A din long enough to settle; then the first crash breaks through.
+        let (_, before) = (0..40).map(|_| after(SoundId::ArrowImpact)).last().unwrap();
+        let (first, through) = after(SoundId::LineCrash);
+        assert!(before < 0.9, "settled to {before}");
+        assert!(first > 0.6 && through > before + 0.05, "{first}, {through}");
+        let (last, _) = (0..60).map(|_| after(SoundId::LineCrash)).last().unwrap();
+        assert!(last < first * 0.5, "{first} then {last}");
+        let (horn, through) = after(SoundId::RoutHorn);
+        assert!(horn > 0.8 && through > 0.9, "{horn}, {through}");
+    }
+
+    #[test]
+    fn only_a_theme_with_a_battle_layer_swells() {
+        let (mut mixer, tx, _) = rig(2000);
+        tx.push(Command::MusicVolume(120));
+        tx.push(Command::MusicIntensity(255));
+        render(&mut mixer, RATE as usize * 20);
+        let swelled = peak(&render(&mut mixer, RATE as usize));
+        mixer.music.as_mut().unwrap().battle = None;
+        flush(&mut mixer);
+        let plain = peak(&render(&mut mixer, RATE as usize));
+        // The two layers at 0.4 and 1, against one at 1.
+        let by = swelled / plain / (1.0 + MUSIC_BATTLE_LIFT);
+        assert!((1.0..=1.45).contains(&by), "{swelled} against {plain}");
+    }
+
+    #[test]
     fn music_and_beds_make_way_for_a_crash_and_come_back() {
         let (mut mixer, tx) = real();
         all_layers(&tx);
         render(&mut mixer, 48_000 * 3);
-        assert!((mixer.duck - 1.0).abs() < 0.01);
+        assert!(mixer.duck < 0.03);
         tx.push(play(SoundId::Collapse, 255, 0, 200));
         (0..10).for_each(|_| _ = render(&mut mixer, 1024));
-        let down = 20.0 * mixer.duck.log10();
+        let down = 20.0 * (1.0 - DUCK_DEPTH * mixer.duck).log10();
         assert!((-5.0..=-3.0).contains(&down), "ducked {down} dB");
         (0..200).for_each(|_| _ = render(&mut mixer, 1024));
-        assert!(mixer.duck > 0.98, "back: {}", mixer.duck);
+        assert!(mixer.duck < 0.05, "back: {}", mixer.duck);
     }
 }
