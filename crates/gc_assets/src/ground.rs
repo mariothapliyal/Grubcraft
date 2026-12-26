@@ -43,8 +43,6 @@ pub const ROCK: usize = LAYERS - 1;
 /// Materials in the scenery pack: four rock kits, then three bark kits, which
 /// the renderer appends to the ground's arrays (layers 13 to 19).
 pub const EXTRA_LAYERS: usize = 7;
-/// Rock kits at the head of the scenery pack.
-pub const EXTRA_ROCKS: usize = 4;
 /// Materials in the faction ground pack (`faction-ground.pak`): three for each
 /// faction, in the order Clans, Brood, Concord, Choir, which the renderer
 /// appends after the scenery pack's (layers 20 to 31).

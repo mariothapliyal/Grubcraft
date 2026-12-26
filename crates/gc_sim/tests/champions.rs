@@ -1,12 +1,16 @@
 //! Champions before battle: the chance they come out, the duel's stakes,
 //! and duels cut short.
 
-use gc_fixed::{Angle, FxVec2};
+mod common;
+
+use gc_fixed::Angle;
 use gc_sim::champions::{CALL_TILES, HEART};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
     Capacities, Challenge, Command, Cover, Ground, MatchSetup, PlayerCommand, RegimentHandle, World,
 };
+
+use common::spawn;
 
 const SOUTH: Angle = Angle(0x4000);
 /// Drill unit 0: 24 spearmen, attack 30, defence 45, morale 60.
@@ -56,24 +60,6 @@ fn wood(x0: u32, x1: u32, y0: u32, y1: u32) -> Vec<u8> {
             }
         })
         .collect()
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
 }
 
 /// Two lines standing a little inside calling distance: player 0's

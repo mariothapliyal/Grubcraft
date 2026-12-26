@@ -1,6 +1,8 @@
 //! Hiding in woods and tall grass, spotting, and springing ambushes
 //! (docs/20-ambushes.md).
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, Drill, NORTH};
 use gc_sim::vision::{AMBUSH_RIPPLE, AMBUSH_SHOCK, LINGER_TICKS, SURPRISE_TICKS, VOLLEY_SHOCK};
@@ -8,6 +10,8 @@ use gc_sim::{
     Ambush, Capacities, Command, Cover, Ground, MatchSetup, MoraleState, PlayerCommand,
     RegimentHandle, UnitStats, World,
 };
+
+use common::{hp, order, run, tile};
 
 const SOUTH: Angle = Angle(0x4000);
 const EAST: Angle = Angle(0);
@@ -65,31 +69,7 @@ fn world(cover: &[u8]) -> World {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: Fx, y: Fx, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::new(x, y),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn tile(n: i32) -> Fx {
-    Fx::from_int(n) + Fx::HALF
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
+    common::spawn_at(w, player, unit, FxVec2::new(x, y), facing)
 }
 
 /// Ticks until the first ambush springs, for at most `ticks` ticks.
@@ -101,12 +81,6 @@ fn first_ambush(w: &mut World, ticks: u32) -> Option<Ambush> {
         w.tick(&[]);
     }
     w.ambushes().first().copied()
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
 }
 
 fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: Fx, y: Fx) {
@@ -126,12 +100,6 @@ fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: Fx, y: Fx) {
 
 fn attack(w: &mut World, player: u8, regiment: RegimentHandle, target: RegimentHandle) -> bool {
     order(w, player, Command::Attack { regiment, target })
-}
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
 }
 
 fn morale(w: &World, h: RegimentHandle) -> u8 {
@@ -577,10 +545,10 @@ fn hiding_is_deterministic_and_changes_the_hash() {
     assert_ne!(a, drill_hashes(&[]));
 }
 
-/// Copies of the field (engine hooks 5 and 6, docs/18-ai.md) keep who has
-/// seen whom: a regiment hidden in a wood is hidden in a copy too and is
-/// spotted there just as in the original, and one set out in the wood in
-/// an empty copy of the map starts hidden.
+/// Copies of the world keep who has seen whom: a regiment hidden in a wood
+/// is hidden in a copy too and is spotted there just as in the original.
+/// One set out in the wood in a scratch world (engine hooks 5 and 6,
+/// docs/18-ai.md) starts hidden.
 #[test]
 fn copies_of_the_field_keep_who_has_seen_whom() {
     let mut w = world(&patch(Cover::Wood, 10, 30, 10, 30));
@@ -590,7 +558,7 @@ fn copies_of_the_field_keep_who_has_seen_whom() {
     w.tick(&[]);
     assert!(w.hidden(hider) && !w.hidden(seen));
 
-    let mut copy = w.fork_region(FxVec2::new(tile(32), tile(32)), Fx::from_int(100));
+    let mut copy = w.clone();
     assert!(copy.hidden(hider) && !copy.hidden(seen));
     assert!(!copy.sees(1, hider) && copy.sees(1, seen));
     let walk = [PlayerCommand {

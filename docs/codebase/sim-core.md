@@ -43,8 +43,8 @@ Design: docs/05 (combat), docs/10 (architecture), docs/28 (every soldier fights)
 | `events.rs` | What happened this tick, for sound, alerts, the chronicle and the summary |
 | `deploy.rs` | The deployment phase of a Field Battle |
 | `verdict.rs` | Who has won; `Judge` |
-| `fork.rs` | Copies of the world for the AI (`scratch`, `spawn_standing`) and a cut-out copy used only by tests (`fork_region`) |
-| `state.rs`, `hash.rs` | The `State` trait (write, read, hash) and `StateHasher` (streaming xxh3) |
+| `fork.rs` | Scratch worlds for the AI (`scratch`, `spawn_standing`) |
+| `state.rs`, `hash.rs` | The `State` trait (hash; write and read for tests) and `StateHasher` (streaming xxh3) |
 | `scenario.rs` | The drill and the test maps that the benchmarks and tests share |
 
 ## Who owns what
@@ -103,7 +103,7 @@ What it costs, on the cloud container of 2026-12-21: the recorded 6,000-soldier 
 
 ## Where to make common changes
 
-- **A new field for every regiment:** add one line to the `regiment_fields!` invocation in `regiments.rs`. That gives it allocation, reset, copying, hashing and the snapshot code. Do not add a bare `Vec` to the struct unless it is not one value per slot; the ones that are bare must be handled by hand in `copy_from`.
+- **A new field for every regiment:** add one line to the `regiment_fields!` invocation in `regiments.rs`. That gives it allocation, reset and hashing. Do not add a bare `Vec` to the struct unless it is not one value per slot.
 - **How hard a melee blow lands:** the chain of multipliers in `Combat::after_move`. A hero's aimed blow repeats the same chain in `aimed_blow`, so change both.
 - **How hard a volley lands:** `falls_on` in `combat.rs`, for regiments and towers alike.
 - **A morale source:** `morale::update`, with a `WHY_*` bit so the screen can say why.
@@ -129,21 +129,21 @@ What it costs, on the cloud container of 2026-12-21: the recorded 6,000-soldier 
 
 ## Snapshots, replays and forks today
 
-- There is no way to write a `World` to bytes. `Regiments::write` and `read` and the `State` trait work and are tested, but nothing outside tests uses them (issue #59 is parked).
+- There is no way to write a `World` to bytes (issue #59 is parked). `World` can be cloned: the replay's past and the war scroll keep copies.
 - A replay is the set-up and the commands. `gc_replay::Replay::verify_on` plays it on from any world, checking the hashes, and `gc_match::rebuild` plays it to a tick on a thread. A player who rejoins a network match does the same with the host's turns.
 - The replay viewer jumps forward by simulating, and cannot go back.
 - The AI's rehearsals use `World::scratch` (the map without anybody) and `spawn_standing` (a regiment as it stands). They do not need to be exact.
 
 ## Tests that guard what
 
-In `crates/gc_sim/tests` unless said otherwise:
+In `crates/gc_sim/tests` unless said otherwise (`tests/common/` holds the helpers they share: giving an order, putting a regiment or a building on the field, running the clock):
 
 - **The rules of the house:** `determinism` (a golden hash), `no_floats`, `no_alloc_in_tick`, `fork`.
 - **Fighting:** `combat`, `weapons`, `plough`, `lines_push`, `brace_and_fall_back`, `holding`, `morale`, `veterancy`, `champions`, `generals`, `ambush`.
 - **Orders:** `commands`, `new_orders`, `order_queue`, `order_response`, `formations`, `crowding`, `make_way`, `deploy`, `teams`, `parties`.
 - **Endings and reports:** `verdict`, `victory`, `events`, `feedback`.
 - **Sight and ground:** `fog`, `torches`, `sky`, `terrain`.
-- **In `src`:** `ability_tests`, `hero_tests`, `field_hero_tests`, `prisoner_tests`, `steer_tests`; `every_field_reaches_the_state_hash` in `regiments.rs`; `a_copy_mid_melee_keeps_every_regiments_state` in `fork.rs`.
+- **In `src`:** `ability_tests`, `hero_tests`, `field_hero_tests`, `prisoner_tests`, `steer_tests`; `every_field_reaches_the_state_hash` in `regiments.rs`.
 - **Whole matches:** `gc_replay/tests/goldens.rs` plays the 32 golden replays and compares the pinned hashes. This is the net that catches an accidental rules change.
 - **Speed:** `tools/gc_bench` gates tick time, heap, allocations and instruction counts against `baseline.json`. The instruction count is the number to trust on shared machines.
 

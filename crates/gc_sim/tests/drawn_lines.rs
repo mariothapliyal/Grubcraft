@@ -4,6 +4,8 @@
 //! army over a curved bridge, through a gate in a curved wall, and the
 //! land remembering every line drawn on it.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::drawn::{DrawnPath, STANDARD};
 use gc_sim::nav::CELLS_PER_TILE;
@@ -12,8 +14,10 @@ use gc_sim::structures::{Armour, GATE, LINE, Refusal, Role, WallTwist};
 use gc_sim::walls::{Line, WallTile};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Ground, MatchSetup,
-    PlayerCommand, RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
+    RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::{order, position, seconds};
 
 const WORKER: u16 = 0;
 const FOOT: u16 = 1;
@@ -156,26 +160,8 @@ fn world() -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: Angle(0x4000),
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, unit, x, y, Angle(0x4000))
 }
 
 /// The point at the centre of tile `t`, in half tiles.
@@ -204,16 +190,6 @@ fn draw(w: &mut World, worker: RegimentHandle, path: DrawnPath, width: u8) -> bo
             width,
         },
     )
-}
-
-fn run(w: &mut World, seconds: u32) {
-    for _ in 0..seconds * TICKS_PER_SECOND {
-        w.tick(&[]);
-    }
-}
-
-fn position(w: &World, h: RegimentHandle) -> FxVec2 {
-    w.regiments.iter().find(|r| r.handle == h).unwrap().position
 }
 
 /// The narrowest the deck `tiles` is across, in tiles, measured square to
@@ -328,7 +304,7 @@ fn a_full_army_crosses_a_curved_bridge_dry_shod() {
         grub - w.bank(0).unwrap().grub,
         plan.len() as u32 * u32::from(TILE_GRUB)
     );
-    run(&mut w, 240);
+    seconds(&mut w, 240);
     let s = w.structures().unwrap();
     let deck: Vec<_> = s.iter().filter(|v| v.building == BRIDGE).collect();
     assert_eq!(deck.len(), plan.len());
@@ -413,7 +389,7 @@ fn a_gate_in_a_curved_wall_lets_its_army_through_and_keeps_others_out() {
             },
         );
     }
-    run(&mut w, 300);
+    seconds(&mut w, 300);
     let s = w.structures().unwrap();
     assert!(
         s.iter()
@@ -436,7 +412,7 @@ fn a_gate_in_a_curved_wall_lets_its_army_through_and_keeps_others_out() {
             turn: 0,
         }
     ));
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     let s = w.structures().unwrap();
     assert!(
         s.iter().any(|v| v.building == GATE_3 && v.finished()),
@@ -503,7 +479,7 @@ fn the_land_remembers_each_line_drawn_on_it() {
     let mut w = world();
     let worker = spawn(&mut w, 0, WORKER, 21, 20);
     assert!(draw(&mut w, worker, crossing(), STANDARD));
-    run(&mut w, 240);
+    seconds(&mut w, 240);
     let s = w.structures().unwrap();
     let deck: Vec<_> = s.iter().filter(|v| v.building == BRIDGE).collect();
     let id = deck[0].drawing.expect("laid along a drawing");
@@ -525,7 +501,7 @@ fn the_land_remembers_each_line_drawn_on_it() {
         0,
         Command::RemoveStructure { structure: gone }
     ));
-    run(&mut w, 30);
+    seconds(&mut w, 30);
     assert_eq!(w.drawing(id), Some(drawing));
     let s = w.structures().unwrap();
     let left = s.iter().filter(|v| v.building == BRIDGE).count();
@@ -537,7 +513,7 @@ fn the_land_remembers_each_line_drawn_on_it() {
         .unwrap();
     assert_eq!(again.len(), 1);
     assert!(draw(&mut w, worker, crossing(), STANDARD));
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     let s = w.structures().unwrap();
     let mended = s
         .iter()
@@ -584,7 +560,7 @@ fn a_bridge_is_raised_to_braced_then_reinforced_piers_and_stays_open() {
     let mut w = world();
     let worker = spawn(&mut w, 0, WORKER, 21, 20);
     assert!(draw(&mut w, worker, crossing(), STANDARD));
-    run(&mut w, 240);
+    seconds(&mut w, 240);
     // A regiment stands on the middle of the bridge while it is raised.
     let foot = spawn(&mut w, 0, FOOT, 32, 24);
     for (to, hp) in [(BRACED, 600), (REINFORCED, 1000)] {
@@ -664,7 +640,7 @@ fn a_wall_with_a_sharp_corner_seals_the_corner() {
             },
         );
     }
-    run(&mut w, 300);
+    seconds(&mut w, 300);
     assert!(
         (w.structures().unwrap().iter())
             .filter(|v| v.building == WALL)

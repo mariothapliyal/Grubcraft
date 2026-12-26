@@ -1,10 +1,14 @@
 //! Morale: wavering, routing, rallying and shattering.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
     Capacities, Command, MatchSetup, MoraleState, PlayerCommand, RegimentHandle, UnitStats, World,
 };
+
+use common::spawn;
 
 const SOUTH: Angle = Angle(0x4000);
 /// Drill unit 0: 24 spearmen, morale 60.
@@ -35,24 +39,6 @@ fn world_on(units: &[UnitStats], nav: &[u8]) -> World {
 
 fn world() -> World {
     world_with(&DRILL_UNITS)
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
 }
 
 fn state(w: &World, h: RegimentHandle) -> Option<MoraleState> {

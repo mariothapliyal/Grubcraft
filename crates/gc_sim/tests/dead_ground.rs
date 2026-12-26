@@ -2,15 +2,19 @@
 //! traits that hide troops and find them (docs/20-ambushes.md, "Line of
 //! sight and dead ground").
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, Role, Trap, WallTwist};
 use gc_sim::tricks::{ANTENNAE, SCOUT, STEALTHY, TALL};
 use gc_sim::vision::{LINES_EVERY, LINGER_TICKS, SIGHT, SIGHT_EVERY};
 use gc_sim::{
-    BuildingStats, Capacities, Command, ConquestSetup, Cover, Ground, MatchSetup, PlayerCommand,
-    RegimentHandle, TICKS_PER_SECOND, UnitStats, Victories, World,
+    BuildingStats, Capacities, Command, ConquestSetup, Cover, Ground, MatchSetup, RegimentHandle,
+    TICKS_PER_SECOND, UnitStats, Victories, World,
 };
+
+use common::{order, run};
 
 const MAP: u32 = 96;
 const EAST: Angle = Angle(0);
@@ -86,31 +90,13 @@ fn on((heights, cover): &(Vec<u16>, Vec<u8>), units: &[UnitStats], fog: bool) ->
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let applied = w.tick(&[PlayerCommand {
+    common::spawn_at(
+        w,
         player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::new(Fx::from_int(x), Fx::from_int(y)),
-            facing: if player == 0 { EAST } else { WEST },
-        },
-    }]);
-    assert_eq!(applied.commands_applied, 1);
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
+        unit,
+        FxVec2::new(Fx::from_int(x), Fx::from_int(y)),
+        if player == 0 { EAST } else { WEST },
+    )
 }
 
 /// Long enough for everyone to have looked and every sighting to lapse.

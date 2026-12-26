@@ -55,8 +55,6 @@ pub enum Command {
         wet: u8,
         echo: u8,
     },
-    /// Silence every sound effect now.
-    StopEffects,
     /// Forget the sounds whose delay has not run out; those playing go on.
     DropWaiting,
 }
@@ -98,7 +96,6 @@ impl Command {
             Command::MasterVolume(v) => 4 | u64::from(v) << 8,
             Command::BusVolume(bus, v) => 8 | (bus as u64) << 8 | u64::from(v) << 16,
             Command::MusicTheme(v) => 7 | u64::from(v) << 8,
-            Command::StopEffects => 5,
             Command::DropWaiting => 9,
             Command::Room {
                 size,
@@ -137,7 +134,6 @@ impl Command {
             4 => Command::MasterVolume(byte(8)),
             8 => Command::BusVolume(Bus::from_u8(byte(8))?, byte(16)),
             7 => Command::MusicTheme(byte(8)),
-            5 => Command::StopEffects,
             9 => Command::DropWaiting,
             10 => Command::Room {
                 size: byte(8),
@@ -242,7 +238,6 @@ mod tests {
             Command::MasterVolume(255),
             Command::BusVolume(Bus::Voices, 77),
             Command::MusicTheme(4),
-            Command::StopEffects,
             Command::DropWaiting,
             Command::Room {
                 size: 1,

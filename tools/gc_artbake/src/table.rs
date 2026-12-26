@@ -6,13 +6,18 @@ use std::path::Path;
 
 use gc_assets::model::{LODS, Models};
 
+use crate::packs::with_models;
+
 /// Print `triangles/vertices/vertices a triangle` for every level.
 pub fn print(path: &Path) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let store = gc_assets::aligned_copy(&bytes);
-    let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-    let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
-    let m = Models::from_pack(&pack).map_err(|e| e.to_string())?;
+    with_models(&bytes, |m| {
+        table(m);
+        Ok(())
+    })
+}
+
+fn table(m: &Models<'_>) {
     let mut sums = [(0usize, 0usize); LODS];
     for r in m.models {
         let mut line = format!("{:<24}", r.name());
@@ -36,5 +41,4 @@ pub fn print(path: &Path) -> Result<(), String> {
             *v as f32 / (*t).max(1) as f32
         );
     }
-    Ok(())
 }

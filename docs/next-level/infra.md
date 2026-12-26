@@ -223,7 +223,7 @@ Main at 4827c14, 2026-12-21. Nothing in the repository was changed. Paths are fr
   - `sha2` has no row in `docs/dependencies.md`, which its own rule asks for. docs/11 stops at protocol 60 (it is 64).
   - The repository is 419 MB on GitHub, and each art bake adds whole packs. INFRA-3 could move the packs to release assets later. Do not rewrite history for it.
   - `cpal` 0.16 brings a second copy of the `windows` crate (0.54 beside 0.62). Try the next `cpal` when it is due anyway.
-  - Dead constants: `SHALLOWS_DEPTH` is only named in a comment, `EXTRA_ROCKS` is never read, `Raster` water's `fords` is kept under `allow(dead_code)`.
+  - Dead constants: `SHALLOWS_DEPTH` and `EXTRA_ROCKS` (gone, December 2026); `Raster` water's `fords` is kept under `allow(dead_code)` for the tests' reports.
 
 ---
 

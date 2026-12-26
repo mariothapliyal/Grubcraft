@@ -60,8 +60,12 @@ pub const POSITION_SCALE: f32 = 4096.0;
 pub const NAME_BYTES: usize = 24;
 
 /// The detail classes byte of a far mesh's vertex (no surface wears two
-/// classes numbered 15): it is painted in vertex colours, and its other
-/// fields hold what `gc_artbake`'s `coarse.rs` says.
+/// classes numbered 15): it has no material and is painted in vertex
+/// colours. Its colour is the albedo outside the team parts (sRGB), its
+/// colour alpha the team parts' grey, `team` their share, `uv` roughness and
+/// metal in the first and the emitted light (5, 6 and 5 bits) in the second,
+/// and the tangent's last byte the occlusion. Only the older models have
+/// any: nothing makes them now.
 pub const COARSE_MARK: u8 = 255;
 
 /// Levels of detail per model: full, then fewer triangles at each step.
@@ -281,10 +285,6 @@ pub struct ClipRecord {
 impl ClipRecord {
     pub fn kind(&self) -> Option<ClipKind> {
         ClipKind::from_u8(self.kind)
-    }
-
-    pub fn seconds(&self) -> f32 {
-        self.frames as f32 / self.fps
     }
 }
 

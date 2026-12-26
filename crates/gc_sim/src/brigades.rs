@@ -1932,20 +1932,6 @@ impl Brigades {
         }
     }
 
-    /// Bring in the brigades of `from` (a world on the same map) with the
-    /// regiments `copied` says were copied here, slot for slot.
-    pub(crate) fn copy_from(&mut self, from: &Brigades, copied: impl Fn(usize) -> bool) {
-        self.pool.clone_from(&from.pool);
-        self.live = from.live;
-        for i in 0..self.of.len().min(from.of.len()) {
-            if !copied(i) {
-                continue;
-            }
-            self.of[i] = from.of[i];
-            self.members[i] = from.members[i];
-        }
-    }
-
     /// Nothing while no brigade is on the march, so a match without any
     /// hashes as it did before there were brigades.
     pub(crate) fn hash_into(&self, regs: &Regiments, h: &mut StateHasher) {

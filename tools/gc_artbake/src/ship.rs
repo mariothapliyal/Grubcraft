@@ -85,7 +85,7 @@ pub(crate) fn run(from: &Path, to: &Path) -> Result<(), String> {
     let (mut list, mut unpacked, mut size) = (String::new(), 0, 0);
     for path in &packs {
         let pack = read(path).map_err(|e| named(path, e))?;
-        crate::portraits::with_pack(&pack, |_| Ok(()))
+        crate::packs::with_pack(&pack, |_| Ok(()))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         let bytes = packed(&pack, threads).map_err(|e| format!("{}: {e}", path.display()))?;
         let file = ArtFile {
@@ -191,7 +191,7 @@ mod tests {
         let files = gc_assets::shipped::parse(&list).unwrap();
         let file = files.iter().find(|f| f.name == "portraits").unwrap();
         let bytes = std::fs::read(to.join(file.file_name())).unwrap();
-        crate::portraits::with_pack(&zstd::stream::decode_all(&bytes[..]).unwrap(), |pack| {
+        crate::packs::with_pack(&zstd::stream::decode_all(&bytes[..]).unwrap(), |pack| {
             let (png, names) = gc_assets::portraits::read(pack).unwrap();
             assert_eq!((png, names), (&b"a picture"[..], "Dojo\n"));
             Ok(())

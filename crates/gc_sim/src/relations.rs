@@ -253,10 +253,6 @@ impl Ledger {
         }
     }
 
-    pub fn hamlets(&self) -> usize {
-        self.hamlets
-    }
-
     /// Hamlet `h`'s stance to player `p`.
     pub fn stance(&self, h: usize, p: PlayerId) -> Stance {
         (self.stances.get(h * MAX_PARTIES + usize::from(p)))

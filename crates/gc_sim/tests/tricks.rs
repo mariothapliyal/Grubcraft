@@ -1,14 +1,17 @@
 //! What troops do that their numbers don't say (`gc_sim::tricks`): each
 //! rule, tried beside the same fight without it.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::tricks::{self, Kind, Trick};
 use gc_sim::{
-    Capacities, Command, MatchSetup, MoraleState, PlayerCommand, RegimentHandle, RegimentView,
-    UnitStats, World,
+    Capacities, Command, MatchSetup, MoraleState, PlayerCommand, RegimentHandle, UnitStats, World,
 };
+
+use common::{hp, run, view};
 
 const SOUTH: Angle = Angle(0x4000);
 const WEST: Angle = Angle(0x8000);
@@ -63,36 +66,11 @@ fn order(w: &mut World, player: u8, command: Command) {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let position = FxVec2::from_ints(x, y);
-    order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position,
-            facing,
-        },
-    );
-    (w.regiments.iter())
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, unit, x, y, facing)
 }
 
 fn attack(w: &mut World, player: u8, regiment: RegimentHandle, target: RegimentHandle) {
     order(w, player, Command::Attack { regiment, target });
-}
-
-fn view(w: &World, h: RegimentHandle) -> RegimentView {
-    w.regiments.get(h).unwrap()
-}
-
-/// Hit points a regiment has left.
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
 }
 
 /// Hit points `theirs` loses in `ticks` to `mine` set on it from ahead, or
@@ -634,13 +612,6 @@ fn a_swarm_feels_its_dead_less() {
     let lost = |left: u8| u32::from(100 - left);
     assert!(lost(plain) > 15, "it was hurt: {plain}");
     assert!(lost(swarm) < lost(plain), "{swarm} against {plain}");
-}
-
-/// Runs `w` for `ticks`.
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 #[test]

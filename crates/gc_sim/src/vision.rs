@@ -937,34 +937,6 @@ impl Vision {
         self.behind[i] = 0;
     }
 
-    /// Give slot `i` what `from`, a world on the same map, knows about the
-    /// regiment in it: who has seen it and for how long.
-    pub(crate) fn copy_from(&mut self, from: &Vision, i: usize) {
-        if !self.active {
-            return;
-        }
-        self.tracked[i] = from.tracked[i];
-        let k = i * PARTIES;
-        self.sighting[k..k + PARTIES].copy_from_slice(&from.sighting[k..k + PARTIES]);
-        self.linger[k..k + PARTIES].copy_from_slice(&from.linger[k..k + PARTIES]);
-        self.revealed[i] = from.revealed[i];
-        self.off_guard[i] = from.off_guard[i];
-        self.was_engaged[i] = from.was_engaged[i];
-        self.lit[i] = from.lit[i];
-        self.any_lit |= from.lit[i];
-        self.dark_only[i] = from.dark_only[i];
-        self.in_cover[i] = from.in_cover[i];
-        self.hid_in[i] = from.hid_in[i];
-        self.behind[i] = from.behind[i];
-        self.unlooked[i] = from.unlooked[i];
-        self.in_fire[i] = from.in_fire[i];
-        self.fire_lit[i] = from.fire_lit[i];
-        if self.fog && from.fog {
-            self.in_sight[i] = from.in_sight[i];
-            self.sight_linger[k..k + PARTIES].copy_from_slice(&from.sight_linger[k..k + PARTIES]);
-        }
-    }
-
     /// Whether the regiment in slot `i` takes `party` by surprise: that
     /// party first saw it less than [`SURPRISE_TICKS`] ago.
     fn surprises(&self, i: usize, party: PlayerId) -> bool {

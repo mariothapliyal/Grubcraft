@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use gc_fixed::{Angle, Fx, FxVec2};
+use gc_fixed::{Angle, FxVec2};
 use gc_sim::events::{Event, VolleyId};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
@@ -246,10 +246,16 @@ fn a_rehearsal_tells_nothing() {
         told += world.events().len();
     }
     assert!(told > 0);
-    let mut copy = world.fork_region(FxVec2::from_ints(32, 32), Fx::from_int(100));
-    assert_eq!(copy.regiments.len(), world.regiments.len());
-    for _ in 0..300 {
-        copy.tick(&[]);
-        assert!(copy.events().is_empty());
+    let mut scratch = world.scratch(64, 1);
+    for r in world.regiments.iter() {
+        scratch.spawn_standing(&gc_sim::Standing::of(&r, false), None);
     }
+    assert_eq!(scratch.regiments.len(), world.regiments.len());
+    let soldiers = |w: &World| w.regiments.iter().map(|r| u32::from(r.models)).sum::<u32>();
+    let before = soldiers(&scratch);
+    for _ in 0..300 {
+        scratch.tick(&[]);
+        assert!(scratch.events().is_empty());
+    }
+    assert!(soldiers(&scratch) < before, "nobody fought");
 }

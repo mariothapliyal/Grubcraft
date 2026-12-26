@@ -33,9 +33,8 @@ struct Grade {
     // the screen (a share of its width and height)
     focus: vec4<f32>,
     // x: the tier (0 standard, 1 High, 2 Ultra), y: 1 for the hue-keeping
-    // film curve and the grade table, z: the display's peak white (HDR
-    // scale; 1 for an ordinary screen), w: the height of the glow's first
-    // level in texels
+    // film curve and the grade table, z: unused, w: the height of the glow's
+    // first level in texels
     mode: vec4<f32>,
     // High and Ultra's glow. x: threshold, y: knee, z: a multiplier on the
     // glow's strength, w: how warm the coarse levels are (the halation)
@@ -653,7 +652,7 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
         // look; grade_lut.rs).
         var t = film_hue(c * grade.tone.x);
         t = max(mix(vec3<f32>(dot(t, LUMA)), t, grade.tone.z), vec3<f32>(0.0));
-        p = min(grade_table(pow(t, vec3<f32>(1.0 / 2.2))), vec3<f32>(grade.mode.z));
+        p = min(grade_table(pow(t, vec3<f32>(1.0 / 2.2))), vec3<f32>(1.0));
     } else {
         // Film curve, then split toning: cool shade, warm light.
         var t = film(c * grade.tone.x);

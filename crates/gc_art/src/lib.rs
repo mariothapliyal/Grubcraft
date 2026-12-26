@@ -176,7 +176,7 @@ embed!(
 );
 
 embed!(
-    /// The atlas of unit and building portraits (`gc_artbake --portraits`).
+    /// The atlas of unit and building portraits (`assets-src/portraits`).
     pub portraits, "grubcraft_portraits", concat!(env!("ASSETS"), "/portraits.png")
 );
 
