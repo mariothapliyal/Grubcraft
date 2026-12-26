@@ -157,6 +157,7 @@ mod tests {
         );
         let mut ui = Ui::new();
         let mut previews = MapPreviews::new();
+        menu.set_map_seed(DEFAULT_MAP_SEED);
         menu.show(Screen::Play);
         step(&mut menu, &mut ui, &mut previews);
         // The hosted lobby opens on Conquest.
@@ -180,7 +181,7 @@ mod tests {
         wait_for(&mut menu, &mut ui, &mut previews, first);
         // The host card moves to another map; its picture arrives too, and
         // the old one is not shown for it.
-        menu.set_host_map_seed(7);
+        menu.set_map_seed(7);
         step(&mut menu, &mut ui, &mut previews);
         assert_eq!(menu.wanted_map_preview(), Some(conquest(7)));
         assert_eq!(menu.shown_map_preview(), None);

@@ -738,7 +738,10 @@ impl<N: Network> Menu<N> {
 
     /// Keep the hosted lobby's rules and computer players for next time.
     fn remember_lobby(&mut self) {
-        let Some(memory) = self.net.lobby().map(HostMemory::of) else {
+        // (Not a Siege's second round, which is the first's with the sides
+        // swapped and its land played.)
+        let lobby = (self.net.lobby()).filter(|l| l.settings.first_round.is_none());
+        let Some(memory) = lobby.map(HostMemory::of) else {
             return;
         };
         if self.settings.host.as_ref() != Some(&memory) {

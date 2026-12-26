@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::draw::{MapPicture, Rect};
 use crate::lobby::{
     Faction, GameMode, LobbySettings, LocalNetwork, MatchStart, NetEvent, Network, Profile,
-    RosterUnit, field_map_tiles, map_code, parse_map_code,
+    RosterUnit, field_map_tiles, fresh_map_seed, map_code, parse_map_code,
 };
 use crate::remember::hosted_default;
 use crate::settings::{GraphicsStatus, Settings};
@@ -216,7 +216,11 @@ pub struct Menu<N: Network = LocalNetwork> {
     settings: Settings,
     settings_path: Option<PathBuf>,
     version: String,
+    /// The Host card's rules (on new land each time: see
+    /// [`Menu::draw_new_land`]).
     host: LobbySettings,
+    /// The map seed the Skirmish screen's maps are made from.
+    skirmish_seed: u64,
     host_password: String,
     address: String,
     join_password: String,
@@ -227,6 +231,9 @@ pub struct Menu<N: Network = LocalNetwork> {
     /// the game has tried ([`Menu::copied`]).
     copied: Option<bool>,
     in_match: bool,
+    /// The land of the battle being played (its map, size and code), to
+    /// play it again or share it.
+    playing_on: Option<String>,
     /// The Esc menu's Surrender item: hidden, or shown and either usable
     /// or greyed.
     surrender: SurrenderItem,
@@ -321,6 +328,7 @@ impl<N: Network> Menu<N> {
             settings_path,
             version: version.to_string(),
             host,
+            skirmish_seed: 0,
             host_password: String::new(),
             address: String::new(),
             join_password: String::new(),
@@ -328,6 +336,7 @@ impl<N: Network> Menu<N> {
             message: None,
             copied: None,
             in_match: false,
+            playing_on: None,
             surrender: SurrenderItem::Hidden,
             surrender_sure: false,
             roster: Vec::new(),
@@ -352,15 +361,44 @@ impl<N: Network> Menu<N> {
             saves: saves::Shelf::default(),
             no_matches: None,
         };
+        menu.draw_new_land();
         if welcome {
             menu.save_settings();
         }
         menu
     }
 
-    /// Start the Host a game card on this map seed (`grubcraft --seed`).
-    pub fn set_host_map_seed(&mut self, seed: u64) {
+    /// Start the Host a game card and the Skirmish screen on this map seed
+    /// (`grubcraft --seed`).
+    pub fn set_map_seed(&mut self, seed: u64) {
         self.host.map_seed = seed;
+        self.skirmish_seed = seed;
+    }
+
+    /// New land for the next match hosted and the next skirmish.
+    fn draw_new_land(&mut self) {
+        self.set_map_seed(fresh_map_seed());
+    }
+
+    /// A battle under `settings` has begun: its land is used up, so
+    /// whichever of the Host card and the Skirmish screen it came from has
+    /// new land next (a map code waiting on the other stays), and the menu
+    /// over the match tells its land.
+    pub fn battle_began(&mut self, settings: &LobbySettings) {
+        for seed in [&mut self.host.map_seed, &mut self.skirmish_seed] {
+            if *seed == settings.map_seed {
+                *seed = fresh_map_seed();
+            }
+        }
+        let made = settings.made_conquest_map() || settings.mode == GameMode::FieldBattle;
+        self.playing_on = made.then(|| {
+            format!(
+                "{}, {} size, map code {}",
+                settings.map_name(),
+                settings.map_size.name(),
+                map_code(settings.map_seed)
+            )
+        });
     }
 
     /// The map picture the screen on show would like: the map choice, its
@@ -497,6 +535,7 @@ impl<N: Network> Menu<N> {
     /// Whether a match is running behind the menu, which adds Resume.
     pub fn set_in_match(&mut self, in_match: bool) {
         self.in_match = in_match;
+        self.playing_on = None;
     }
 
     /// The Esc menu's Surrender item for the match behind the menu. Call it

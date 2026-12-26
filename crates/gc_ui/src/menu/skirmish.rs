@@ -8,9 +8,9 @@ use crate::draw::{
     HEAD, HEADLET, LINE_H, MapPicture, PARTS, PICTURE_SIDE, Rect, fit, text_width, wrap,
 };
 use crate::lobby::{
-    AI_LEVELS, COLORS, CONQUEST_MAP_PLAYERS, CONQUEST_MAPS, DEFAULT_CONQUEST_MAP, Faction,
-    LobbySettings, LocalNetwork, MAX_PLAYERS, MapSize, MatchStart, Network, SHIPPED_CONQUEST_MAPS,
-    SlotEdit, SlotKind,
+    AI_LEVELS, COLORS, CONQUEST_MAPS, DEFAULT_CONQUEST_MAP, Faction, LobbySettings, LocalNetwork,
+    MAX_PLAYERS, MapSize, MatchStart, Network, SHIPPED_CONQUEST_MAPS, SlotEdit, SlotKind,
+    fresh_map_seed, made_map, map_code,
 };
 use crate::remember::{SkirmishMemory, hosted_default};
 use crate::skin::{PLAIN, Part};
@@ -19,10 +19,11 @@ use crate::ui::{ButtonStyle, Ui, theme};
 /// The shipped maps' sides in tiles, in the order of [`CONQUEST_MAPS`].
 const SHIPPED_TILES: [u32; SHIPPED_CONQUEST_MAPS] = [128, 256];
 
-/// The Conquest settings for map `choice` with `players` players: a made
-/// map takes the smallest size with room for them.
-fn settings_for(choice: usize, players: usize) -> LobbySettings {
+/// The Conquest settings for map `choice` with `players` players, made
+/// from `seed`: a made map takes the smallest size with room for them.
+fn settings_for(choice: usize, players: usize, seed: u64) -> LobbySettings {
     let mut s = hosted_default();
+    s.map_seed = seed;
     s.map = choice;
     s.map_size = (MapSize::ALL.into_iter())
         .find(|z| z.conquest_players() >= players)
@@ -32,7 +33,7 @@ fn settings_for(choice: usize, players: usize) -> LobbySettings {
 
 /// The most players `choice` holds, at any size.
 fn room_on(choice: usize) -> usize {
-    let mut s = settings_for(choice, MAX_PLAYERS);
+    let mut s = settings_for(choice, MAX_PLAYERS, 0);
     s.map_size = MapSize::Large;
     s.max_players()
 }
@@ -41,7 +42,7 @@ fn room_on(choice: usize) -> usize {
 fn map_facts(choice: usize, players: usize) -> String {
     let tiles = match SHIPPED_TILES.get(choice) {
         Some(&t) => t,
-        None => settings_for(choice, players).conquest_tiles(),
+        None => settings_for(choice, players, 0).conquest_tiles(),
     };
     format!("{tiles} tiles, up to {}", room_on(choice))
 }
@@ -123,7 +124,7 @@ impl<N: Network> Menu<N> {
         let choice = &self.settings.skirmish;
         let (allies, opponents) = (usize::from(choice.allies), usize::from(choice.opponents));
         let players = 1 + allies + opponents;
-        let settings = settings_for(chosen_map(choice, players), players);
+        let settings = settings_for(chosen_map(choice, players), players, self.skirmish_seed);
         let me = self.profile();
         let mut lobby = LocalNetwork::new();
         lobby.host(&me, settings, "").ok()?;
@@ -259,6 +260,8 @@ impl<N: Network> Menu<N> {
         let room = panel.bottom() - 64 - y;
         let pic = (room / down - text_h - 14).min(tile_w - 8).max(24);
         let mut missing = None;
+        let seed = self.skirmish_seed;
+        let key_of = |map: usize| preview_key(&settings_for(map, players, seed), players);
         for (i, &name) in CONQUEST_MAPS.iter().enumerate() {
             let (col, row) = ((i % across) as i32, (i / across) as i32);
             let r = Rect::new(
@@ -276,7 +279,7 @@ impl<N: Network> Menu<N> {
                 ui.reserve_ids(1);
                 ui.draw.rect(r, theme::CLOTH_OFF);
             }
-            let key = preview_key(&settings_for(i, players), players);
+            let key = key_of(i);
             let picture = Rect::new(r.x + (r.w - pic) / 2, r.y + 4, pic, pic);
             // The chosen map is wanted first.
             if !self.draw_map_thumbnail(ui, picture, i, key) && (missing.is_none() || i == selected)
@@ -303,10 +306,14 @@ impl<N: Network> Menu<N> {
         }
         // One map is made at a time: the next one without a picture, and
         // when all have one, the chosen map, so that Start finds it made.
-        self.wanted_preview =
-            Some(missing.unwrap_or_else(|| preview_key(&settings_for(selected, players), players)));
+        self.wanted_preview = Some(missing.unwrap_or_else(|| key_of(selected)));
 
         let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
+        // Another land for every map made from a seed.
+        let new = Rect::new(back.right() + 12, back.y, 120, back.h);
+        if ui.button(new, "New map", ButtonStyle::Normal, true) {
+            self.skirmish_seed = fresh_map_seed();
+        }
         let go = Rect::new(panel.right() - 24 - 240, panel.bottom() - 56, 240, 48);
         let mut action = MenuAction::None;
         if ui.button(go, "Start", ButtonStyle::Primary, true) {
@@ -318,24 +325,26 @@ impl<N: Network> Menu<N> {
             }
         }
         if let Some((text, _)) = &self.message {
-            let room = go.x - back.right() - 32;
+            let room = go.x - new.right() - 32;
             ui.label(
-                back.right() + 16,
+                new.right() + 16,
                 back.y + 14,
                 1,
                 theme::BAD_INK,
                 &fit(text, 1, room),
             );
         } else if tall {
-            let max = CONQUEST_MAP_PLAYERS[selected];
-            let note = format!(
-                "{} for {players} of up to {}. Destroy the enemy or hold the Titan's Heart.",
-                CONQUEST_MAPS[selected],
-                max.min(room_on(selected)),
-            );
-            let room = go.x - back.right() - 32;
+            // The land's code, to play it again or share it (Play with
+            // friends takes one typed in).
+            let note = if made_map(selected) {
+                let size = settings_for(selected, players, seed).map_size.name();
+                format!("{size} size, map code {}", map_code(seed))
+            } else {
+                "Destroy the enemy or hold the Titan's Heart.".to_string()
+            };
+            let room = go.x - new.right() - 32;
             ui.label(
-                back.right() + 16,
+                new.right() + 16,
                 back.y + 14,
                 1,
                 theme::INK_MUTED,
