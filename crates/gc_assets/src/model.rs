@@ -558,8 +558,8 @@ pub struct ModelTables {
 
 impl ModelTables {
     /// Add every model of `m` after the ones already here, with its clips,
-    /// bone rows, materials, skeletons and moves (used to join the soldier
-    /// pack and the building packs into the one the game embeds).
+    /// bone rows, materials, skeletons and moves (the game
+    /// joins its art files' tables with it as it starts).
     pub fn append(&mut self, m: &Models<'_>) -> Result<(), ModelError> {
         if self.materials() + m.materials() > MAX_MATERIALS {
             return Err(ModelError::BadTextures);

@@ -8,7 +8,7 @@ This is the engineering plan for an RTS that is lightweight without looking or p
 2. **Simulate little, show a lot.** The deterministic simulation tracks hundreds of regiments; the screen shows thousands of soldiers. The expensive-looking part is presentation, which can be approximate.
 3. **Send inputs, not state.** Lockstep networking means bandwidth and replays scale with *player actions*, not army size.
 4. **Allocate once.** All gameplay memory is reserved at match load from fixed-capacity pools. Zero heap allocations per simulation tick, verified by tests.
-5. **Data on disk is data in memory.** Assets are stored in GPU-ready, zero-copy layouts, so loading is mostly copying bytes. *(Target: memory-mapping the packs so the operating system pages them in. Today every pack is embedded in the executable; nothing is mapped.)*
+5. **Data on disk is data in memory.** Assets are stored in GPU-ready, zero-copy layouts, so loading is mostly copying bytes. *(Target: memory-mapping the packs so the operating system pages them in. Today the smaller packs are embedded in the executable and the models' lie beside it, compressed ([52](52-model-deliveries.md)); nothing is mapped.)*
 6. **Own the stack, keep it small.** A small number of well-chosen libraries for windowing, GPU access and audio output; everything game-specific is ours and sized to fit.
 
 ## Stack
@@ -393,7 +393,7 @@ scenery.pak, sounds.gcsnd ── embedded in the executable ──▶ GPU / mixe
 
 ### Game data
 - Factions, units, abilities, upgrades and maps are defined in RON under `data/`, compiled by `gc_bake` into binary tables.
-- The game's build script bakes `data/` and embeds the resulting data pack in the executable, so a build can never run with stale or mismatched data. Art and audio (from M1) go in separate packs, which are also embedded today (memory-mapping them is a target, as above).
+- The game's build script bakes `data/` and embeds the resulting data pack in the executable, so a build can never run with stale or mismatched data. Art and audio (from M1) go in separate packs, embedded or beside the game (memory-mapping them is a target, as above).
 - The compiled data has a **BLAKE3 hash**. The lobby refuses to start unless every player has the same game build hash and data hash, which rules out the most common cause of desyncs.
 - In solo sandbox, RON files hot-reload for balance tuning. **Built so far (M1 step 7):** `Shift`+`R` re-bakes `data/units.ron` with `gc_bake` (the same checks as the build) and sends a `TuneUnit` command for each type that changed; the stats panel sends the same command. Types are matched by name, so a row added or removed above a type cannot hand it another's stats, and a changed order of the types is refused (2026-10-16). Reload is behind the `dev` feature of `gc_game` (`cargo run -p gc_game --features dev`), so release builds do not carry the baker. Tuning goes through the command stream like any order, so it is deterministic and will replay. The unit table is part of the state hash. Adding or removing unit types still needs a restart.
 

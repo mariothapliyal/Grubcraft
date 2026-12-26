@@ -7,7 +7,7 @@
 manifest = 1
 baker = gc_artbake detail-ultra 2
 schema = 3
-pack = 584e7199e4d5123b3bf1f7c132f1575c
+pack = 0d6266a0d9467922cf0b1457edc48592
 pack_bytes = 10486160
 source detail-ultra/materials.json = 291de04963245e8e114a8742826da3ce
 source shared:detail-ultra/classes.ron = 4a9c683e35ef5628e268552b014823d2 not in the repo

@@ -236,7 +236,6 @@ pub struct Shape {
     /// Layers a class has (the shader reads two: albedo and relief).
     pub layers_per_class: u32,
     pub classes: u32,
-    pub reserved: u32,
 }
 
 /// What the Ultra shader needs to know of a class beyond its texels. All of
@@ -361,7 +360,6 @@ impl DetailTables {
             side: u.side,
             layers_per_class: u.layers_per_class,
             classes: CLASSES as u32,
-            reserved: 0,
         };
         pack.add(
             TEXTURES_PATH,
@@ -438,13 +436,14 @@ mod tests {
         assert!(!tag.is_none());
     }
 
-    fn read(tables: &DetailTables) -> Result<usize, DetailError> {
+    /// The side and layers of the pack `tables` make.
+    fn read(tables: &DetailTables) -> Result<(u32, usize), DetailError> {
         let mut w = PackWriter::new();
         tables.write(&mut w);
         let bytes = w.finish();
         let store = aligned_copy(&bytes);
         let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-        Detail::from_pack(&Pack::parse(view).unwrap()).map(|d| d.textures.len())
+        Detail::from_pack(&Pack::parse(view).unwrap()).map(|d| (d.side, d.layers()))
     }
 
     #[test]
@@ -453,7 +452,7 @@ mod tests {
             textures: alloc::vec![[3; 16]; LAYERS * BLOCKS_PER_LAYER],
             ..Default::default()
         };
-        assert_eq!(read(&whole), Ok(LAYERS * BLOCKS_PER_LAYER));
+        assert_eq!(read(&whole), Ok((DETAIL_SIZE, LAYERS)));
         let short = DetailTables {
             textures: alloc::vec![[3; 16]; BLOCKS_PER_LAYER],
             ..Default::default()
@@ -472,25 +471,16 @@ mod tests {
         }
     }
 
-    fn read_whole(tables: &DetailTables) -> Result<(u32, usize), DetailError> {
-        let mut w = PackWriter::new();
-        tables.write(&mut w);
-        let bytes = w.finish();
-        let store = aligned_copy(&bytes);
-        let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-        Detail::from_pack(&Pack::parse(view).unwrap()).map(|d| (d.side, d.layers()))
-    }
-
     #[test]
     fn an_ultra_pack_says_its_own_side_and_layers() {
-        assert_eq!(read_whole(&ultra(512, 2)), Ok((512, 30)));
-        assert_eq!(read_whole(&ultra(64, 3)), Ok((64, 45)));
+        assert_eq!(read(&ultra(512, 2)), Ok((512, 30)));
+        assert_eq!(read(&ultra(64, 3)), Ok((64, 45)));
         // The Standard pack reads as before.
         let standard = DetailTables {
             textures: alloc::vec![[3; 16]; LAYERS * BLOCKS_PER_LAYER],
             ..Default::default()
         };
-        assert_eq!(read_whole(&standard), Ok((DETAIL_SIZE, LAYERS)));
+        assert_eq!(read(&standard), Ok((DETAIL_SIZE, LAYERS)));
     }
 
     #[test]
@@ -498,15 +488,15 @@ mod tests {
         // Too few blocks for the side it claims.
         let mut t = ultra(512, 2);
         t.textures.truncate(t.textures.len() - 1);
-        assert_eq!(read_whole(&t), Err(DetailError::BadTextures));
+        assert_eq!(read(&t), Err(DetailError::BadTextures));
         // A side that is not a power of two.
         let mut t = ultra(512, 2);
         t.ultra.as_mut().unwrap().side = 500;
-        assert_eq!(read_whole(&t), Err(DetailError::BadShape));
+        assert_eq!(read(&t), Err(DetailError::BadShape));
         // Fewer layers than a class's albedo and relief.
         let mut t = ultra(64, 2);
         t.ultra.as_mut().unwrap().layers_per_class = 1;
         t.textures.truncate(CLASSES * blocks_per_layer(64));
-        assert_eq!(read_whole(&t), Err(DetailError::BadShape));
+        assert_eq!(read(&t), Err(DetailError::BadShape));
     }
 }
