@@ -217,6 +217,9 @@ fn finer() -> f32 {
 // How much of the sky the trees, rocks and buildings near the camera leave
 // open, 2 texels a tile, 1 for all of it (contact.rs).
 @group(0) @binding(23) var contact_field: texture_2d<f32>;
+// The corners of `read_noise`.
+@group(0) @binding(29) var corners: texture_2d<f32>;
+@group(0) @binding(30) var corners_sampler: sampler;
 
 //#if high
 // The ground's memory of fights (trample.rs): r how deep the earth is trodden
@@ -479,11 +482,11 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let here = here_at(xz);
     var seen = here.seen;
     if (here.calm & CALM_FOG) == 0u {
-        var warp = 0.7 * (vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
+        var warp = 0.7 * (vec2<f32>(read_noise(xz * 0.35 + drift), read_noise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
         if REAL {
             // Its fog map is spread softer, so the edge can wander further:
             // long tongues of mist in place of a circle's rim.
-            warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
+            warp += 3.2 * (vec2<f32>(read_noise(xz * 0.13 - drift), read_noise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
         }
         seen = seen_at(xz + warp);
     }
@@ -491,7 +494,7 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
     var breath = 0.0;
     if shroud > 0.0 {
-        breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
+        breath = (read_noise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
     }
     // (Real shade is deep already: a shroud as dark over it would be black.)
     let least = select(0.1, 0.3, REAL);
@@ -529,6 +532,30 @@ fn vnoise(p: vec2<f32>) -> f32 {
     let r = x.xyxy + s;
     let h = fract((r + (y.xxyy + s)) * r);
     return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
+}
+
+// `vnoise` with its corners read from a table (`corners`, made once by
+// `fs_corners`: noise.rs) and not worked out, which is most of what it costs.
+// The table holds the corners from -512 to 3583 each way and repeats past
+// them, so it is for places on the map, up to 4.6 times as fine as a tile.
+// Finer noise, noise turned about and noise that drifts for as long as a match
+// lasts keep to `vnoise`. (No test for the table's edge here: with one, a Mac
+// gains nothing.)
+fn read_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let h = textureGather(0, corners, corners_sampler, (i + CORNERS_BEFORE + 1.0) / CORNERS);
+    return mix(mix(h.w, h.z, u.x), mix(h.x, h.y, u.x), u.y);
+}
+
+const CORNERS: f32 = 4096.0;
+const CORNERS_BEFORE: f32 = 512.0;
+
+@fragment
+fn fs_corners(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    // On a whole place `vnoise` is that corner's own value.
+    return vec4<f32>(vnoise(floor(at.xy) - CORNERS_BEFORE));
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -723,7 +750,7 @@ fn clouds(xz: vec2<f32>) -> f32 {
         return 1.0;
     }
     let p = xz * 0.018 + vec2<f32>(0.9, 0.35) * g.misc.y * 0.02;
-    let n = vnoise(p) * 0.6 + vnoise(p * 2.3 + vec2<f32>(5.0, 1.0)) * 0.3 + vnoise(p * 5.1) * 0.1;
+    let n = read_noise(p) * 0.6 + read_noise(p * 2.3 + vec2<f32>(5.0, 1.0)) * 0.3 + read_noise(p * 5.1) * 0.1;
     return 1.0 - g.ground_ambient.a * smoothstep(0.45, 0.68, n);
 }
 
@@ -928,8 +955,8 @@ fn look_aside(xz: vec2<f32>) -> vec2<f32> {
     if is_calm(xz, CALM_LOOK) {
         return xz;
     }
-    return xz + (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
-        + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
+    return xz + (vec2<f32>(read_noise(xz * 0.3), read_noise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
+        + (vec2<f32>(read_noise(xz * 1.1), read_noise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
 }
 // How much snow lies where a look byte is (0 bare to 1 a blanket): the
 // weather's, and on the Highland's high ground what it keeps whatever the
@@ -1157,6 +1184,11 @@ fn gloss_of(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, rough: f32, metal
 // Value noise stretched to use its whole range.
 fn nz(p: vec2<f32>) -> f32 {
     return clamp((vnoise(p) - 0.5) * 1.7 + 0.5, 0.0, 1.0);
+}
+
+// The same of `read_noise`.
+fn read_nz(p: vec2<f32>) -> f32 {
+    return clamp((read_noise(p) - 0.5) * 1.7 + 0.5, 0.0, 1.0);
 }
 
 fn fbm(p: vec2<f32>) -> f32 {
@@ -1420,7 +1452,7 @@ fn ground_sample(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, mean: 
 // How much of the turned lookup `ground_layer` uses at world position `p`
 // (x, z): a slow noise, exactly 0 or 1 over much of the ground.
 fn ground_blend(p: vec2<f32>) -> f32 {
-    return smoothstep(0.3, 0.7, vnoise(p * 0.045 + vec2<f32>(5.0, 17.0)));
+    return smoothstep(0.3, 0.7, read_noise(p * 0.045 + vec2<f32>(5.0, 17.0)));
 }
 
 // The second lookup is turned about 52 degrees and stretched 2.7 times.
@@ -2119,9 +2151,9 @@ fn ecology_grass(grass: vec3<f32>, eco: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let canopy = eco.z;
     var c = grass;
     // Variation over tens of tiles, the lookup warped so it has no grain.
-    let warp = vec2<f32>(vnoise(xz * 0.021 + vec2<f32>(3.0, 9.0)), vnoise(xz * 0.021 + vec2<f32>(11.0, 2.0))) - 0.5;
-    let macro_a = smoothstep(0.25, 0.75, vnoise(xz * 0.014 + warp * 5.0));
-    let macro_b = vnoise(xz * 0.045 + warp * 3.0 + vec2<f32>(40.0, 7.0));
+    let warp = vec2<f32>(read_noise(xz * 0.021 + vec2<f32>(3.0, 9.0)), read_noise(xz * 0.021 + vec2<f32>(11.0, 2.0))) - 0.5;
+    let macro_a = smoothstep(0.25, 0.75, read_noise(xz * 0.014 + warp * 5.0));
+    let macro_b = read_noise(xz * 0.045 + warp * 3.0 + vec2<f32>(40.0, 7.0));
     let hue = mix(vec3<f32>(1.11, 1.04, 0.76), vec3<f32>(0.87, 0.98, 1.13), macro_a);
     c = c * mix(vec3<f32>(1.0), hue * (0.84 + 0.3 * macro_b), ECO_MACRO);
     // Where the ground holds water the grass is deeper and bluer green.
@@ -2135,7 +2167,7 @@ fn ecology_grass(grass: vec3<f32>, eco: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let moss = smoothstep(0.42, 0.1, sun) * smoothstep(0.25, 0.6, moist);
     c = c * mix(vec3<f32>(1.0), vec3<f32>(0.8, 0.98, 0.9) * 0.88, moss * 0.7);
     // Under trees: dark, with the litter of leaves in it.
-    let litter = vec3<f32>(0.075, 0.055, 0.025) * (0.7 + 0.6 * vnoise(xz * 1.9));
+    let litter = vec3<f32>(0.075, 0.055, 0.025) * (0.7 + 0.6 * read_noise(xz * 1.9));
     c = mix(c, litter + c * 0.25, canopy * 0.6);
     return c;
 }
@@ -2195,7 +2227,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // lands has a single clear texel, and nothing to look up.
     if textureDimensions(ground_tint).x > 1u {
         let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
-        let wobble = vec2<f32>(vnoise(xz * 0.07), vnoise(xz * 0.07 + vec2<f32>(37.0, 11.0))) - 0.5;
+        let wobble = vec2<f32>(read_noise(xz * 0.07), read_noise(xz * 0.07 + vec2<f32>(37.0, 11.0))) - 0.5;
         let tint = textureSampleLevel(ground_tint, soft_sampler, (xz + wobble * 10.0) / tiles, 0.0);
         grass = mix(grass, srgb_to_linear(tint.rgb), tint.a);
     }
@@ -2217,7 +2249,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     let parched = g.haze.w;
     if parched > 0.0 {
         let shade_of = luma(grass) / 0.17;
-        let drift = smoothstep(0.2, 0.8, vnoise(xz * 0.11 + vec2<f32>(5.0, 17.0)));
+        let drift = smoothstep(0.2, 0.8, read_noise(xz * 0.11 + vec2<f32>(5.0, 17.0)));
         grass = mix(grass, STRAW * clamp(shade_of, 0.6, 1.3), parched * mix(0.4, 0.65, drift));
     }
     // Living ground (High and Ultra): the grass follows the water, the sun
@@ -2240,7 +2272,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     albedo = mix(albedo, dry, dry_in);
     albedo = mix(albedo, bone, smoothstep(0.62, 0.78, h));
     // Large-scale painterly variation so flat areas aren't flat colour.
-    let v = vnoise(xz * 0.08) * 0.16 + vnoise(xz * 0.5) * 0.08;
+    let v = read_noise(xz * 0.08) * 0.16 + read_noise(xz * 0.5) * 0.08;
     albedo = albedo * (0.88 + v);
     if g.quality.x > 0.5 {
         albedo = ecology_soil(albedo, soil, eco.rgb);
@@ -2263,7 +2295,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     let fringe = smoothstep(0.1, 0.18, slope + jitter) * (1.0 - rock);
     // (What has no weight is not worked out, here and below.)
     if fringe > 0.0 {
-        albedo = mix(albedo, soil * (0.75 + 0.5 * vnoise(xz * 2.3)), fringe * 0.7);
+        albedo = mix(albedo, soil * (0.75 + 0.5 * read_noise(xz * 2.3)), fringe * 0.7);
     }
 
     // How much of the pixel is open grass (the meadow's wind shows on it).
@@ -2323,8 +2355,8 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     if REAL && !is_calm(xz, CALM_MARKS) {
         // A mark is kept by the tile: looked up a little aside, by noise, its
         // edge wanders instead of running straight from tile to tile.
-        let aside = vec2<f32>(vnoise(xz * 0.9), vnoise(xz * 0.9 + vec2<f32>(19.0, 7.0))) - 0.5;
-        let small = vec2<f32>(vnoise(xz * 2.9 + vec2<f32>(5.0, 31.0)), vnoise(xz * 2.9)) - 0.5;
+        let aside = vec2<f32>(read_noise(xz * 0.9), read_noise(xz * 0.9 + vec2<f32>(19.0, 7.0))) - 0.5;
+        let small = vec2<f32>(read_noise(xz * 2.9 + vec2<f32>(5.0, 31.0)), read_noise(xz * 2.9)) - 0.5;
         scar_uv = (xz + aside * 1.5 + small * 0.6) / f32(textureDimensions(scar_map).x);
     }
     let scar = textureSampleLevel(scar_map, soft_sampler, scar_uv, 0.0);

@@ -34,6 +34,7 @@ mod lights;
 mod look;
 mod looks;
 mod motion;
+mod noise;
 mod overlay;
 mod particle_atlas;
 mod particles;
@@ -819,6 +820,9 @@ pub struct Renderer {
     sky_pipeline: wgpu::RenderPipeline,
     /// The realistic look's sky and weather pictures (weather.rs).
     weather: weather::WeatherGpu,
+    /// Bindings 29 and 30 of the world's group: noise.rs.
+    noise_corners: wgpu::TextureView,
+    noise_sampler: wgpu::Sampler,
     shadow_map: wgpu::TextureView,
     shadow_texture: wgpu::Texture,
     /// Ultra's near shadow map, made with the Ultra ground, and the buffers
@@ -1672,6 +1676,13 @@ impl Renderer {
                 },
                 weather::layout_entry(27),
                 weather::layout_entry(28),
+                weather::layout_entry(29),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 30,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1851,8 +1862,11 @@ impl Renderer {
         let contact = contact::Contact::new(&device);
         let trample_blank = trample_blank_view(&device, &queue);
         let weather = weather::WeatherGpu::new(&device);
+        let noise_corners = noise::corners(&device, &queue, &shader);
+        let noise_sampler = noise::sampler(&device);
         let static_gpu_bytes = rock.bytes
             + weather.gpu_bytes()
+            + noise::BYTES
             + contact.bytes()
             + ground.bytes
             + scenery_detail.bytes
@@ -1885,6 +1899,8 @@ impl Renderer {
             block_shadow_pipeline,
             sky_pipeline,
             weather,
+            noise_corners,
+            noise_sampler,
             shadow_map,
             shadow_texture,
             near_shadow: None,
@@ -3414,6 +3430,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 28,
                     resource: wgpu::BindingResource::TextureView(&self.weather.noise),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 29,
+                    resource: wgpu::BindingResource::TextureView(&self.noise_corners),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 30,
+                    resource: wgpu::BindingResource::Sampler(&self.noise_sampler),
                 },
             ],
         })

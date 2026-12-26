@@ -50,12 +50,12 @@ const UR_KIT0: i32 = 13;
 // How much of the turned lookup at `p` (x, z) a layer uses: exactly 0 or 1
 // over a little under half the ground, a wider window than the Standard path's.
 fn ug_blend(p: vec2<f32>) -> f32 {
-    return smoothstep(0.2, 0.8, vnoise(p * 0.045 + vec2<f32>(5.0, 17.0)));
+    return smoothstep(0.2, 0.8, read_noise(p * 0.045 + vec2<f32>(5.0, 17.0)));
 }
 
 // Variation on the scale of the lawn, from noise alone: about 33 and 90 tiles.
 fn ug_macro(p: vec2<f32>) -> vec2<f32> {
-    return vec2<f32>(nz(p * 0.03 + vec2<f32>(3.0, 41.0)), nz(p * 0.011 + vec2<f32>(19.0, 7.0)));
+    return vec2<f32>(read_nz(p * 0.03 + vec2<f32>(3.0, 41.0)), read_nz(p * 0.011 + vec2<f32>(19.0, 7.0)));
 }
 
 // How far a lookup is (0 near, 1 far) from the texels one pixel covers
@@ -651,7 +651,7 @@ fn ur_land(xz: vec2<f32>) -> vec4<f32> {
         return vec4<f32>(1.0, 0.0, 0.0, 0.0);
     }
     let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
-    let wobble = vec2<f32>(vnoise(xz * 0.07), vnoise(xz * 0.07 + vec2<f32>(37.0, 11.0))) - 0.5;
+    let wobble = vec2<f32>(read_noise(xz * 0.07), read_noise(xz * 0.07 + vec2<f32>(37.0, 11.0))) - 0.5;
     let t = textureSampleLevel(ground_tint, soft_sampler, (xz + wobble * 10.0) / tiles, 0.0).rgb;
     return ur_land_of(t);
 }

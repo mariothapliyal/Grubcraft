@@ -54,7 +54,8 @@ TRIALS = {
     "ground-plain": [lambda t: t.__setitem__("world.wgsl", t["world.wgsl"].replace(
         "m = ground_material(in.world, dpx, dpy, h0);",
         "m = GroundMat(vec3<f32>(0.1, 0.1, 0.05), vec3<f32>(0.0, 1.0, 0.0), PLAIN_GROUND, 1.0, vec3<f32>(0.0), h0, false, false, 0.0, 0.0);", 1))],
-    "noise-off": [skip("world.wgsl", "fn vnoise(p", "0.5")],
+    "noise-off": [skip("world.wgsl", "fn vnoise(p", "0.5"), skip("world.wgsl", "fn read_noise(p", "0.5")],
+    "noise-worked-out": [skip("world.wgsl", "fn read_noise(p", "vnoise(p)")],
     "ground-textures-flat-lookups": [
         swap("world_ultra.wgsl", "uv, layer, ux, uy)", "uv, layer, ux * 0.0, uy * 0.0)"),
         swap("world_ultra.wgsl", "layer, turn * ux, turn * uy)", "layer, turn * ux * 0.0, turn * uy * 0.0)")],
