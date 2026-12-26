@@ -25,7 +25,7 @@ jobs:
         run: |
           test "$(gh api repos/$GH_REPO/actions/runs/$RUN --jq .head_sha)" = "$(git rev-parse HEAD)"
           gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | "\(.name): \(.status) \(.conclusion)"' | tee jobs.txt
-          ! grep -E 'failure|timed_out' jobs.txt
+          if grep -E 'failure|timed_out' jobs.txt; then exit 1; fi
           grep -q 'macOS universal app: completed success' jobs.txt
           grep -q 'Windows build: completed success' jobs.txt
           rm jobs.txt
