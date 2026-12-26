@@ -15,7 +15,7 @@
 //!
 //! A lane that is the only one (a one-lane dam) shows the finished tile
 //! model under the dam's own name (parapets on both faces); so does every
-//! lane while it is going up (`#1` to `#3`, [`crate::buildings::stage_name`]).
+//! lane while it is going up (`#1` to `#3`, `buildings::looks::stage_name`).
 //!
 //! The pieces keep their authored positions: 1 tile = 1 unit, `z = 0` on
 //! the plane the game draws (the river line), the walkway top at

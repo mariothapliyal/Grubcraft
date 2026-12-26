@@ -9,12 +9,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use gc_assets::model::LODS;
-use gc_render::{Budgeted, Cull, LookPreset, measure_budget};
+use gc_render::{Budgeted, Cull, LookPreset, SoldierInstance, measure_budget};
 use glam::{Vec2, Vec3};
 
 use super::*;
 use crate::art::Spot;
+use crate::block_stance::{block_of, stance_of};
 use crate::convert::angle_vec;
+use crate::watch::{firm_ground, in_sight};
 
 /// Frames drawn a simulation tick (60 a second to the sim's 20).
 const FRAMES_PER_TICK: u32 = 3;
