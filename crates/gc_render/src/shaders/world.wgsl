@@ -1096,21 +1096,7 @@ fn shade_ggx(
     emit: vec3<f32>,
     kernel: f32,
 ) -> vec3<f32> {
-    return shade_ggx_sun(albedo, n, world, rough, metal, ao, emit, kernel, sun_ndl(n, world));
-}
-
-// `shade_ggx` with the sun's share (the cosine term, shadowed) given.
-fn shade_ggx_sun(
-    albedo: vec3<f32>,
-    n: vec3<f32>,
-    world: vec3<f32>,
-    rough: f32,
-    metal: f32,
-    ao: f32,
-    emit: vec3<f32>,
-    kernel: f32,
-    ndl: f32,
-) -> vec3<f32> {
+    let ndl = sun_ndl(n, world);
     let gloss = gloss_of(albedo, n, world, rough, metal, ao, kernel);
     let ambient = (ambient_light(n) + ground_bounce(world, n)) * ao;
     let diffuse = albedo * (1.0 - metal);

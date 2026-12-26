@@ -588,8 +588,6 @@ pub(crate) struct ModelGpu {
     loader: Loader,
     /// The family being copied, a part a frame.
     coming: Option<(usize, Ready)>,
-    /// Families a frame had to wait for.
-    pub late: u32,
     /// Bytes the last frame copied for families.
     pub copied: u64,
     /// Per instance, where its skinned vertices start (see `prepare`).
@@ -769,12 +767,15 @@ impl ModelGpu {
     fn wait_for(&mut self, late: Vec<usize>) -> Vec<(usize, Ready)> {
         let from = std::time::Instant::now();
         let away = |f: &usize| matches!(self.families[*f], State::Away);
-        self.loader.ask(late.iter().copied().filter(away));
+        let away: Vec<usize> = late.iter().copied().filter(away).collect();
+        for &f in &away {
+            self.families[f] = State::Asked;
+        }
+        self.loader.ask(away);
         let names: Vec<&str> = (late.iter())
             .map(|&f| self.loader.source().name(f))
             .collect();
         let names = names.join(", ");
-        self.late += late.len() as u32;
         let made = self.loader.now(late);
         logln!(
             "grubcraft: a frame waited {} ms for the art of {names}",
@@ -785,34 +786,47 @@ impl ModelGpu {
             .collect()
     }
 
-    /// The family made, unless it could not be.
+    /// The family made, unless it could not be, or is no longer wanted.
     fn whole(&mut self, family: usize, made: Result<Ready, String>) -> Option<(usize, Ready)> {
+        if !matches!(self.families[family], State::Asked) {
+            return None;
+        }
         made.map_err(|e| self.lose(family, &e))
             .ok()
             .map(|ready| (family, ready))
     }
 
-    /// `family` is never drawn, for the reason `why`.
+    /// `family` is not drawn in this match, for the reason `why`.
     fn lose(&mut self, family: usize, why: &str) {
         let name = self.loader.source().name(family);
         logln!("grubcraft: art not drawn: {name}: {why}");
         self.families[family] = State::Lost;
     }
 
-    /// Let go of every family but those of `models`.
+    /// Let go of every family but those of `models`, and have another try at
+    /// those that could not be read.
     pub fn hold_only(&mut self, models: impl Iterator<Item = usize>) {
         let kept = self.families_of(models, |s| matches!(s, State::Held(_) | State::Asked));
-        for f in self.loader.forget(|f| kept.binary_search(&f).is_ok()) {
-            self.families[f] = State::Away;
-        }
+        let keep = |f| kept.binary_search(&f).is_ok();
+        self.loader.forget(keep);
+        self.coming.take_if(|(f, _)| !keep(*f));
         for (f, state) in self.families.iter_mut().enumerate() {
-            if matches!(state, State::Held(_)) && kept.binary_search(&f).is_err() {
-                *state = State::Away;
+            if keep(f) {
+                continue;
+            }
+            if matches!(state, State::Held(_)) {
                 for &m in &self.loader.source().models()[f] {
                     self.levels[m].levels = Default::default();
                 }
             }
+            *state = State::Away;
         }
+    }
+
+    /// How many families could not be read.
+    pub fn lost(&self) -> usize {
+        let lost = |s: &&State| matches!(s, State::Lost);
+        self.families.iter().filter(lost).count()
     }
 
     /// Draw `family` from what was copied for it.
@@ -849,15 +863,6 @@ impl ModelGpu {
             + self.skin_shade.size()
             + self.palette.size()
             + self.still.gpu_bytes()
-    }
-
-    /// How many families are held, and how many there are.
-    pub fn families(&self) -> (usize, usize) {
-        let held = |s: &&State| matches!(s, State::Held(_));
-        (
-            self.families.iter().filter(held).count(),
-            self.families.len(),
-        )
     }
 
     /// Kept meshes, and the bytes they take.
@@ -1652,10 +1657,7 @@ impl SoldiersGpu {
         self.uploaded = 0;
         if let Some(models) = &mut self.models {
             models.still.begin();
-        }
-        if let Some(mut models) = self.models.take() {
             models.bring(device, queue, batches);
-            self.models = Some(models);
         }
         let Some(models) = self.models.as_ref().filter(|_| count > 0) else {
             self.still_casters = self.casters.note(0, 0);
@@ -2339,7 +2341,6 @@ pub(crate) fn upload(
         families,
         loader: Loader::new(maker),
         coming: None,
-        late: 0,
         copied: 0,
         origins,
         jobs,

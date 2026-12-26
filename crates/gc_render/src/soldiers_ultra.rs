@@ -148,13 +148,7 @@ impl UltraSoldiers {
         // the uncaptured-error handler and leave the textured models undrawn:
         // with the scope it is an `Err`, and Ultra keeps the Standard detail.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = crate::shader::module(
-            device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("world.wgsl, Ultra soldier detail"),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            },
-        );
+        let shader = crate::shader::module(device, "world.wgsl, Ultra soldier detail", source);
         let target = Target::Color(hdr, "fs_soldier_textured_ultra");
         let (targets, fs) = target.color();
         let make = |label, vs, buffers: &[_]| {

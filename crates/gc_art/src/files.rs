@@ -185,7 +185,11 @@ pub fn apart(which: Apart) -> Result<Option<Aligned>, Fault> {
     let files = list();
     let (folder_name, name) = which.place();
     let pack = if let Some(file) = files.iter().find(|f| f.name == name) {
-        unpack(&folder(), file).map(Some)
+        match opened(name) {
+            Some(open) => open.whole(file),
+            None => unpack(&folder(), file),
+        }
+        .map(Some)
     } else {
         let dir = loose().filter(|_| files.is_empty());
         let dir = dir.map(|dir| dir.join(folder_name));
@@ -271,33 +275,57 @@ pub fn part(name: &str, ranges: &[Range<usize>]) -> Result<Aligned, String> {
         return Aligned::read_part(&dir.join(format!("{name}.pak")), ranges);
     }
     let file = files.iter().find(|f| f.name == name).ok_or("not listed")?;
-    let folder = folder();
-    let starts = starts()
-        .lock()
-        .expect("the frames' starts")
-        .get(name)
-        .cloned();
-    match starts {
-        Some(starts) => unpack_part(&folder, file, &starts, ranges),
-        None => unpack(&folder, file),
+    match opened(name) {
+        Some(open) => open.part(file, ranges),
+        None => unpack(&folder(), file),
     }
 }
 
-/// Where each frame starts in the files unpacked so far, by name, and their
-/// ends.
-fn starts() -> &'static Mutex<HashMap<String, Arc<[u64]>>> {
-    static STARTS: LazyLock<Mutex<HashMap<String, Arc<[u64]>>>> = LazyLock::new(Mutex::default);
-    &STARTS
+/// An art file that was whole when it was first unpacked. It stays open as
+/// long as the game runs, for models are taken from it all the while, and an
+/// update puts other files in its place meanwhile: this one can still be read
+/// then, moved or gone.
+struct Open {
+    file: Mutex<File>,
+    /// Where each of its frames starts, and its end.
+    starts: Vec<u64>,
 }
 
-/// Read `file` from `folder` and unpack it, a frame to a thread. Damage
-/// shows in a frame's checksum; the hash of the whole is for downloads.
+/// The files open so far, by their names in the list.
+fn all_open() -> &'static Mutex<HashMap<String, Arc<Open>>> {
+    static OPEN: LazyLock<Mutex<HashMap<String, Arc<Open>>>> = LazyLock::new(Mutex::default);
+    &OPEN
+}
+
+fn opened(name: &str) -> Option<Arc<Open>> {
+    (all_open().lock().expect("the open files"))
+        .get(name)
+        .cloned()
+}
+
+/// Read `file` from `folder` and unpack it, and keep it open.
 fn unpack(folder: &Path, file: &ArtFile) -> Result<Aligned, String> {
-    let bytes = std::fs::read(folder.join(file.file_name())).map_err(read_fault)?;
+    let mut from = File::open(folder.join(file.file_name())).map_err(read_fault)?;
+    let (pack, starts) = unpack_whole(&mut from, file)?;
+    let open = Open {
+        file: Mutex::new(from),
+        starts,
+    };
+    (all_open().lock().expect("the open files")).insert(file.name.clone(), Arc::new(open));
+    Ok(pack)
+}
+
+/// Unpack `file`, which is `from`, a frame to a thread, and say where each
+/// frame starts. Damage shows in a frame's checksum; the hash of the whole is
+/// for downloads.
+fn unpack_whole(from: &mut File, file: &ArtFile) -> Result<(Aligned, Vec<u64>), String> {
     // The size is the list's, so it is no more than was built into the game.
-    if bytes.len() as u64 != file.packed {
+    if from.metadata().map_err(read_fault)?.len() != file.packed {
         return Err(DAMAGED.into());
     }
+    let mut bytes = vec![0; file.packed as usize];
+    from.seek(SeekFrom::Start(0)).map_err(read_fault)?;
+    from.read_exact(&mut bytes).map_err(read_fault)?;
     let mut pack = Aligned::new(file.unpacked as usize);
     let mut starts = vec![0];
     let mut rest = &bytes[..];
@@ -312,40 +340,39 @@ fn unpack(folder: &Path, file: &ArtFile) -> Result<Aligned, String> {
     if !rest.is_empty() || !unpack_frames(frames) {
         return Err(DAMAGED.into());
     }
-    (self::starts().lock().expect("the frames' starts")).insert(file.name.clone(), starts.into());
-    Ok(pack)
+    Ok((pack, starts))
 }
 
-/// The same of the frames that hold `ranges` of the pack alone, given where
-/// each of the file's frames starts.
-fn unpack_part(
-    folder: &Path,
-    file: &ArtFile,
-    starts: &[u64],
-    ranges: &[Range<usize>],
-) -> Result<Aligned, String> {
-    let mut from = File::open(folder.join(file.file_name())).map_err(read_fault)?;
-    if from.metadata().map_err(read_fault)?.len() != file.packed {
-        return Err(DAMAGED.into());
+impl Open {
+    /// `file`, which this is, unpacked again.
+    fn whole(&self, file: &ArtFile) -> Result<Aligned, String> {
+        let mut from = self.file.lock().map_err(|_| DAMAGED)?;
+        unpack_whole(&mut from, file).map(|(pack, _)| pack)
     }
-    let mut pack = Aligned::new(file.unpacked as usize);
-    let mut frames = Vec::new();
-    for (n, to) in pack.bytes_mut().chunks_mut(FRAME).enumerate() {
-        let own = n * FRAME..n * FRAME + to.len();
-        let holds = |r: &Range<usize>| r.start < own.end && own.start < r.end;
-        if !ranges.iter().any(holds) {
-            continue;
+
+    /// The same of the frames that hold `ranges` of the pack alone.
+    fn part(&self, file: &ArtFile, ranges: &[Range<usize>]) -> Result<Aligned, String> {
+        let mut pack = Aligned::new(file.unpacked as usize);
+        let mut frames = Vec::new();
+        let mut from = self.file.lock().map_err(|_| DAMAGED)?;
+        for (n, to) in pack.bytes_mut().chunks_mut(FRAME).enumerate() {
+            let own = n * FRAME..n * FRAME + to.len();
+            let holds = |r: &Range<usize>| r.start < own.end && own.start < r.end;
+            if !ranges.iter().any(holds) {
+                continue;
+            }
+            let (start, end) = (self.starts[n], self.starts[n + 1]);
+            let mut frame = vec![0; (end - start) as usize];
+            (from.seek(SeekFrom::Start(start))).map_err(read_fault)?;
+            from.read_exact(&mut frame).map_err(read_fault)?;
+            frames.push((frame, to));
         }
-        let (start, end) = (starts[n], starts[n + 1]);
-        let mut frame = vec![0; (end - start) as usize];
-        (from.seek(SeekFrom::Start(start))).map_err(read_fault)?;
-        from.read_exact(&mut frame).map_err(read_fault)?;
-        frames.push((frame, to));
-    }
-    if unpack_frames(frames) {
-        Ok(pack)
-    } else {
-        Err(DAMAGED.into())
+        drop(from);
+        if unpack_frames(frames) {
+            Ok(pack)
+        } else {
+            Err(DAMAGED.into())
+        }
     }
 }
 
@@ -429,14 +456,14 @@ mod tests {
         assert!(same, "33 MB, too long to print");
         assert_eq!(got.bytes().as_ptr().align_offset(16), 0);
         // A part of it has the frames asked for, and no others.
-        let starts = starts().lock().unwrap()["wild"].clone();
-        assert_eq!(starts.last(), Some(&file.packed));
+        let open = opened("wild").unwrap();
+        assert_eq!(open.starts.last(), Some(&file.packed));
         for ranges in [
             &[5..9, 40..FRAME][..],
             &[FRAME - 1..FRAME, FRAME..FRAME + 1],
             &[],
         ] {
-            let got = unpack_part(&dir, &file, &starts, ranges).unwrap();
+            let got = open.part(&file, ranges).unwrap();
             for (n, frame) in got.bytes().chunks(FRAME).enumerate() {
                 let own = n * FRAME;
                 let asked = ranges.iter().any(|r| r.start < own + FRAME && r.end > own);
@@ -448,6 +475,15 @@ mod tests {
                 assert!(same, "frame {n} for {ranges:?}");
             }
         }
+        // An update moves it away while the game plays.
+        let old = dir.join("wild.old");
+        std::fs::rename(&path, &old).unwrap();
+        std::fs::remove_file(&old).unwrap();
+        let first = open.part(&file, &[0..9]).unwrap();
+        assert!(first.bytes()[..FRAME] == pack[..FRAME], "the first frame");
+        assert!(open.whole(&file).unwrap().bytes() == pack, "all of it");
+        assert_eq!(why(&file).as_deref(), Some("missing"));
+        std::fs::write(&path, &bytes).unwrap();
         // A list that says otherwise of it.
         for unpacked in [file.unpacked - 1, file.unpacked + 1, FRAME as u64, 0] {
             let file = ArtFile {

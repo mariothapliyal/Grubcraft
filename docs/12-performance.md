@@ -218,7 +218,7 @@ The other scenarios need features that don't exist yet (a recorded hour-long 6-p
 
 `scripts/shader-trials.py GRUBCRAFT [the game's flags]` runs a release build some twenty times, each time with one costly thing taken out of the shaders (`GC_SHADERS=DIR`, a dev knob, reads them from a folder, with no build), and prints the median frame of each beside the plain runs around it. `--since COMMIT` puts that commit's shaders back one file at a time. Run it on the graphics chip in question; the software renderer's answers are different ones.
 
-`--gpu-times` prints, besides the GPU's passes, the processor's side of a frame (ticks, the lists of what to draw, handing them over, waiting), the longest frames with how much art was copied just before them, and the GPU's memory by label. `GC_ART_FRAME=MB` sets how much art a frame copies, and `GC_SHADER_CHECKS=1` puts back the counters wgpu writes into loops.
+`--gpu-times` prints, besides the GPU's passes, the processor's side of a frame (ticks, the lists of what to draw, handing them over, waiting) and the longest frames with how much art was copied just before them. Every `--frames N` run prints the GPU's memory by label when it ends, and F11 does so at any time. `GC_ART_FRAME=MB` sets how much art a frame copies, and `GC_SHADER_CHECKS=1` puts back the counters wgpu writes into loops.
 
 ### Match speed
 

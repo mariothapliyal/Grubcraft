@@ -136,9 +136,8 @@ of them.
 - `level_vertices` lays each model's vertices out so that those of a level's mesh and of its shadow
   mesh (never finer than level 2), and no others, lie together: a level poses only its own. Levels
   share vertices (`share`); one is copied out only where it would not lie together, 2% of them.
-- The skinning pass binds the vertices in two parts, or in six on a GPU that binds under 1 GB at
-  once and has the storage buffers to spare (`vertex_bindings`): lavapipe binds 128 MB, and four
-  factions have about 600 MB.
+- Each family's vertices are a buffer of their own (`families.rs`), so the skinning pass binds one
+  family at a time and no GPU has to bind all four factions' 600 MB.
 
 ## What stands still
 
@@ -199,7 +198,7 @@ until the camera moves.
   `POSE_ROW`, `POSE_GROUP`, workgroup sizes, `INSTANCE_WORDS`.
 - Batches must not share instances (`prepare` asserts it): each instance has one origin.
 - At most `MAX_JOBS` (16,383) runs a frame, twenty-four a model for some 650 models; past it runs are left out, the last first.
-- The posing passes already bind 8 storage buffers, the portable limit. New per-soldier data has
+- The posing passes already bind 7 storage buffers of the 8 that are portable. New per-soldier data has
   to go in an existing buffer.
 - Shadow squares slide by whole texels and never turn, so shadow edges do not crawl. The sun only
   steps 12 times a game hour for the same reason.

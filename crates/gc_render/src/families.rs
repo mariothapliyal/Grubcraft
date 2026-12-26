@@ -12,6 +12,8 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
 
 use gc_assets::detail::{blocks_per_layer, mips_of};
 use gc_assets::material::{GLASS, HALF_GLOW, MaterialRecord};
@@ -42,6 +44,8 @@ const MOST_SIDE: u32 = 2048;
 const READERS: usize = 2;
 /// The most families a thread reads together.
 const TOGETHER: usize = 6;
+/// How long to wait before each new try at a family that could not be read.
+const AGAIN: [Duration; 2] = [Duration::from_millis(20), Duration::from_millis(200)];
 /// How many families may wait, read, to be taken in: a frame takes one, and
 /// each is held twice until then.
 const WAITING: usize = 4;
@@ -57,6 +61,15 @@ pub(crate) fn a_frame() -> u64 {
 }
 /// Rows of texels copied from a buffer must be a multiple of this long.
 const ROW: usize = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+
+/// Whether maps like `r`'s can be drawn, or why not.
+pub fn drawable(r: &MaterialRecord) -> Result<(), String> {
+    // No pack has one yet; its half-size layer needs an array of its own.
+    if r.flags & HALF_GLOW != 0 {
+        return Err("a glow layer of half size is not drawn yet".into());
+    }
+    Ok(())
+}
 
 /// A family's maps, bound.
 pub(crate) struct Maps {
@@ -343,19 +356,28 @@ impl Maker {
         }
     }
 
-    /// Read `families`, all of one file, and lay each out for `done`.
-    /// (A frame may wait for them, so something always comes of each.)
-    fn make(&self, families: &[usize], mut done: impl FnMut(Made)) {
-        let load = || self.source.load(families);
-        let read = catch_unwind(AssertUnwindSafe(load)).unwrap_or_default();
+    /// Read `families`, all of one file, and lay each out for `done`, as long
+    /// as that says to go on. (A frame may wait for them, so something always
+    /// comes of each.)
+    fn make(&self, families: &[usize], mut done: impl FnMut(Made) -> bool) {
         let wrong = || "reading it went wrong".to_owned();
-        let read = (read.into_iter()).chain(std::iter::repeat_with(|| Err(wrong())));
-        for (&family, tables) in families.iter().zip(read) {
+        let load = |families: &[usize]| {
+            let load = || self.source.load(families);
+            let read = catch_unwind(AssertUnwindSafe(load)).unwrap_or_default();
+            (read.into_iter()).chain(std::iter::repeat_with(|| Err(wrong())))
+        };
+        for (&family, mut tables) in families.iter().zip(load(families)) {
+            for wait in AGAIN {
+                if tables.is_err() {
+                    std::thread::sleep(wait);
+                    tables = load(&[family]).next().unwrap_or_else(|| Err(wrong()));
+                }
+            }
             let lay = || self.lay_out(&tables?);
-            done((
-                family,
-                catch_unwind(AssertUnwindSafe(lay)).unwrap_or_else(|_| Err(wrong())),
-            ));
+            let made = catch_unwind(AssertUnwindSafe(lay)).unwrap_or_else(|_| Err(wrong()));
+            if !done((family, made)) {
+                return;
+            }
         }
     }
 
@@ -454,10 +476,7 @@ impl Maker {
 
     /// An empty texture for `r`'s maps, its group and its bytes.
     fn maps(&self, r: &MaterialRecord) -> Result<(wgpu::Texture, wgpu::BindGroup, u64), String> {
-        // No pack has one yet; its half-size layer needs an array of its own.
-        if r.flags & HALF_GLOW != 0 {
-            return Err("a glow layer of half size is not drawn yet".into());
-        }
+        drawable(r)?;
         let side = self.side(r);
         let format = wgpu::TextureFormat::Bc7RgbaUnorm;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -594,7 +613,7 @@ pub(crate) enum State {
     /// Being read, or to be.
     Asked,
     Held(Held),
-    /// It could not be read: nothing draws it.
+    /// It could not be read: nothing draws it in this match.
     Lost,
 }
 
@@ -645,7 +664,7 @@ pub(crate) struct Loader {
     wanted: Arc<Wanted>,
     made: Receiver<Made>,
     send: SyncSender<Made>,
-    readers: usize,
+    readers: Vec<JoinHandle<()>>,
 }
 
 impl Loader {
@@ -656,7 +675,7 @@ impl Loader {
             wanted: Arc::default(),
             made,
             send,
-            readers: 0,
+            readers: Vec::new(),
         }
     }
 
@@ -668,7 +687,7 @@ impl Loader {
     pub fn ask(&mut self, families: impl IntoIterator<Item = usize>) {
         self.wanted.lock().families.extend(families);
         self.wanted.more.notify_all();
-        while self.readers < READERS {
+        while self.readers.len() < READERS {
             let (maker, wanted) = (self.maker.clone(), self.wanted.clone());
             let send = self.send.clone();
             let read = move || {
@@ -683,25 +702,24 @@ impl Loader {
                     let families = queue.take(&*maker.source, |_| true);
                     drop(queue);
                     // (With nobody to send to, the queue is closed too.)
-                    maker.make(&families, |made| drop(send.send(made)));
+                    maker.make(&families, |made| send.send(made).is_ok());
                 }
             };
-            if let Err(e) = gc_platform::thread::spawn_named(Tag::Render, "art reader", read) {
-                // (A frame that wants one reads it itself.)
-                logln!("grubcraft: no thread to read art ahead: {e}");
-                break;
+            match gc_platform::thread::spawn_named(Tag::Render, "art reader", read) {
+                Ok(reader) => self.readers.push(reader),
+                Err(e) => {
+                    // (A frame that wants one reads it itself.)
+                    logln!("grubcraft: no thread to read art ahead: {e}");
+                    break;
+                }
             }
-            self.readers += 1;
         }
     }
 
-    /// Take back what is still to be read but for what `keep` says; those
-    /// taken back.
-    pub fn forget(&mut self, keep: impl Fn(usize) -> bool) -> Vec<usize> {
-        let mut queue = self.wanted.lock();
-        let (kept, out) = queue.families.iter().partition(|&&f| keep(f));
-        queue.families = kept;
-        out.into()
+    /// Take back what is still to be read but for what `keep` says. (What is
+    /// being read already still comes.)
+    pub fn forget(&mut self, keep: impl Fn(usize) -> bool) {
+        self.wanted.lock().families.retain(|&f| keep(f));
     }
 
     /// The next one made since the last call, if there is any.
@@ -729,7 +747,10 @@ impl Loader {
                 let Ok(made) = self.made.recv() else { break };
                 out.push(made);
             } else {
-                self.maker.make(&mine, |made| out.push(made));
+                self.maker.make(&mine, |made| {
+                    out.push(made);
+                    true
+                });
             }
             families.retain(|f| out[from..].iter().all(|(made, _)| made != f));
         }
@@ -741,6 +762,12 @@ impl Drop for Loader {
     fn drop(&mut self) {
         self.wanted.lock().closed = true;
         self.wanted.more.notify_all();
+        // They use the GPU, so they are to be done before it goes: with
+        // nobody to send to, each stops after the family it is at.
+        self.made = sync_channel(0).1;
+        for reader in self.readers.drain(..) {
+            let _ = reader.join();
+        }
     }
 }
 

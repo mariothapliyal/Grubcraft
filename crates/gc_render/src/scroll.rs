@@ -131,13 +131,8 @@ impl Scroll {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let module = crate::shader::module(
-            device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("war scroll"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/scroll.wgsl").into()),
-            },
-        );
+        let module =
+            crate::shader::module(device, "war scroll", include_str!("shaders/scroll.wgsl"));
         let seen = wgpu::ShaderStages::FRAGMENT;
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,

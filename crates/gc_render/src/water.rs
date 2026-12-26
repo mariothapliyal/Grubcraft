@@ -261,13 +261,7 @@ impl Water {
         world: &wgpu::BindGroupLayout,
         hdr: Hdr,
     ) -> Result<Water, String> {
-        let shader = crate::shader::module(
-            device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("water.wgsl"),
-                source: wgpu::ShaderSource::Wgsl(source()?.into()),
-            },
-        );
+        let shader = crate::shader::module(device, "water.wgsl", source()?);
         let image = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,

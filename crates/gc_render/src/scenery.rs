@@ -380,13 +380,7 @@ pub(crate) fn make(
     high: bool,
 ) -> SceneryGpu {
     let source = shader_source_for(high);
-    let shader = crate::shader::module(
-        device,
-        wgpu::ShaderModuleDescriptor {
-            label: Some("scenery.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        },
-    );
+    let shader = crate::shader::module(device, "scenery.wgsl", source);
     let pipeline =
         |label, vs, target: Target<'_>| make_pipeline(device, layout, &shader, label, vs, target);
     SceneryGpu {

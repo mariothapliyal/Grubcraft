@@ -188,13 +188,8 @@ impl Contact {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let shader = crate::shader::module(
-            device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("contact.wgsl"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/contact.wgsl").into()),
-            },
-        );
+        let shader =
+            crate::shader::module(device, "contact.wgsl", include_str!("shaders/contact.wgsl"));
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("contact field"),
             bind_group_layouts: &[Some(&layout)],

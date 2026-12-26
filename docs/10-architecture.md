@@ -88,7 +88,7 @@ grubcraft/
 │  ├─ gc_mapcheck/   map validator: builds each map with gc_map and checks it for validity and fairness
 │  └─ gc_arena/      headless AI-against-AI ladders and tactical drills      (later)
 ├─ data/             RON definitions (factions, units, abilities, maps)
-├─ assets/           baked packs embedded in the game (models.pak, buildings/<faction>.pak, scenery.pak, audio), each with a .manifest beside it
+├─ assets/           baked packs embedded in the game (detail.pak, scenery.pak, audio ...), each with a .manifest beside it, and art.list, which names the model files the game reads from beside it
 ├─ assets-src/       model lists for gc_artbake (models.ron, buildings/*.ron) and gc_scenebake (scenery.ron) and small CC0 sources; big packs live in the shared project folder
 └─ docs/
 ```
@@ -380,7 +380,8 @@ The budget table lives in [12 · Performance](12-performance.md#memory-budget).
 Blender / glTF / WAV / PNG / RON
         │  gc_bake (offline, deterministic, cached by content hash)
         ▼
-models.pak, sounds.gcsnd  ── embedded in the executable ──▶ GPU / mixer / sim tables
+detail.pak, sounds.gcsnd  ── embedded in the executable ──▶ GPU / mixer / sim tables
+the models' packs          ── files beside it, read a family at a time ──▶ GPU
 (target: one memory-mapped grubcraft.pak)
 ```
 

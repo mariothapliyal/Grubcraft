@@ -48,7 +48,7 @@
 | **Mind** | The AI that makes choices for a party (an AI player, a mercenary company, a faction); runs on the host and acts only through commands |
 | **Model** | One soldier within a regiment |
 | **Option C** | The plan to simulate every soldier as a body, so who fights whom follows from where each man stands. Built in stages from 2026-11-29. See [28](28-soldier-combat.md) |
-| **Pack** | A baked asset file: `assets/models.pak` and `assets/audio/sounds.gcsnd`, each with a manifest, both compiled into the executable. The plan is one memory-mapped `grubcraft.pak` |
+| **Pack** | A baked asset file, such as `assets/audio/sounds.gcsnd`. Most are compiled into the executable; the models' are files beside it ([52](52-model-deliveries.md)). The plan is one memory-mapped `grubcraft.pak` |
 | **Parley** | The panel for dealing with another party: trade, hire, gifts, with each answer shown before you commit |
 | **Party** | Anyone who can own units: a player (human or AI), a hamlet, a creep camp, a mercenary company, a faction |
 | **Pathfinder** | A campaign scout: fast, can't fight, reveals regions |

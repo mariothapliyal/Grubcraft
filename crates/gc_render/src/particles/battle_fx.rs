@@ -119,7 +119,7 @@ pub(crate) struct Tally {
 
 /// Reads the pack of the sheets (see [`effects::Effects`]), or nothing if it
 /// is not to be had any more.
-pub type ReadSheets = Box<dyn FnMut() -> Option<Box<dyn AsRef<[u8]>>>>;
+pub type ReadSheets = Box<dyn FnOnce() -> Option<Box<dyn AsRef<[u8]>>>>;
 
 #[derive(Default)]
 pub(crate) struct BattleFx {
@@ -339,7 +339,7 @@ impl BattleFx {
             self.clear();
             return;
         }
-        let Some((mut read, world_layout)) = self.pack.take() else {
+        let Some((read, world_layout)) = self.pack.take() else {
             return;
         };
         let Some(bytes) = read() else { return };
@@ -626,13 +626,7 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     hdr: crate::Hdr,
 ) -> wgpu::RenderPipeline {
-    let shader = crate::shader::module(
-        device,
-        wgpu::ShaderModuleDescriptor {
-            label: Some("battle_fx.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source().into()),
-        },
-    );
+    let shader = crate::shader::module(device, "battle_fx.wgsl", source());
     // Premultiplied: what covers and what shines in one pass, so that they
     // sort together.
     let premultiplied = wgpu::BlendComponent {

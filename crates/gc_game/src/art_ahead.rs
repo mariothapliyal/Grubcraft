@@ -39,6 +39,10 @@ pub(crate) struct Ahead {
     /// By faction, what it draws that is neither a building nor a soldier.
     rest: [Vec<usize>; Faction::ALL.len()],
     looked: Option<Instant>,
+    /// What was asked for while the match was being made.
+    asked: Vec<usize>,
+    /// Whether the player knows that some art could not be read.
+    told: bool,
 }
 
 /// The faction whose art file `name` is; `None` for one they all share.
@@ -198,12 +202,22 @@ impl Running {
             self.art_ahead.looked = Some(Instant::now());
             let soon = self.soon_drawn();
             self.renderer.want_models(soon.into_iter());
+            if self.renderer.models_lost() && !self.art_ahead.told {
+                self.art_ahead.told = true;
+                self.tell(
+                    "Some of the game's art can't be read, so not everything is drawn. \
+                     Restart the game."
+                        .into(),
+                );
+            }
         }
     }
 
     /// A new match is there: hold its art, and no longer the last one's.
     pub(crate) fn hold_art_of_match(&mut self) {
-        let soon = self.soon_drawn();
+        let mut soon = self.soon_drawn();
+        soon.append(&mut self.art_ahead.asked);
+        self.art_ahead.told = false;
         self.renderer.hold_models(soon.iter().copied());
         self.renderer.want_models(soon.into_iter());
         self.art_ahead.looked = Some(Instant::now());
@@ -212,6 +226,7 @@ impl Running {
     /// Have the art read that the sides of `kind` start with, while the match
     /// is made.
     pub(crate) fn read_art_of(&mut self, kind: &MatchKind) {
+        self.art_ahead.asked.clear();
         let (Some(start), Some(art)) = (kind.start(), &self.art) else {
             return;
         };
@@ -235,7 +250,8 @@ impl Running {
                 soon.extend(model.iter().flat_map(|&m| &art.dress[m]));
             }
         }
-        self.renderer.want_models(soon.into_iter());
+        self.renderer.want_models(soon.iter().copied());
+        self.art_ahead.asked = soon;
     }
 
     /// The models that are on the map or may be there at a stroke.

@@ -413,13 +413,7 @@ impl GroundLooks {
         // uncaptured-error handler and leave the terrain undrawn: with the
         // scope it is an `Err`, and Ultra falls back to the Standard ground.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let shader = crate::shader::module(
-            device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("world.wgsl, Ultra ground"),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            },
-        );
+        let shader = crate::shader::module(device, "world.wgsl, Ultra ground", source);
         let pipeline = |layout: &wgpu::PipelineLayout, fs: &str| {
             make_pipeline(
                 device,
@@ -448,13 +442,8 @@ impl GroundLooks {
                     pipeline(kept, "fs_terrain_kept"),
                 )
             });
-        let scenery_shader = crate::shader::module(
-            device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("scenery.wgsl, Ultra bark"),
-                source: wgpu::ShaderSource::Wgsl(scenery_source.into()),
-            },
-        );
+        let scenery_shader =
+            crate::shader::module(device, "scenery.wgsl, Ultra bark", scenery_source);
         let scenery = crate::scenery::color_pipeline(
             device,
             &layouts.world,

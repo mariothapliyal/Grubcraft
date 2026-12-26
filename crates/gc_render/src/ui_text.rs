@@ -432,13 +432,7 @@ impl UiPass {
             bind_group_layouts: &[Some(&layout), Some(&pictures.live_layout)],
             immediate_size: 0,
         });
-        let shader = crate::shader::module(
-            device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("ui.wgsl"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/ui.wgsl").into()),
-            },
-        );
+        let shader = crate::shader::module(device, "ui.wgsl", include_str!("shaders/ui.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ui"),
             layout: Some(&pipeline_layout),

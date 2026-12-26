@@ -108,12 +108,8 @@ impl Motion {
     pub fn new(device: &wgpu::Device) -> Self {
         let shader = crate::shader::module(
             device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("motion.wgsl"),
-                source: wgpu::ShaderSource::Wgsl(
-                    crate::real::text("motion.wgsl", include_str!("shaders/motion.wgsl")).into(),
-                ),
-            },
+            "motion.wgsl",
+            crate::real::text("motion.wgsl", include_str!("shaders/motion.wgsl")),
         );
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,

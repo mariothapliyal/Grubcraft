@@ -1094,7 +1094,7 @@ struct Running {
     wall_lines_key: u64,
     /// The moats dug and the banks thrown up (see [`ditch_kit`]).
     ditches: ditch_kit::Ditches,
-    /// Soldier models; None if the embedded pack failed to load (boxes then).
+    /// Soldier models; None if the art could not be read (boxes then).
     art: Option<Art>,
     /// Which models' art to have read before it is drawn.
     art_ahead: art_ahead::Ahead,
@@ -3951,8 +3951,8 @@ impl Running {
 
 fn main() {
     gc_platform::diag::attach_terminal();
-    // The new look comes with its art: a build that lists none has only the
-    // older models, which the painted look was made for.
+    // The realistic look comes with its art files: a build that lists none
+    // has no models at all.
     gc_render::set_realistic(!gc_art::files::list().is_empty());
     let opts = parse_args();
     if let Some(dir) = gc_ui::settings::app_dir() {

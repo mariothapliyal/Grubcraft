@@ -600,13 +600,7 @@ fn pipeline(
     hdr: crate::Hdr,
     high: bool,
 ) -> wgpu::RenderPipeline {
-    let shader = crate::shader::module(
-        device,
-        wgpu::ShaderModuleDescriptor {
-            label: Some("particles.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(shader_source_for(high).into()),
-        },
-    );
+    let shader = crate::shader::module(device, "particles.wgsl", shader_source_for(high));
     let instance_layout = wgpu::VertexBufferLayout {
         array_stride: size_of::<ParticleInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,

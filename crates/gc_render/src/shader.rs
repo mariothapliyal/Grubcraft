@@ -1,6 +1,8 @@
 //! Making shader modules without the counters wgpu writes into the loops of
 //! shaders it does not trust.
 
+use std::borrow::Cow;
+
 /// A module of the game's own shader text, without the counter wgpu puts in
 /// every loop in case it never ends: they took an M4 a millisecond of every
 /// Ultra frame, and every loop in the text ends (they count to a constant,
@@ -10,8 +12,13 @@
 /// the counters back, to measure or to find a loop that does not end.
 pub(crate) fn module(
     device: &wgpu::Device,
-    desc: wgpu::ShaderModuleDescriptor<'_>,
+    label: &str,
+    text: impl Into<Cow<'static, str>>,
 ) -> wgpu::ShaderModule {
+    let desc = wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(text.into()),
+    };
     let checks = wgpu::ShaderRuntimeChecks {
         force_loop_bounding: std::env::var_os("GC_SHADER_CHECKS").is_some(),
         ..wgpu::ShaderRuntimeChecks::checked()

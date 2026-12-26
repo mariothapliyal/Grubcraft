@@ -140,6 +140,7 @@ pub fn load_all() -> Result<Loaded, String> {
     let faults = gc_art::files::each(|name, bytes| {
         let pack = Pack::parse(bytes).map_err(|e| e.to_string())?;
         let m = Models::from_pack(&pack).map_err(|e| e.to_string())?;
+        (0..m.materials()).try_for_each(|n| gc_render::drawable(&m.material(n)))?;
         if unlike.is_none() {
             shelf.add(name, &m, bytes, tables.models.len());
             let joined = tables.append_over(&m);
@@ -246,11 +247,9 @@ pub fn set_effect_sheets(
         return Ok(());
     };
     gc_assets::effects::Effects::parse(pack.bytes())?;
-    let mut now = (tier != gc_render::Tier::Standard).then_some(pack);
+    let now = (tier != gc_render::Tier::Standard).then_some(pack);
     renderer.set_effect_sheets(Box::new(move || {
-        let pack = now
-            .take()
-            .or_else(|| apart(Apart::Effects, &mut Vec::new()));
+        let pack = now.or_else(|| apart(Apart::Effects, &mut Vec::new()));
         pack.map(|p| Box::new(p) as Box<dyn AsRef<[u8]>>)
     }))
 }

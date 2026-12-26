@@ -113,7 +113,7 @@ pub use beyond::{Image, images};
 pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
-pub use families::Families;
+pub use families::{Families, drawable};
 pub use ground_cut::GroundCut;
 pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
@@ -1682,13 +1682,8 @@ impl Renderer {
             immediate_size: 0,
         });
         let first_high = options.first_tier != Tier::Standard;
-        let shader = crate::shader::module(
-            &device,
-            wgpu::ShaderModuleDescriptor {
-                label: Some("world.wgsl"),
-                source: wgpu::ShaderSource::Wgsl(rock::world_source_for(first_high).into()),
-            },
-        );
+        let shader =
+            crate::shader::module(&device, "world.wgsl", rock::world_source_for(first_high));
 
         // (Frames gathered over time smooth the edges instead of the
         // multisampling below, where they are. The gathering reads the marks
@@ -2747,13 +2742,10 @@ impl Renderer {
         }
     }
 
-    /// How many families of models are held of how many, and how many a frame
-    /// has had to wait for.
-    pub fn model_families(&self) -> (usize, usize, u32) {
-        (self.soldiers.models.as_ref()).map_or((0, 0, 0), |m| {
-            let (held, all) = m.families();
-            (held, all, m.late)
-        })
+    /// Whether the art of a model that was wanted could not be read, so that
+    /// nothing draws it till the next [`Renderer::hold_models`].
+    pub fn models_lost(&self) -> bool {
+        self.soldiers.models.as_ref().is_some_and(|m| m.lost() > 0)
     }
 
     /// Bytes of models' art the last frame copied to the GPU.
@@ -5071,13 +5063,8 @@ fn make_overlay(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let shader = crate::shader::module(
-        device,
-        wgpu::ShaderModuleDescriptor {
-            label: Some("overlay.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay.wgsl").into()),
-        },
-    );
+    let shader =
+        crate::shader::module(device, "overlay.wgsl", include_str!("shaders/overlay.wgsl"));
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("overlay"),
         layout: Some(&pipeline_layout),
