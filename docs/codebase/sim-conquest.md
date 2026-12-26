@@ -214,6 +214,6 @@ list. Where a doc and the code disagree the code is the authority. Known drift i
 
 - Built: four faction economies, tiers 1 to 3, walls to level 3, manning, towns, traps, blueprints, bridges,
   dams, Brood evolutions, 10 meter powers, 24 hero abilities, items, camps, hamlets, companies, sites,
-  Shrines, Titan Events, Gut Fog, prisoners, Siege, research.
-- Text only: about 43 of the 69 regiment abilities in the rosters, flying, class counters, Silence
-  the Chord, Tuners' repair, Hostile Takeover, trading between allies.
+  Shrines, Titan Events, Gut Fog, prisoners, Siege, research, Omens, Pleas, who beats whom, fallen standards.
+- Text only: nine regiment abilities in the rosters (those without `built: Some(...)`), flying, Silence
+  the Chord, trading between allies.

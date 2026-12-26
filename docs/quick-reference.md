@@ -271,7 +271,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 
 **Replay list:** times are your own local time ("Today 6:09 pm", "22 Dec, 4:47 pm").
 
-**Updates** (downloaded Mac and Windows builds): when a newer build is out, a line under the main menu's buttons offers **Update**; then **Restart now** starts the new build. It never shows during a match. With an unfinished match the line adds "Finish your match before you update.", since a build with other rules can't go on with it. `check_for_updates = false` in `settings.ron` turns checking off.
+**Updates** (downloaded Mac and Windows builds): when a newer version is out, a line under the main menu's buttons offers **Update**; then **Restart now** starts it. A published version (0.2.1 or later) is offered the next published one, a build from "latest" the newest "latest". A download that breaks off goes on where it stopped. It never shows during a match. With an unfinished match the line adds "Finish your match before you update.", since a build with other rules can't go on with it. `check_for_updates = false` in `settings.ron` turns checking off.
 
 - **Conquest** (primary; 20 to 60 min). Play with friends > Host > Conquest, or `--conquest ribcage_pass` (2 players) / `four_teeth` (4) / `land-mixed` (any lobby map's name). Made maps: **Land: Random** (the default), **Plains**, **Mixed** and **Wild** on grown land with rivers, fords and woods (docs/41), and the older **Classic: Random**, **Plains**, **Mixed** and **Wild**. Two launch maps come last, presets of grown land for two to four players (docs/47 stage 7): **Hollow Lung**, a great bowl in the middle with the Heart in it, four Shrines on its rim and the starts on the slope outside, and **Marrowfen**, low wet ground with few Grub seeps, many Marrow veins, bogs, fords and more Bile Toad camps (made for the Choir and the Concord); `--conquest hollow-lung|marrowfen`. Both are sized by the lobby's **Size**: Small 320 tiles with four starts (up to 4 players), Medium 448 with four (the default, up to 4), Large 640 with six (up to 6). Two players start across the map from each other. Ribcage Pass and The Four Teeth keep their own size, and Size is hidden for them. Fog of war on in Conquest matches played to a victory.
   - Victory (default **Both**): Annihilation (destroy every opponent's main buildings; a player with none has 90 s to build one). Titan's Heart (hold the map centre for 3 minutes with an unbroken regiment within 6 tiles; the count waits while enemies are there too and runs back while none of the holder's side is; unlocks at minute 20 Standard, 15 Swift, 24 Epic). With Titan Events on, the Titan wakes: from minute 30 (22:30 Swift, 36 Epic) 2 minutes win, from minute 36 (27 Swift, 43:12 Epic) 1 minute, and each Heartbeat from then on shows everyone who stands at the Heart.
@@ -340,16 +340,14 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - Some troop abilities. **Built:** workers' Gather, Build, Construct, Mine, Grow Structure and Burrow In (the loads flow home; not the hiding); Brace and Pike Wall (stopping charges; not the +10 defence), Formation Discipline, Wedge, Metamorphosis, Undead, Trade Run, Strongbox, the summons' time limits, the siege kit, both abilities of all twelve heroes, and those that work by themselves (section 5, "Troop abilities"). **Planned:** Fire Arrows, Parthian Shot, Fire Pots, Bound Chains, Tunnel, Ambush, Spines, Refraction, Mobile Resonator. Spirit Flame's burning is planned too. The rosters mark each built ability (`built: Some(Rule)`), and the Guide and Unit viewer show the rest as Planned.
 - Flying: War Kites, Drone-Moths, Skyglass and Lantern Wraiths walk.
 - Economy research at the Granary (no costs or times designed yet).
-- Tuners' repair (10 HP/s).
 - Allied resource trading (10% tax).
 - Regicide, score limit: no code found.
 - Campaign (planned, after M4). Co-op Siege, Naval maps, King of the Corpse (later). Drowned Tide and Feathered Republic (set aside).
-- Siege (docs/48): AI that follows a map's written routes, defender sectors and breach plugging, presentation extras (the story maps' opening flights and lines) and wet weather from a map's rain setting.
-- Codex. Not built of the teaching: the first-launch "how to read the screen" overlay.
+- Siege (docs/48): AI that follows a map's written routes, defender sectors and breach plugging, and wet weather from a map's rain setting.
+- The first-launch "how to read the screen" overlay (a welcome card is built).
 - Alternate grid layouts (single keys can be moved, see section 1).
-- Keys cannot be rebound yet (Settings > Controls says so). All five volume sliders work (Master, Music, Effects, Unit voices, Interface). Your regiments answer in their faction's voice when you select and order them and bark when attacked or broken.
 - World: fire spreading to buildings, computer players planning for seasons, the Highland's own snowy weather (its high peaks already keep lying snow in any weather, #406, as a look only; snowfall is still map-wide).
 - Commander: a command to move the general to another regiment.
 
 **Conflicts in the sources** (the code is the authority)
-- None known (checked 2026-12-02). Add any found here, with the doc and the code that disagree.
+- None known (checked 2026-12-26). Add any found here, with the doc and the code that disagree.

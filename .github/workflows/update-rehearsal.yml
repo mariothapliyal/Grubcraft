@@ -1,0 +1,60 @@
+name: Update rehearsal
+
+# The game updating itself from start to finish on a real Mac and a real
+# Windows machine: an older build finds a newer one on a stand-in release,
+# downloads it over a connection that drops, swaps it in and starts it
+# (scripts/update-rehearsal.py; docs/10-architecture.md, Updates). It bundles
+# the game twice, so it runs only on pull requests that change how updates
+# work, and by hand from the Actions tab.
+on:
+  pull_request:
+    paths:
+      - crates/gc_platform/src/update.rs
+      - crates/gc_game/src/updater.rs
+      - crates/gc_game/build.rs
+      - scripts/bundle-*
+      - scripts/build-file.py
+      - scripts/update-rehearsal.py
+      - .github/workflows/update-rehearsal.yml
+  workflow_dispatch:
+
+concurrency:
+  group: update-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rehearse:
+    name: Update rehearsal (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-15, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          - { name: Windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: ./.github/actions/art
+      - run: $(command -v python3 || command -v python) scripts/update-rehearsal.py build
+      # To try the same update by hand.
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: update-rehearsal
+          path: target/rehearsal
+          retention-days: 3
+          compression-level: 0
+      - run: $(command -v python3 || command -v python) scripts/update-rehearsal.py run
+        timeout-minutes: 30

@@ -69,6 +69,8 @@ An act is not a wall that opens: the attackers may go for any holding at any tim
 
 **Holdings** are taken by the Shrine rule (standing regiments within 5 tiles for 20 s; a hostile regiment within 5 tiles contests it), except that regiments up on a walkway don't count, so a fort's holding stands in a yard at least 8 tiles across. Holdings have their own pool (up to 16 a map), apart from Shrines. A holding the attackers take becomes ground they can build on (a forward camp: production buildings and towers within 16 tiles of it), costs every defending regiment 10 morale once, and its share of income changes hands. Defenders can retake it the same way.
 
+*What stands there (2026-12-26, `siege_ui::push_siege_marks`):* its holder's own standard on ordinary ground (for the Clans, and while nobody holds it, a banner on its cairn with a drum), a watch-fire tower at a beacon, which burns and lights the ground from its lighting until the relief comes and then smoulders, and a hut with a cellar way at a hidden way. None of them blocks anybody. `GC_VIEWS` finds them as `@holding`, `@beacon` and `@hut`.
+
 **Story beats** are map events, seeded and lockstep-safe as Titan Events are:
 
 - **A beacon:** a holding that, while the defenders hold it, can be lit once; a set time later (first pass 6 minutes) a relief army joins the defenders from a map edge behind the attackers.
