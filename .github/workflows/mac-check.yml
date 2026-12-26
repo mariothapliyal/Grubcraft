@@ -33,36 +33,25 @@ jobs:
       - name: Every quality level, both ways, with pictures
         run: |
           mkdir -p shots; bad=0
-          # What the first pass writes of the way each triangle faces.
+          # Do the packings that ship lose anything on Metal?
           python3 - <<'PY'
           import pathlib
           text = pathlib.Path("crates/gc_render/src/shaders/world.wgsl").read_text()
-          up = "    let up = cross(dpdy(in.world), dpdx(in.world));\n"
-          pack = "pack2x16snorm(oct_fold(up))"
-          shade = "return light_ground(world, m, pixel);"
-          sees = "return vec4<f32>(unpack2x16snorm(under.w) * 0.4 + 0.45, 0.0, 1.0) + 0.0001 * light_ground(world, m, pixel);"
-          for old in (up, pack, shade):
-              assert text.count(old) == 1, old
-          sum = "(abs(up.x) + abs(up.y) + abs(up.z))"
-          ways = {
-              "as-is": (up, pack),
-              "nowrap": (up, f"pack2x16snorm(up.xz / {sum})"),
-              "scalar": (up, f"pack2x16snorm(vec2<f32>(up.x / {sum}, up.z / {sum}))"),
-              "recip": (up, f"pack2x16snorm(up.xz * (1.0 / {sum}))"),
-              "length": (up, "pack2x16snorm(up.xz / length(up))"),
-              "slope": (up, "pack2x16snorm(up.xz / up.y * 0.25)"),
-              "unorm": (up, "pack2x16unorm(oct_fold(up) * 0.5 + 0.5) ^ 0x80008000u"),
-              "hand": (up, f"(u32(i32(round(up.x / {sum} * 32767.0))) & 0xFFFFu) | (u32(i32(round(up.z / {sum} * 32767.0))) << 16u)"),
-              "sum": (up, f"pack2x16snorm(vec2<f32>({sum} * 256.0, select(-0.5, 0.5, up.y >= 0.0)))"),
-              "large": (up, "pack2x16snorm(up.xz * 4096.0)"),
-          }
-          for name, (new_up, new_pack) in ways.items():
-              for show in (True, False):
-                  out = text.replace(up, new_up).replace(pack, new_pack)
-                  out = out.replace(shade, sees) if show else out
-                  d = pathlib.Path("trials") / (name + ("-seen" if show else ""))
-                  d.mkdir(parents=True)
-                  (d / "world.wgsl").write_text(out)
+          kept = "pack2x16snorm(oct_fold(m.n))"
+          assert text.count(kept) == 1
+          skin = ("pack2x16snorm(normal.xy)", "pack2x16snorm(vec2<f32>(normal.z, tangent.x))", "pack2x16snorm(tangent.yz)")
+          hand = lambda s: s.replace("pack2x16snorm", "pack_facing")
+          ways = {"kept-hand": [kept], "skin-hand": skin, "kept-flat": []}
+          for name, places in ways.items():
+              out = text
+              for p in places:
+                  assert p in out, p
+                  out = out.replace(p, hand(p))
+              if name == "kept-flat":
+                  out = out.replace(kept, "0u")
+              d = pathlib.Path("trials") / name
+              d.mkdir(parents=True)
+              (d / "world.wgsl").write_text(out)
           PY
           play() { # NAME ONCE [args]
             n="$1"; once="$2"; shift 2
@@ -73,10 +62,14 @@ jobs:
               --frames 42 --no-governor "$@" > "shots/$n.log" 2>&1 || { echo "exit $?"; bad=1; }
             if grep -nE "PANIC|panicked|GPU error|GPU device lost|art files? off|models off|Ultra .* off" "shots/$n.log"; then bad=1; fi
           }
-          play first 1 --quality battery
-          play high-0 0 --quality high
+          for q in high ultra balanced battery; do
+            play $q-0 0 --quality $q
+            play $q-1 1 --quality $q
+          done
+          play rain-0 0 --quality ultra --weather rain --time-of-day night
+          play rain-1 1 --quality ultra --weather rain --time-of-day night
           for t in trials/*; do
-            GC_SHADERS=$t play "$(basename $t)" 1 --quality high
+            GC_SHADERS=$t play "$(basename $t)" 0 --quality high
           done
           exit $bad
       - uses: actions/upload-artifact@v4

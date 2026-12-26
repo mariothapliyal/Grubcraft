@@ -2025,7 +2025,13 @@ fn fs_terrain_under(in: TerrainOut) -> @location(0) vec4<u32> {
     // (A part at a time: what comes in is packed closer on Metal than a vector
     // of its own, and it casts only between sizes that are the same.)
     let at = vec3<u32>(bitcast<u32>(in.world.x), bitcast<u32>(in.world.y), bitcast<u32>(in.world.z));
-    return vec4<u32>(at, pack2x16snorm(oct_fold(up)));
+    return vec4<u32>(at, pack_facing(oct_fold(up)));
+}
+
+// `pack2x16snorm`, which gave 0 for every triangle here on a Mac.
+fn pack_facing(v: vec2<f32>) -> u32 {
+    let parts = vec2<u32>(vec2<i32>(round(v * 32767.0))) & vec2<u32>(0xFFFFu);
+    return parts.x | (parts.y << 16u);
 }
 
 // From the eye to one tile ahead at a pixel.
