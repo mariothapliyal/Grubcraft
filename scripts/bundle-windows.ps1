@@ -17,10 +17,13 @@ $rustflags = $env:RUSTFLAGS
 $updates = $env:GRUBCRAFT_UPDATES
 try {
     $env:RUSTFLAGS = "$rustflags -C target-feature=+crt-static".Trim()
-    # The zip players download updates itself from the "latest" release
-    # (gc_game/src/updater.rs); development builds never do. A versioned
-    # release (a v* tag) stays on its version, so friends keep matching builds.
-    $env:GRUBCRAFT_UPDATES = if ("$env:GITHUB_REF".StartsWith('refs/tags/')) { '' } else { 'latest' }
+    # The zip players download updates itself (gc_game/src/updater.rs): a
+    # published version (a v* tag) to the next one, any other build to the
+    # newest build of main. Development builds never do. The update rehearsal
+    # sets its own.
+    if (-not $updates) {
+        $env:GRUBCRAFT_UPDATES = if ("$env:GITHUB_REF".StartsWith('refs/tags/')) { 'versions' } else { 'latest' }
+    }
     # Look for the art files beside the exe only (crates/gc_art/src/files.rs).
     $env:GRUBCRAFT_BUNDLED = '1'
     cargo build --release -p gc_game --target $target

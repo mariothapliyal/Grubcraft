@@ -9,6 +9,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::omens::OmenSetting;
+
 pub const MAX_PLAYERS: usize = 6;
 
 /// Player colours, matching the team colours in the game.
@@ -853,6 +855,9 @@ pub struct LobbySettings {
     pub titan_events: bool,
     /// Conquest only: the Gut Fog over the low ground.
     pub gut_fog: FogSetting,
+    /// Conquest only: the Omen the match is played under, which may
+    /// override the light, the weather, the seasons and the two above.
+    pub omen: OmenSetting,
     /// Siege only: how long the clock runs, of the map's own.
     pub siege_clock: SiegeClock,
     /// Siege only: the size of the fortress laid on a map without its own
@@ -883,6 +888,7 @@ impl Default for LobbySettings {
             seasons: YearSetting::Short,
             titan_events: true,
             gut_fog: FogSetting::Off,
+            omen: OmenSetting::None,
             siege_clock: SiegeClock::Standard,
             siege_fortress: SiegeFortress::Castle,
             play_both: false,
@@ -959,6 +965,14 @@ impl LobbySettings {
     /// size (not a shipped one).
     pub fn made_conquest_map(&self) -> bool {
         self.mode.has_buildings() && made_map(self.map)
+    }
+
+    /// The Omen setting where it counts: a Conquest match.
+    pub fn omen_in_play(&self) -> OmenSetting {
+        match self.mode {
+            GameMode::Conquest => self.omen,
+            _ => OmenSetting::None,
+        }
     }
 
     /// Whether the Size setting means anything for the picked map: every

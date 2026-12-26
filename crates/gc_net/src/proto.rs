@@ -11,13 +11,14 @@ use gc_ui::lobby::{
     RoundOne, SiegeClock, SiegeFortress, Slot, SlotEdit, SlotKind, Tempo, TimeOfDay, Victory,
     WeatherSetting, YearSetting, maps_for,
 };
+use gc_ui::omens::OmenSetting;
 
 use crate::wire::{Reader, Writer, read_player_commands, write_player_commands};
 
 /// Bumped whenever any message changes shape. Machines on different
 /// protocols cannot talk; the joiner is told which build the host runs.
 // scripts/rules-bump.py reads and sets this line as written.
-pub const PROTOCOL: u8 = 73;
+pub const PROTOCOL: u8 = 75;
 
 const MAGIC: [u8; 2] = *b"GC";
 
@@ -262,6 +263,11 @@ fn read_faction(r: &mut Reader) -> Option<Faction> {
     Faction::from_u8(r.u8()?)
 }
 
+/// Which slot of the lobby a message is about.
+fn read_seat(r: &mut Reader) -> Option<u8> {
+    r.u8().filter(|&s| usize::from(s) < MAX_PLAYERS)
+}
+
 fn read_slot(r: &mut Reader) -> Option<Slot> {
     Some(Slot {
         kind: match r.u8()? {
@@ -318,6 +324,10 @@ fn write_settings(w: &mut Writer, s: &LobbySettings) {
         .iter()
         .position(|&f| f == s.gut_fog)
         .unwrap_or(0) as u8);
+    w.u8(OmenSetting::ALL
+        .iter()
+        .position(|&o| o == s.omen)
+        .unwrap_or(0) as u8);
     w.u8(SiegeClock::ALL
         .iter()
         .position(|&c| c == s.siege_clock)
@@ -361,6 +371,7 @@ fn read_settings(r: &mut Reader) -> Option<LobbySettings> {
         seasons: *YearSetting::ALL.get(r.u8()? as usize)?,
         titan_events: r.bool()?,
         gut_fog: *FogSetting::ALL.get(r.u8()? as usize)?,
+        omen: *OmenSetting::ALL.get(r.u8()? as usize)?,
         siege_clock: *SiegeClock::ALL.get(r.u8()? as usize)?,
         siege_fortress: *SiegeFortress::ALL.get(r.u8()? as usize)?,
         play_both: r.bool()?,
@@ -617,7 +628,7 @@ impl Msg {
                 pass: read_pass(&mut r)?,
             },
             1 => Msg::Welcome {
-                slot: r.u8().filter(|&s| usize::from(s) < MAX_PLAYERS)?,
+                slot: read_seat(&mut r)?,
             },
             2 => Msg::Refuse { reason: r.str()? },
             3 => Msg::Lobby(Box::new(LobbyWire {
@@ -630,7 +641,7 @@ impl Msg {
                 host_version: r.str()?,
             })),
             4 => Msg::Edit {
-                slot: r.u8()?,
+                slot: read_seat(&mut r)?,
                 edit: read_edit(&mut r)?,
             },
             5 => {
@@ -713,7 +724,7 @@ impl Msg {
                 yours: r.u8()?,
             },
             23 => Msg::Reopen {
-                slot: r.u8().filter(|&s| usize::from(s) < MAX_PLAYERS)?,
+                slot: read_seat(&mut r)?,
             },
             _ => return None,
         };
@@ -1001,7 +1012,7 @@ mod tests {
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
             let mut bad = w.buf.clone();
-            let at = bad.len() - 10;
+            let at = bad.len() - 12;
             bad[at] = Victory::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -1019,10 +1030,10 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The light is eighth from the end; a stranger's is
+            // The light is tenth from the end; a stranger's is
             // refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 8;
+            let at = bad.len() - 10;
             bad[at] = TimeOfDay::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -1040,9 +1051,9 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The weather is seventh from the end; a stranger's is refused.
+            // The weather is ninth from the end; a stranger's is refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 7;
+            let at = bad.len() - 9;
             bad[at] = WeatherSetting::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
         }
@@ -1061,11 +1072,24 @@ mod tests {
             let mut r = Reader::new(&w.buf);
             assert_eq!(read_settings(&mut r), Some(settings));
             assert!(r.is_empty());
-            // The seasons are sixth from the end; a stranger's is refused.
+            // The seasons are eighth from the end; a stranger's is refused.
             let mut bad = w.buf.clone();
-            let at = bad.len() - 6;
+            let at = bad.len() - 8;
             bad[at] = YearSetting::ALL.len() as u8;
             assert_eq!(read_settings(&mut Reader::new(&bad)), None);
+        }
+    }
+
+    #[test]
+    fn the_settings_carry_the_omen() {
+        for omen in OmenSetting::ALL {
+            let sent = LobbySettings {
+                omen,
+                ..LobbySettings::default()
+            };
+            let mut w = Writer::new();
+            write_settings(&mut w, &sent);
+            assert_eq!(read_settings(&mut Reader::new(&w.buf)), Some(sent));
         }
     }
 
@@ -1084,9 +1108,9 @@ mod tests {
                 let mut r = Reader::new(&w.buf);
                 assert_eq!(read_settings(&mut r), Some(settings));
                 assert!(r.is_empty());
-                // The fog is fourth from the end; a stranger's is refused.
+                // The fog is sixth from the end; a stranger's is refused.
                 let mut bad = w.buf.clone();
-                let at = bad.len() - 4;
+                let at = bad.len() - 6;
                 bad[at] = FogSetting::ALL.len() as u8;
                 assert_eq!(read_settings(&mut Reader::new(&bad)), None);
             }

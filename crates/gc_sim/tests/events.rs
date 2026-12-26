@@ -149,6 +149,9 @@ fn every_volley_is_told_loosed_then_landed_and_losses_add_up() {
                 | Event::Hired { .. }
                 | Event::UpkeepUnpaid { .. }
                 | Event::MercenaryLeft { .. }
+                | Event::PleaMade { .. }
+                | Event::GrainFound { .. }
+                | Event::PleaEnded { .. }
                 | Event::FirstSight { .. }
                 | Event::CacheTaken { .. }
                 | Event::ScarClaimed { .. }

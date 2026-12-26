@@ -188,7 +188,7 @@ pub const ROWS: [Row; 32] = [
         Page::Interface,
         "check_for_updates",
         "Check for updates",
-        "Looks for a newer build on the main menu. Takes effect next launch.",
+        "Looks for a newer version on the main menu. Takes effect next launch.",
     ),
     row(
         Page::Controls,

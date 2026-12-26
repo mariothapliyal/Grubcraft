@@ -185,6 +185,16 @@ pub fn hires_of(data: &GameData) -> [Option<UnitId>; gc_sim::hamlets::HIRE_KINDS
     HIRES.map(|name| unit_id(data, name))
 }
 
+/// How many mercenary companies `map` has.
+pub fn companies_on(map: &Map) -> usize {
+    match map.tiles {
+        t if t >= OLD_MOUTH_TILES => 3,
+        t if t >= COMPANY_TILES => 2,
+        _ => 0,
+    }
+    .min(MAX_COMPANIES)
+}
+
 /// The mercenary companies on `map` (docs/47 stage 3): none on a Small
 /// map, two on a Medium and three on a Large. The first camps at the map's
 /// company camp, the rest beside its hamlets (towns first, then bazaars,
@@ -197,12 +207,7 @@ pub fn companies_of(
     seed: u64,
     camps: &[CampSetup],
 ) -> Vec<CompanySetup> {
-    let n = match map.tiles {
-        t if t >= OLD_MOUTH_TILES => 3,
-        t if t >= COMPANY_TILES => 2,
-        _ => 0,
-    }
-    .min(MAX_COMPANIES);
+    let n = companies_on(map);
     let id = |name: &str| unit_id(data, name);
     let Some(captain) = id(COMPANY_CAPTAIN) else {
         return Vec::new();

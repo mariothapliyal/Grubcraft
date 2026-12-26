@@ -1,0 +1,9 @@
+# Written by `cargo run -p gc_sfx -- --recorded DIR` beside recorded.gcsnd and
+# checked by `cargo run -p gc_sfx -- --check` in CI. Do not edit by hand.
+# Where each recording comes from: assets/audio/README.md.
+# Hashes are XXH3-128.
+manifest = 1
+sounds = 119
+takes = 413
+bank = f36d81e9212566bc093f132b325d442c
+bank_bytes = 59506625

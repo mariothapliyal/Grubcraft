@@ -50,6 +50,9 @@ pub(crate) struct Options {
     /// Swap this downloaded zip into the install and quit, as the main
     /// menu's Update does (`--apply-update ZIP`; CI tests the swap with it).
     pub(crate) apply_update: Option<std::path::PathBuf>,
+    /// Update to the newest build, as the main menu does, start it and quit
+    /// (`--update`).
+    pub(crate) update: bool,
     /// Draw every soldier at this level of detail (`--lod N`).
     pub(crate) lod: Option<usize>,
     /// Stand these models in a row to look at (`--showroom`), doing this
@@ -61,6 +64,8 @@ pub(crate) struct Options {
     /// in, as the lobby would set them (`--time-of-day`, `--sky`).
     time_of_day: Option<gc_ui::lobby::TimeOfDay>,
     sky: Option<gc_ui::lobby::WeatherSetting>,
+    /// The Omen a `--conquest` is played under (`--omen NAME`).
+    omen: Option<gc_ui::omens::OmenSetting>,
     pub(crate) showroom_clip: Option<showroom::Clip>,
     /// Open the unit viewer at start (`--viewer`): on this unit, or the
     /// first one for "start".
@@ -116,6 +121,7 @@ impl Options {
             battle: None,
             players: 2,
             time_of_day: None,
+            omen: None,
             sky: None,
             conquest: None,
             host: false,
@@ -123,6 +129,7 @@ impl Options {
             password: String::new(),
             crash_test: false,
             apply_update: None,
+            update: false,
             lod: None,
             showroom: None,
             watch: None,
@@ -240,6 +247,10 @@ pub(crate) fn parse_args() -> Options {
         }
         if flag == "--fell-demo" {
             opts.fell_demo = true;
+            continue;
+        }
+        if flag == "--update" {
+            opts.update = true;
             continue;
         }
         if flag == "--crash-test" {
@@ -418,6 +429,13 @@ pub(crate) fn parse_args() -> Options {
             )
             .map(|t| opts.time_of_day = Some(t))
             .is_some(),
+            "--omen" => by_name(
+                &gc_ui::omens::OmenSetting::ALL,
+                gc_ui::omens::OmenSetting::name,
+                &value,
+            )
+            .map(|o| opts.omen = Some(o))
+            .is_some(),
             "--sky" => by_name(
                 &gc_ui::lobby::WeatherSetting::ALL,
                 gc_ui::lobby::WeatherSetting::name,
@@ -511,20 +529,23 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 fn usage() -> ! {
     eprintln!(
         "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--no-still-cache] [--no-caster-sweep] [--ultra-relief on|off] [--ultra-detail on|off] [--ultra-shadows on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
-         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo] [--apply-update ZIP]"
+         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--omen by-lot|long-night|dry-year|...] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo] [--apply-update ZIP] [--update]"
     );
     std::process::exit(2);
 }
 
 impl Options {
-    /// The lobby's time of day and sky that `--time-of-day` and `--sky`
-    /// chose, in a quick match's settings.
+    /// The lobby's time of day, sky and Omen that `--time-of-day`, `--sky`
+    /// and `--omen` chose, in a quick match's settings.
     pub(crate) fn set_sky(&self, setup: &mut MatchStart) {
         if let Some(t) = self.time_of_day {
             setup.settings.time_of_day = t;
         }
         if let Some(w) = self.sky {
             setup.settings.weather = w;
+        }
+        if let Some(o) = self.omen {
+            setup.settings.omen = o;
         }
     }
 }

@@ -30,7 +30,7 @@ pub(super) const MOST_DT: f32 = 0.25;
 const OUTSIDE: f32 = 0.1;
 
 /// Whether a building of this role is lived or worked in.
-fn lived_in(role: Role) -> bool {
+pub fn lived_in(role: Role) -> bool {
     !matches!(
         role,
         Role::Wall

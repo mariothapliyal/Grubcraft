@@ -97,16 +97,27 @@ const MAX_COMMAND_BYTES: usize = MAX_MESSAGE - 16;
 /// The most of a joiner's reason for not loading that the others are told.
 const MAX_WHY_BYTES: usize = 200;
 /// The most packets, and socket errors in a row, one [`Lan::pump`] takes: a
-/// socket that keeps failing, or a flood, must not hold the frame.
+/// socket that keeps failing, or a flood, must not hold up the game.
 const MAX_PUMP_PACKETS: usize = 4096;
 const MAX_PUMP_ERRORS: usize = 32;
 /// Most commands one joiner may have waiting for a turn; more are dropped.
 /// A group order is one command per regiment, so this holds 16 orders to a
 /// whole army, more than anyone gives while a match is paused for a player.
 const MAX_QUEUED_ORDERS: usize = 16 * MAX_ARMY;
-/// If the host falls this many turns behind its clock (a long hitch), it
-/// stops trying to catch up and carries on from now.
+/// The turns come due on the host's clock whether or not its own game keeps
+/// up, so that a hitch there (a second's worth of thinking, say) stops
+/// nobody else: up to this many turns ahead of it. Then they wait for it,
+/// and carry on from when it moves again.
 const MAX_HOST_LAG: u32 = 20;
+/// A host's game behind for longer than this is slow, not hitching. The
+/// turns then keep no further ahead of it than [`SLOW_HOST_LAG`] until it
+/// has caught up, or its orders would come that much later all match. (Any
+/// closer, and a host that draws few frames a second, playing several turns
+/// in each, would find too few of them ready and slow everyone down.)
+const HITCH_LONGEST: Duration = Duration::from_secs(2);
+const SLOW_HOST_LAG: u32 = 8;
+/// A joiner without a turn for this long is told what it waits for.
+const STARVED_AFTER: Duration = Duration::from_secs(1);
 /// A player with more messages than this waiting (one catching up on a
 /// whole match after rejoining) gets several packets a round, up to
 /// [`CATCH_UP_BURST`].
@@ -244,8 +255,12 @@ struct HostGame {
     gathering: Option<u32>,
     started_at: Instant,
     host_loaded: bool,
-    /// Turns handed to this machine's simulation.
+    /// Turns that have come due.
+    clock: u32,
+    /// Turns handed to this machine's simulation, never more than `clock`.
     handed: u32,
+    /// Since when this machine's simulation has been behind the clock.
+    behind_since: Option<Instant>,
     /// The next turn to close; turns below it are closed.
     next_close: u32,
     /// The input delay, in turns.
@@ -374,6 +389,8 @@ struct ClientGame {
     /// first turn arrives, and after a turn came late (the clock then
     /// starts again from when it does).
     due: Option<Instant>,
+    /// Since when a turn has been due and not here.
+    starved: Option<Instant>,
     /// The fewest turns waiting after one was played, over the last
     /// `looked` turns played on time.
     spare: u32,
@@ -559,8 +576,13 @@ impl Lan {
                         left.as_secs()
                     ));
                 }
-                g.no_turn_yet()
-                    .then(|| "Waiting for the other players...".to_string())
+                if g.no_turn_yet() {
+                    return Some("Waiting for the other players...".into());
+                }
+                // It answers, but its game has stopped or can't keep up.
+                let starved = g.starved.filter(|_| g.hold.is_none())?;
+                (now.saturating_duration_since(starved) > STARVED_AFTER)
+                    .then(|| "Waiting for the host's computer...".into())
             }
             Role::Idle => None,
         }
@@ -639,12 +661,11 @@ impl Lan {
     /// `None` each frame (it paces itself to 20 turns a second, catching up
     /// when behind).
     pub fn next_turn(&mut self, now: Instant) -> Option<Turn> {
-        let length = TURN;
         let turn = match &mut self.role {
-            Role::Host(h) => host_turn(h, now, length),
+            Role::Host(h) => host_turn(h, now),
             Role::Client(c) => {
                 let g = c.game.as_mut()?;
-                client_turn(g, now, length)
+                client_turn(g, now)
             }
             Role::Idle => None,
         };
@@ -839,6 +860,7 @@ impl Lan {
         let slots = (0..start.players.len()).collect();
         let mut g = HostGame::new(start.clone(), slots, map_hash, now);
         g.handed = turns.len() as u32;
+        g.clock = g.handed;
         g.next_close = g.handed;
         g.history = turns;
         // Past the next state hash, so that everyone's can be checked
@@ -883,8 +905,10 @@ impl Lan {
         std::mem::take(&mut self.match_events)
     }
 
-    /// Receive everything waiting, deal with silence, and send what is due.
-    /// Call once a frame.
+    /// Receive everything waiting, deal with silence, let the host's turns
+    /// come due and send what is to go. Call often:
+    /// [`Shared`](crate::Shared) does during a match, however long the
+    /// game's frames take.
     pub fn pump(&mut self, now: Instant) {
         let mut buf = [0u8; 2048];
         let (mut packets, mut errors) = (0, 0);
@@ -905,6 +929,9 @@ impl Lan {
             }
         }
         self.check_silence(now);
+        if let Role::Host(h) = &mut self.role {
+            run_clock(h, now);
+        }
         self.flush(now, false);
         self.find(now);
     }
@@ -1408,6 +1435,7 @@ impl Lan {
                     partial: Vec::new(),
                     next_turn: 0,
                     due: None,
+                    starved: None,
                     spare: u32::MAX,
                     looked: 0,
                     rush: 0,
@@ -2428,7 +2456,7 @@ impl HostGame {
     /// Turns carry on from `now`: none piled up while the match stood.
     fn restart_turns(&mut self, now: Instant) {
         if self.go_at.is_some() {
-            (self.go_at, self.go_from) = (Some(now), self.handed);
+            (self.go_at, self.go_from) = (Some(now), self.clock);
         }
     }
 }
@@ -2642,8 +2670,8 @@ fn start_turns(h: &mut Host, now: Instant) {
     if waiting {
         return;
     }
-    (g.go_at, g.go_from) = (Some(now), g.handed);
-    for turn in g.next_close..g.handed + g.delay {
+    (g.go_at, g.go_from) = (Some(now), g.clock);
+    for turn in g.next_close..g.clock + g.delay {
         close_turn(h, turn);
     }
 }
@@ -2707,7 +2735,7 @@ fn close_turn(h: &mut Host, turn: u32) {
 
 /// Look at the round trips again and move the input delay a turn toward
 /// what the most uneven link needs (docs/11-networking.md, "Input delay").
-fn adapt_delay(h: &mut Host, length: Duration) {
+fn adapt_delay(h: &mut Host) {
     let Some(g) = &mut h.game else { return };
     let worst = h
         .peers
@@ -2719,9 +2747,7 @@ fn adapt_delay(h: &mut Host, length: Duration) {
         .filter_map(|p| p.link.rtt().map(|_| p.link.jitter() * 2))
         .max();
     let Some(worst) = worst else { return };
-    let wanted = ((worst + DELAY_MARGIN)
-        .as_nanos()
-        .div_ceil(length.as_nanos()) as u32)
+    let wanted = ((worst + DELAY_MARGIN).as_nanos().div_ceil(TURN.as_nanos()) as u32)
         .clamp(MIN_DELAY, MAX_DELAY);
     let before = g.delay;
     if wanted > g.delay {
@@ -2755,7 +2781,9 @@ impl HostGame {
             gathering: None,
             started_at: now,
             host_loaded: false,
+            clock: 0,
             handed: 0,
+            behind_since: None,
             next_close: 0,
             delay: INPUT_DELAY,
             lower_votes: 0,
@@ -2838,40 +2866,70 @@ pub struct Turn {
     pub due: Instant,
 }
 
-fn host_turn(h: &mut Host, now: Instant, length: Duration) -> Option<Turn> {
+/// Let the turns that have come due on the host's clock come due, closing
+/// the ones they set off. They don't wait for this machine's simulation
+/// unless it is far behind ([`MAX_HOST_LAG`]).
+fn run_clock(h: &mut Host, now: Instant) {
+    loop {
+        let Some(g) = &mut h.game else { return };
+        // (A saved match gone on with plays on to where it stands.)
+        let stands = g.gathering.is_none_or(|from| g.clock >= from);
+        if (!g.waiting_for.is_empty() && stands) || g.kit.hold.is_some() {
+            return;
+        }
+        let Some(go) = g.go_at else { return };
+        if now < go + TURN * (g.clock - g.go_from) {
+            return;
+        }
+        // (The turn that came due last is only just being asked for.)
+        if g.clock > g.handed + 1 {
+            g.behind_since.get_or_insert(now);
+        }
+        let slow =
+            (g.behind_since).is_some_and(|t| now.saturating_duration_since(t) > HITCH_LONGEST);
+        let ahead = if slow { SLOW_HOST_LAG } else { MAX_HOST_LAG };
+        if g.clock >= g.handed + ahead {
+            // Carry on from when it moves again rather than rush everyone.
+            g.restart_turns(now);
+            return;
+        }
+        g.clock += 1;
+        if g.clock.is_multiple_of(DELAY_EVERY) {
+            adapt_delay(h);
+        }
+        // Close turns up to the delay ahead. When the delay has just
+        // shortened none closes this turn; when it has lengthened an extra
+        // (empty) one does.
+        while let Some(g) = &h.game
+            && g.next_close < g.clock + g.delay
+        {
+            close_turn(h, g.next_close);
+        }
+    }
+}
+
+/// The next turn for the host's own simulation, if one has come due.
+fn host_turn(h: &mut Host, now: Instant) -> Option<Turn> {
+    run_clock(h, now);
     let g = h.game.as_mut()?;
-    let gathered = g.gathering.is_none_or(|from| g.handed >= from);
-    if (!g.waiting_for.is_empty() && gathered) || g.kit.hold.is_some() {
+    if g.handed >= g.clock {
         return None;
     }
     let go = g.go_at?;
-    let since = now.saturating_duration_since(go);
-    let due = g.go_from + (since.as_nanos() / length.as_nanos()) as u32 + 1;
-    if g.handed >= due {
-        return None;
-    }
-    if due - g.handed > MAX_HOST_LAG {
-        // A long hitch: carry on from now rather than rush everyone.
-        g.restart_turns(now);
-    }
-    let due = g.go_at? + length * (g.handed - g.go_from);
+    let due = match g.handed.checked_sub(g.go_from) {
+        Some(since) => go + TURN * since,
+        // Due before the clock was last set going again.
+        None => (go.checked_sub(TURN * (g.go_from - g.handed))).unwrap_or(go),
+    };
+    let orders = g.history.get(g.handed as usize).cloned()?;
     g.handed += 1;
-    if g.handed.is_multiple_of(DELAY_EVERY) {
-        adapt_delay(h, length);
+    if g.handed == g.clock {
+        g.behind_since = None;
     }
-    // Close turns up to the delay ahead. When the delay has just shortened
-    // none closes this turn; when it has lengthened an extra (empty) one
-    // does.
-    loop {
-        let g = h.game.as_ref()?;
-        if g.next_close >= g.handed + g.delay {
-            break;
-        }
-        close_turn(h, g.next_close);
-    }
-    let g = h.game.as_ref()?;
-    let orders = g.history.get(g.handed as usize - 1).cloned()?;
-    Some(Turn { orders, due })
+    Some(Turn {
+        orders,
+        due: due.min(now),
+    })
 }
 
 /// How long a joiner waits on a silent host before giving up. Until the
@@ -2944,29 +3002,31 @@ impl ClientGame {
     }
 }
 
-/// The next turn on a joiner, by its own clock: one every `length` while
+/// The next turn on a joiner, by its own clock: one every [`TURN`] while
 /// turns are waiting. The clock is a jitter buffer. It starts when the
 /// first turns arrive, moves later when a turn comes late (so the next
 /// ones, as slow, come in time), and earlier when turns have been waiting
 /// longer than needed for [`SPARE_EVERY`] turns (so a network that got
 /// faster, or a stall caught up, doesn't keep this machine further behind
 /// the host than it needs to be: docs/11-networking.md, "Order lag").
-fn client_turn(g: &mut ClientGame, now: Instant, length: Duration) -> Option<Turn> {
+fn client_turn(g: &mut ClientGame, now: Instant) -> Option<Turn> {
     if g.ready.is_empty() {
         // A turn due and none here: it is late, and the clock starts
         // again when it comes.
         if g.due.is_some_and(|due| now >= due) {
             g.due = None;
+            g.starved = Some(now);
         }
         return None;
     }
+    g.starved = None;
     let late = g.due.is_none();
     let due = *g.due.get_or_insert(now);
     if now < due && !g.behind() {
         return None;
     }
     // After a stall, don't rush the turns that piled up on the clock.
-    let stalled = now > due + length * 2;
+    let stalled = now > due + TURN * 2;
     if now < due {
         // Far behind: as fast as it can, and the clock stays, so it moves
         // a turn earlier.
@@ -2974,7 +3034,7 @@ fn client_turn(g: &mut ClientGame, now: Instant, length: Duration) -> Option<Tur
         let base = if stalled { now } else { due };
         // Spare turns play at twice the pace, so the clock moves earlier
         // half a turn at a time, at most one turn a frame.
-        let step = if g.rush > 0 { length / 2 } else { length };
+        let step = if g.rush > 0 { TURN / 2 } else { TURN };
         g.rush = g.rush.saturating_sub(1);
         g.due = Some(base + step);
     }

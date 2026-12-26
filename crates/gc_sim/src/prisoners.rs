@@ -436,11 +436,8 @@ impl World {
 
     /// Whether `owner` has the supply for another regiment of `unit`.
     pub fn room_for(&self, owner: PlayerId, unit: UnitId) -> bool {
-        let Some(c) = &self.conquest else {
-            return false;
-        };
-        let need = u32::from(c.unit(unit).supply);
-        c.supply_used(&self.regiments, owner) + need <= c.structures.supply_cap(owner)
+        (self.conquest.as_ref())
+            .is_some_and(|c| c.has_supply(&self.regiments, owner, c.unit(unit).supply.into()))
     }
 
     /// Put `soldiers` of `owner`'s `unit` of `rank` on the field at `at`.

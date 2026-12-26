@@ -736,6 +736,7 @@ impl crate::World {
             | Command::Rumour { .. }
             | Command::BuyItem { .. }
             | Command::Rob { .. }
+            | Command::KeepGrain
             | Command::HireCompany { .. }
             | Command::Outbid { .. } => false,
             Command::Build {

@@ -106,6 +106,7 @@ mod tests {
             open,
             held: held.then_some((0, 0)),
             pace,
+            hold: gc_sim::HEART_HOLD_TICKS,
         }
     }
 

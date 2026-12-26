@@ -271,6 +271,9 @@ mod person_hud;
 mod person_ranged;
 mod picking;
 mod plates;
+mod plea_ui;
+#[cfg(test)]
+mod pleas_golden;
 mod post_game;
 mod power_edge;
 #[cfg(test)]
@@ -328,6 +331,7 @@ mod moat_scene;
 mod models;
 mod motion;
 mod moves;
+mod omens;
 mod online;
 #[cfg(test)]
 mod possessed_golden;
@@ -398,7 +402,6 @@ use std::time::{Duration, Instant};
 use gc_ai::Minds;
 use gc_audio::VoiceLine;
 use gc_match::battle::{Battle, Party};
-use gc_net::Lan;
 use gc_platform::logln;
 use gc_platform::tagged_alloc::{self, Tag, TaggedAlloc};
 use gc_render::{BoxInstance, FrameParams, Renderer, SoldierInstance, UiQuad};
@@ -1173,7 +1176,8 @@ struct Running {
     /// What the Grubfolk have asked of the viewer, and the news they pass
     /// on.
     folk: folk::scene::Word,
-    /// The lost caravan whose Rob button is open.
+    /// The lost caravan, or the hamlet's grain, whose Rob or Keep button is
+    /// open.
     rob: Option<site_ui::RobOpen>,
     /// The mercenary company whose card is open.
     company: Option<company_ui::CompanyOpen>,
@@ -1202,6 +1206,9 @@ struct Running {
     /// When the next frame may start under Settings' frame cap (see
     /// [`Running::next_frame_due`]); `None` when uncapped.
     frame_due: Option<Instant>,
+    /// When the match was last looked at: the end of the last frame, or
+    /// [`Running::play_unseen`].
+    played_at: Instant,
     /// Whether the window was last made fullscreen (it opens windowed).
     fullscreen: bool,
     /// When the screen's refresh rate was last asked for, and the rate
@@ -1299,7 +1306,7 @@ struct Running {
     capacities: Capacities,
     /// Menus: the screens, the immediate-mode UI they draw with, and the
     /// mouse and keys collected since the last frame.
-    menu: Menu<Lan>,
+    menu: Menu<gc_net::Shared>,
     /// Looks for a newer build and installs it (the main menu's Update).
     updater: updater::Updater,
     ui: Ui,
@@ -1789,7 +1796,16 @@ impl Running {
                 && self.renderer.gpu_frames() >= resolution::WINDOW_FRAMES
                 && let Some(times) = self.renderer.gpu_times()
             {
-                self.governor.update(times.total, budget, preset);
+                let before = self.governor.level();
+                let level = self.governor.update(times.total, budget, preset);
+                if level != before {
+                    logln!(
+                        "grubcraft: {} of the looks eased off ({} before): the GPU takes {:.1} ms a frame, and has {budget:.1}",
+                        level,
+                        before,
+                        times.total
+                    );
+                }
                 self.renderer.reset_gpu_times();
             }
             return;
@@ -1931,6 +1947,9 @@ impl Running {
         }
         let dt = gap.min(Duration::from_millis(250));
         self.last_frame = now;
+        if let Some(sounds) = &mut self.sounds {
+            sounds.tick_clock(gap);
+        }
         // The screen's refresh rate, asked of the OS once a second (it is a
         // display mode query on a Mac), for the frame cap and the budget.
         if self
@@ -2049,6 +2068,7 @@ impl Running {
             self.push_building_models();
             self.push_landmarks();
             self.push_graves();
+            self.push_sprung();
             self.push_crows();
             self.push_creatures();
         }
@@ -2071,6 +2091,7 @@ impl Running {
             self.push_hamlet_marks();
             self.push_last_seen();
             self.push_site_marks();
+            self.push_plea_mark();
             self.push_titan_marks();
             self.push_standard_marks();
             self.push_siege_marks();
@@ -3072,6 +3093,7 @@ impl Running {
         );
         if live && !viewing && !self.commander {
             self.tend_spills(dt.as_secs_f32() * fx_speed, &cull);
+            self.tend_beacons(dt.as_secs_f32() * fx_speed, &cull);
         }
         // Blows behind the menu, in Commander View (where the soldiers are
         // blocks) and under the unit viewer show nothing, and don't pile up.
@@ -3098,6 +3120,11 @@ impl Running {
             |p| heightmap.height_at(p.x, p.y),
             |tile| scenery.occupied_at(tile),
         );
+        for (at, down) in self.ambient.felling.drain_heard() {
+            if let Some(sounds) = &mut self.sounds {
+                sounds.felled(at, down);
+            }
+        }
         let (view_focus, view_distance) = self.view_focus();
         let mut sky = atmosphere::SkyView::of(&self.world);
         if self.opening.is_some() {
@@ -3787,6 +3814,7 @@ impl Running {
         if outcome == gc_render::FrameOutcome::Skipped {
             self.resume_at = Some(Instant::now() + SKIPPED_FRAME_PAUSE);
         } else {
+            self.updater.drew();
             self.choose_resolution();
             self.tell_graphics_status();
         }
@@ -3909,10 +3937,12 @@ fn main() {
         gc_platform::diag::init(&dir);
     }
     gc_platform::diag::set_context("build", online::version());
+    if opts.update {
+        std::process::exit(updater::update_from_command_line());
+    }
     if let Some(zip) = &opts.apply_update {
         std::process::exit(updater::apply_from_command_line(zip));
     }
-    updater::clean_up_after_update();
     profile::start();
     let event_loop = match EventLoop::new() {
         Ok(el) => el,

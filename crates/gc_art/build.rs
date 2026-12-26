@@ -16,6 +16,7 @@ fn main() {
         "scenery-ultra.pak",
         "scenery.pak",
         "audio/sounds.gcsnd",
+        "audio/recorded.gcsnd",
         "portraits.png",
     ] {
         println!("cargo:rerun-if-changed={}", assets.join(pack).display());

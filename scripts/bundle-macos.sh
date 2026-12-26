@@ -12,13 +12,16 @@ VERSION=$(cargo metadata --no-deps --format-version 1 \
 export MACOSX_DEPLOYMENT_TARGET=12.0
 # Look for the art files in the bundle only (crates/gc_art/src/files.rs).
 export GRUBCRAFT_BUNDLED=1
-# The zip players download updates itself from the "latest" release
-# (gc_game/src/updater.rs); development builds never do. A versioned
-# release (a v* tag) stays on its version, so friends keep matching builds.
-case "${GITHUB_REF:-}" in
-  refs/tags/*) export GRUBCRAFT_UPDATES= ;;
-  *) export GRUBCRAFT_UPDATES=latest ;;
-esac
+# The zip players download updates itself (gc_game/src/updater.rs): a
+# published version (a v* tag) to the next one, any other build to the newest
+# build of main. Development builds never do. The update rehearsal sets its
+# own.
+if [ -z "${GRUBCRAFT_UPDATES:-}" ]; then
+  case "${GITHUB_REF:-}" in
+    refs/tags/*) export GRUBCRAFT_UPDATES=versions ;;
+    *) export GRUBCRAFT_UPDATES=latest ;;
+  esac
+fi
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
   cargo build --release -p gc_game --target "$target"
 done

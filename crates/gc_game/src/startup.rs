@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use gc_ai::Minds;
 use gc_map::Map;
 use gc_match::{battle, terrain_view};
-use gc_net::Lan;
+use gc_net::{Lan, Shared};
 use gc_platform::tagged_alloc::Tag;
 use gc_platform::{logln, tagged_alloc};
 use gc_render::Renderer;
@@ -365,7 +365,12 @@ impl App {
             map_hash: battle_map_hash,
         });
         let updater = updater::Updater::new(settings.check_for_updates, &art_faults);
-        let mut menu = Menu::new(lan, settings, settings_path, &online::version());
+        let mut menu = Menu::new(
+            Shared::new(lan),
+            settings,
+            settings_path,
+            &online::version(),
+        );
         menu.set_roster(roster);
         // (Only a seed asked for: the lobby otherwise keeps the last one.)
         if opts.seed != gc_ui::lobby::DEFAULT_MAP_SEED {
@@ -594,6 +599,7 @@ impl App {
             hidden_check: None,
             resume_at: None,
             frame_due: None,
+            played_at: Instant::now(),
             refresh: None,
             fullscreen: false,
             seed: opts.seed,

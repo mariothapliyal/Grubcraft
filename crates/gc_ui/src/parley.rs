@@ -43,6 +43,8 @@ pub struct ParleyPanel {
     pub reasons: Vec<String>,
     /// The market lines (what a lot of Marrow costs, and what it pays).
     pub quotes: Vec<String>,
+    /// What they ask of you now, and how long is left.
+    pub asks: Option<String>,
     /// A warning in red over everything else (the attack confirmation).
     pub warning: Option<String>,
     /// Who is talking to you, in the market's place.
@@ -158,6 +160,12 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
     let two = inner.w >= 420;
     let left_w = if two { inner.w * 11 / 20 } else { inner.w };
     let top = y;
+    // What they ask stands a while, so it covers nothing: with two columns
+    // it takes the foot of the left one, else the foot of the panel.
+    let asks = (p.asks.as_ref())
+        .filter(|_| p.warning.is_none())
+        .map(|a| foot(inner, left_w, a));
+    let floor = asks.as_ref().map_or(inner.bottom(), |(band, _)| band.y);
     draw.text(inner.x, y, 1, ink_muted(), "Counts you");
     let [r8, g8, b8] = p.stance_color;
     draw.text_bold(inner.x + BAR_AT, y, 1, [r8, g8, b8, 255], &p.stance);
@@ -168,6 +176,9 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
     labelled_bar(draw, (inner.x, y, bar_w), "Trust", (0, 100), p.trust);
     y += line;
     for reason in p.reasons.iter().take(2) {
+        if y + LINE_H > floor {
+            break;
+        }
         draw.text(inner.x, y, 1, theme::INK, &fit(reason, 1, left_w.max(80)));
         y += line;
     }
@@ -188,7 +199,7 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
         }
     } else {
         for q in p.quotes.iter().take(2) {
-            if y + LINE_H > inner.bottom() {
+            if y + LINE_H > floor {
                 break;
             }
             draw.text(inner.x, y, 1, theme::INK, &fit(q, 1, left_w.max(80)));
@@ -196,15 +207,31 @@ pub fn draw(draw: &mut DrawList, r: Rect, p: &ParleyPanel) {
         }
     }
     if let Some(w) = &p.warning {
-        let lines = wrap(w, 1, inner.w.max(80));
-        let h = lines.len() as i32 * line + 6;
-        let band = Rect::new(inner.x - 4, inner.bottom() - h, inner.w + 8, h);
-        draw.rect(band, raised());
-        draw.border(band, 1, theme::MADDER);
-        for (i, l) in lines.iter().enumerate() {
-            let at = band.y + 3 + i as i32 * line;
-            draw.text_bold(band.x + 4, at, 1, theme::MADDER_INK, l);
-        }
+        draw_foot(
+            draw,
+            &foot(inner, inner.w, w),
+            theme::MADDER,
+            theme::MADDER_INK,
+        );
+    } else if let Some(asks) = &asks {
+        draw_foot(draw, asks, theme::WOAD, theme::WOAD_INK);
+    }
+}
+
+/// The band at the foot of `inner`, `w` wide, that `text` takes, and its
+/// lines.
+fn foot(inner: Rect, w: i32, text: &str) -> (Rect, Vec<String>) {
+    let lines = wrap(text, 1, w.max(80));
+    let h = lines.len() as i32 * (LINE_H + 2) + 6;
+    (Rect::new(inner.x - 4, inner.bottom() - h, w + 8, h), lines)
+}
+
+fn draw_foot(draw: &mut DrawList, (band, lines): &(Rect, Vec<String>), edge: Color, ink: Color) {
+    draw.rect(*band, raised());
+    draw.border(*band, 1, edge);
+    for (i, l) in lines.iter().enumerate() {
+        let at = band.y + 3 + i as i32 * (LINE_H + 2);
+        draw.text_bold(band.x + 4, at, 1, ink, l);
     }
 }
 
@@ -245,5 +272,35 @@ mod tests {
         draw(&mut b, area, &p);
         let (a, b) = (a.quads.len(), b.quads.len());
         assert!(a > b && b > 0, "{a} {b}");
+    }
+
+    #[test]
+    fn what_a_hamlet_asks_covers_no_other_line() {
+        let ask = "Blue's men live off us. Come and drive them away. (2:00 left)";
+        // The tray's own size, and a narrow one.
+        for w in [540, 380] {
+            let p = ParleyPanel {
+                met: true,
+                reasons: vec!["You traded with us".into(), "You gave us a gift".into()],
+                quotes: (0..9).map(|n| format!("Quote {n}")).collect(),
+                asks: Some(ask.into()),
+                ..ParleyPanel::default()
+            };
+            let mut list = DrawList::default();
+            draw(&mut list, Rect::new(0, 0, w, 166), &p);
+            let paper = raised();
+            let band = (list.quads.iter())
+                .position(|q| q.ch().is_none() && q.color == paper)
+                .expect("the band");
+            let b = list.quads[band];
+            let inside =
+                |at: [u16; 2]| (0..2).all(|i| b.pos[i] <= at[i] && at[i] < b.pos[i] + b.size[i]);
+            for q in list.quads[..band].iter().filter(|q| q.ch().is_some()) {
+                let middle = [q.pos[0] + q.size[0] / 2, q.pos[1] + q.size[1] / 2];
+                assert!(!inside(middle), "{w}: {:?} is under the band", q.ch());
+            }
+            // The liking and trust bars are never what gives way.
+            assert!(b.pos[1] > 80, "{w}: the band starts at {}", b.pos[1]);
+        }
     }
 }
