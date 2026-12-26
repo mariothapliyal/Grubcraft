@@ -33,18 +33,44 @@ jobs:
       - name: Every quality level, both ways, with pictures
         run: |
           mkdir -p shots; bad=0
+          # What each way takes for a pixel's footprint, as colours.
+          python3 - <<'PY'
+          import pathlib
+          text = pathlib.Path("crates/gc_render/src/shaders/world.wgsl").read_text()
+          sees = {
+              "signx": "step(vec3<f32>(0.0), dpx) * 0.4 + 0.05",
+              "signy": "step(vec3<f32>(0.0), dpy) * 0.4 + 0.05",
+              "sizex": "abs(dpx) * 5.0",
+              "sizey": "abs(dpy) * 5.0",
+              "place": "fract(WORLD) * 0.5 + 0.05",
+          }
+          for name, sees in sees.items():
+              out = text
+              for old, world in (("return light_ground(in.world, m, pixel);", "in.world"), ("return light_ground(world, m, pixel);", "world")):
+                  assert out.count(old) == 1, old
+                  out = out.replace(old, "return vec4<f32>(" + sees.replace("WORLD", world) + ", 1.0) + 0.0001 * light_ground(" + world + ", m, pixel);")
+              d = pathlib.Path("trials") / name
+              d.mkdir(parents=True)
+              (d / "world.wgsl").write_text(out)
+          PY
+          play() { # NAME ONCE [args]
+            n="$1"; once="$2"; shift 2
+            echo "=== $n"
+            GRUBCRAFT_SETTINGS="$RUNNER_TEMP/$n/settings.ron" GRUBCRAFT_NO_DIALOGS=1 \
+            GC_GROUND_ONCE=$once GC_FILM=1 GC_SHOT="40:shots/$n.png" \
+              target/release/grubcraft --no-audio --conquest four_teeth --seed 7 --players 4 \
+              --frames 42 --no-governor "$@" > "shots/$n.log" 2>&1 || { echo "exit $?"; bad=1; }
+            if grep -nE "PANIC|panicked|GPU error|GPU device lost|art files? off|models off|Ultra .* off" "shots/$n.log"; then bad=1; fi
+          }
+          play first 1 --quality battery
           for once in 1 0; do
-            for q in ultra high standard battery; do
-              n="$q-$once"
-              echo "=== $n"
-              GRUBCRAFT_SETTINGS="$RUNNER_TEMP/$n/settings.ron" GRUBCRAFT_NO_DIALOGS=1 \
-              GC_GROUND_ONCE=$once GC_FILM=1 GC_SHOT="20+40:shots/$n.png" \
-                target/release/grubcraft --no-audio --conquest four_teeth --seed 7 --players 4 \
-                --frames 42 --quality $q --no-governor --gpu-times > "shots/$n.log" 2>&1 || { echo "exit $?"; bad=1; }
-              if grep -nE "PANIC|panicked|GPU error|GPU device lost|art files? off|models off|Ultra .* off" "shots/$n.log"; then bad=1; fi
-              grep -E "gpu times|^GPU|ground's depth|  world  " "shots/$n.log" || true
+            for q in ultra high balanced battery; do play "$q-$once" $once --quality $q; done
+            play "snow-$once" $once --quality ultra --weather snow --season winter
+            for t in trials/*; do
+              GC_SHADERS=$t play "$(basename $t)-$once" $once --quality high --weather clear
             done
           done
+          play again-0 0 --quality ultra
           exit $bad
       - uses: actions/upload-artifact@v4
         if: always()
