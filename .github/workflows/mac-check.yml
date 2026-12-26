@@ -29,8 +29,12 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       - run: |
           mkdir -p out
-          GRUBCRAFT_NO_DIALOGS=1 python3 -u scripts/shader-trials.py target/release/grubcraft --frames 150 \
-            --conquest four_teeth --seed 7 --players 4 --quality ultra --world-scale 1 2>&1 | tee out/trials.txt
+          export GRUBCRAFT_NO_DIALOGS=1
+          SHOW="--conquest four_teeth --seed 7 --players 4 --quality ultra --world-scale 1"
+          TRIALS_SAY=1 python3 -u scripts/shader-trials.py target/release/grubcraft --frames 150 --only marks-off $SHOW 2>&1 | tee out/passes.txt
+          TRIALS_SAY=1 python3 -u scripts/shader-trials.py target/release/grubcraft --frames 150 --only marks-off $SHOW --draw none 2>&1 | tee out/passes-empty.txt
+          python3 -u scripts/shader-trials.py target/release/grubcraft --frames 150 --only composite-plain,glow-plain,sky-plain,smoothing-one-read,past-one-read,screen-plain $SHOW --draw none 2>&1 | tee out/empty.txt
+          python3 -u scripts/shader-trials.py target/release/grubcraft --frames 150 --only composite-plain,glow-plain,past-one-read,screen-plain,noise-worked-out $SHOW 2>&1 | tee out/full.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

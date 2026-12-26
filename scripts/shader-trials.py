@@ -92,6 +92,15 @@ TRIALS["bounce-off"] = [skip("world.wgsl", "fn ground_bounce(", "vec3<f32>(0.0)"
 TRIALS["shade-off"] = [skip("world.wgsl", "fn ground_shade(", "1.0")]
 TRIALS["factions-ground-off"] = [swap("world.wgsl", "if land.r > 0.05 && rock < 1.0 {", "if false {", 1)]
 TRIALS["marks-off"] = [swap("world.wgsl", "if g.marks.z > 0.0 && g.fx.x < 5.5 {", "if false {", 1)]
+PLAIN = "vec4<f32>(textureSampleLevel(src, src_sampler, in.uv, 0.0).rgb, 1.0)"
+TRIALS |= {
+    "composite-plain": [skip("post.wgsl", "fn fs_composite(in", PLAIN)],
+    "glow-plain": [skip("post.wgsl", f"fn {f}(in", PLAIN) for f in
+                   ("fs_bloom_prefilter_hq", "fs_bloom_down", "fs_bloom_up_hq")],
+    "sky-plain": [skip("world.wgsl", "fn fs_sky(in", "vec4<f32>(0.3, 0.4, 0.5, 1.0)")],
+    "past-one-read": [skip("temporal.wgsl", "fn past_at(", "textureSampleLevel(past, past_sampler, uv, 0.0) * 0.5")],
+}
+TRIALS["screen-plain"] = [f for k in ("composite-plain", "glow-plain", "sky-plain", "smoothing-one-read") for f in TRIALS[k]]
 TRIALS["all-flat"] = [f for k in ("ground-flat", "models-flat", "plants-unlit", "blades-flat", "water-flat") for f in TRIALS[k]]
 
 # Trials of flags or the environment in place of shaders.
@@ -150,6 +159,8 @@ def median(game, frames, args, env, out):
     if run.returncode != 0 or not found or wrong:
         print(wrong[0] if wrong else said[-600:])
         return None
+    if os.environ.get("TRIALS_SAY"):
+        print(said[said.rfind("  frame ") - 2500:][:4000], flush=True)
     return float(found[1])
 
 
