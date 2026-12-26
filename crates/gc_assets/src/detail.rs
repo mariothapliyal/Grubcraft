@@ -18,13 +18,11 @@
 //! A model's vertices say which class they wear and how finely it repeats
 //! (see [`DetailTag`]), so a model costs no extra texture of its own.
 //!
-//! The Ultra pack (`assets/detail-ultra.pak`, schema 2) holds the same
+//! The Ultra pack (`assets/detail-ultra.pak`, schema 3) holds the same
 //! classes at 512 px, and says so in a table of its own ([`Shape`]) rather
 //! than leaving the side and the layers a class has to constants: it also
-//! carries a few numbers for each class ([`ClassParams`]) and, per soldier
-//! material, a map of which class each texel of the atlas wears
-//! ([`Detail::unit_classes`]), which gives units the detail their vertices
-//! do not name. The Standard pack stays schema 1.
+//! carries a few numbers for each class ([`ClassParams`]). A pack
+//! of the fixed shape stays schema 1.
 
 use alloc::vec::Vec;
 
@@ -35,15 +33,12 @@ use crate::{Pack, TableError, read_table};
 /// Bumped whenever the layout or meaning of the table changes.
 pub const DETAIL_SCHEMA: u32 = 1;
 /// The Ultra pack's: the side and layers per class come from [`SHAPE_PATH`].
-pub const ULTRA_SCHEMA: u32 = 2;
+pub const ULTRA_SCHEMA: u32 = 3;
 pub const TEXTURES_PATH: &str = "detail/textures";
-/// Schema 2: one [`Shape`].
+/// The Ultra pack: one [`Shape`].
 pub const SHAPE_PATH: &str = "detail/shape";
-/// Schema 2: a [`ClassParams`] for each class, in class order.
+/// The Ultra pack: a [`ClassParams`] for each class, in class order.
 pub const PARAMS_PATH: &str = "detail/params";
-/// Schema 2: `unit_maps` maps of `unit_side` squared bytes, one a material of
-/// the soldier pack.
-pub const UNITS_PATH: &str = "detail/units";
 
 /// Side of a detail layer, in texels.
 pub const DETAIL_SIZE: u32 = 256;
@@ -53,8 +48,6 @@ pub const DETAIL_MIPS: u32 = mips_of(DETAIL_SIZE);
 pub const BLOCKS_PER_LAYER: usize = blocks_per_layer(DETAIL_SIZE);
 /// Side of a layer of the Ultra pack, in texels.
 pub const ULTRA_SIZE: u32 = 512;
-/// Side of a soldier material's class map, in texels.
-pub const UNIT_SIZE: u32 = 256;
 
 /// Mip levels of a layer `side` texels square, down to a single block.
 pub const fn mips_of(side: u32) -> u32 {
@@ -216,8 +209,8 @@ pub enum DetailError {
     Table(TableError),
     /// The texture table is not [`CLASSES`] whole classes.
     BadTextures,
-    /// A schema 2 pack whose shape, parameters or class maps disagree with
-    /// each other or with what the game can use.
+    /// An Ultra pack whose shape or parameters disagree with each other or
+    /// with what the game can use.
     BadShape,
 }
 
@@ -227,14 +220,14 @@ impl core::fmt::Display for DetailError {
             DetailError::Missing => write!(f, "detail pack has no {TEXTURES_PATH}"),
             DetailError::Table(e) => write!(f, "{TEXTURES_PATH}: {e}"),
             DetailError::BadTextures => write!(f, "detail pack is not {CLASSES} whole classes"),
-            DetailError::BadShape => write!(f, "detail pack's shape, parameters and maps disagree"),
+            DetailError::BadShape => write!(f, "detail pack's shape and parameters disagree"),
         }
     }
 }
 
 impl core::error::Error for DetailError {}
 
-/// What a schema 2 pack says about its own layout.
+/// What an Ultra pack says about its own layout.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Shape {
@@ -243,11 +236,6 @@ pub struct Shape {
     /// Layers a class has (the shader reads two: albedo and relief).
     pub layers_per_class: u32,
     pub classes: u32,
-    /// Class maps, one a soldier material from the first.
-    pub unit_maps: u32,
-    /// Side of a class map, in texels.
-    pub unit_side: u32,
-    pub reserved: [u32; 3],
 }
 
 /// What the Ultra shader needs to know of a class beyond its texels. All of
@@ -270,10 +258,6 @@ pub struct ClassParams {
     pub vary: f32,
     /// How much of the relief's tilt a face takes.
     pub normal: f32,
-    /// Repeats across a soldier's atlas for a unit wearing the class by its
-    /// class map (0 when units never wear it).
-    pub unit_tiles: f32,
-    pub reserved: f32,
 }
 
 /// The detail textures of a pack, borrowed in place.
@@ -288,11 +272,6 @@ pub struct Detail<'a> {
     pub layers_per_class: usize,
     /// A [`ClassParams`] for each class; empty in a schema 1 pack.
     pub params: &'a [ClassParams],
-    /// The class of each texel of each soldier material's atlas, in the low
-    /// four bits (0 is none) and in the high four how strongly it applies
-    /// (15 is fully); empty in a schema 1 pack.
-    pub unit_classes: &'a [u8],
-    pub unit_side: u32,
 }
 
 impl<'a> Detail<'a> {
@@ -309,8 +288,6 @@ impl<'a> Detail<'a> {
                 side: DETAIL_SIZE,
                 layers_per_class: LAYERS_PER_CLASS,
                 params: &[],
-                unit_classes: &[],
-                unit_side: 0,
             });
         };
         let shape: &[Shape] = read_table(ULTRA_SCHEMA, shape.bytes).map_err(DetailError::Table)?;
@@ -322,16 +299,8 @@ impl<'a> Detail<'a> {
         let params_entry = pack.get_path(PARAMS_PATH).ok_or(DetailError::Missing)?;
         let params: &[ClassParams] =
             read_table(ULTRA_SCHEMA, params_entry.bytes).map_err(DetailError::Table)?;
-        let units_entry = pack.get_path(UNITS_PATH).ok_or(DetailError::Missing)?;
-        let unit_classes: &[u8] =
-            read_table(ULTRA_SCHEMA, units_entry.bytes).map_err(DetailError::Table)?;
         let side_ok = shape.side.is_power_of_two() && shape.side >= BLOCK_SIDE;
-        let unit_ok = shape.unit_maps == 0
-            || (shape.unit_side.is_power_of_two()
-                && unit_classes.len()
-                    == shape.unit_maps as usize * (shape.unit_side as usize).pow(2));
         if !side_ok
-            || !unit_ok
             || shape.classes as usize != CLASSES
             || shape.layers_per_class < LAYERS_PER_CLASS as u32
             || params.len() != CLASSES
@@ -347,12 +316,6 @@ impl<'a> Detail<'a> {
             side: shape.side,
             layers_per_class: shape.layers_per_class as usize,
             params,
-            unit_classes: if shape.unit_maps == 0 {
-                &[]
-            } else {
-                unit_classes
-            },
-            unit_side: shape.unit_side,
         })
     }
 
@@ -365,32 +328,21 @@ impl<'a> Detail<'a> {
     pub fn layers(&self) -> usize {
         CLASSES * self.layers_per_class
     }
-
-    /// Soldier materials that have a class map.
-    pub fn unit_maps(&self) -> usize {
-        if self.unit_side == 0 {
-            0
-        } else {
-            self.unit_classes.len() / (self.unit_side as usize).pow(2)
-        }
-    }
 }
 
-/// What a schema 2 pack holds besides its textures.
+/// What an Ultra pack holds besides its textures.
 #[derive(Default)]
 pub struct UltraTables {
     pub side: u32,
     pub layers_per_class: u32,
     pub params: Vec<ClassParams>,
-    pub unit_side: u32,
-    pub unit_classes: Vec<u8>,
 }
 
 /// The blocks of a detail pack, for writing one.
 #[derive(Default)]
 pub struct DetailTables {
     pub textures: Vec<Block>,
-    /// Present for the Ultra pack (schema 2).
+    /// Present for the Ultra pack.
     pub ultra: Option<UltraTables>,
 }
 
@@ -404,18 +356,10 @@ impl DetailTables {
             );
             return;
         };
-        let unit_maps = if u.unit_side == 0 {
-            0
-        } else {
-            u.unit_classes.len() / (u.unit_side as usize).pow(2)
-        };
         let shape = Shape {
             side: u.side,
             layers_per_class: u.layers_per_class,
             classes: CLASSES as u32,
-            unit_maps: unit_maps as u32,
-            unit_side: u.unit_side,
-            reserved: [0; 3],
         };
         pack.add(
             TEXTURES_PATH,
@@ -431,11 +375,6 @@ impl DetailTables {
             PARAMS_PATH,
             crate::Kind::Table,
             &crate::table_bytes(ULTRA_SCHEMA, &u.params),
-        );
-        pack.add(
-            UNITS_PATH,
-            crate::Kind::Table,
-            &crate::table_bytes(ULTRA_SCHEMA, &u.unit_classes),
         );
     }
 }
@@ -497,13 +436,14 @@ mod tests {
         assert!(!tag.is_none());
     }
 
-    fn read(tables: &DetailTables) -> Result<usize, DetailError> {
+    /// The side and layers of the pack `tables` make.
+    fn read(tables: &DetailTables) -> Result<(u32, usize), DetailError> {
         let mut w = PackWriter::new();
         tables.write(&mut w);
         let bytes = w.finish();
         let store = aligned_copy(&bytes);
         let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-        Detail::from_pack(&Pack::parse(view).unwrap()).map(|d| d.textures.len())
+        Detail::from_pack(&Pack::parse(view).unwrap()).map(|d| (d.side, d.layers()))
     }
 
     #[test]
@@ -512,7 +452,7 @@ mod tests {
             textures: alloc::vec![[3; 16]; LAYERS * BLOCKS_PER_LAYER],
             ..Default::default()
         };
-        assert_eq!(read(&whole), Ok(LAYERS * BLOCKS_PER_LAYER));
+        assert_eq!(read(&whole), Ok((DETAIL_SIZE, LAYERS)));
         let short = DetailTables {
             textures: alloc::vec![[3; 16]; BLOCKS_PER_LAYER],
             ..Default::default()
@@ -520,58 +460,43 @@ mod tests {
         assert_eq!(read(&short), Err(DetailError::BadTextures));
     }
 
-    fn ultra(side: u32, lpc: u32, maps: usize, unit_side: u32) -> DetailTables {
+    fn ultra(side: u32, lpc: u32) -> DetailTables {
         DetailTables {
             textures: alloc::vec![[5; 16]; CLASSES * lpc as usize * blocks_per_layer(side)],
             ultra: Some(UltraTables {
                 side,
                 layers_per_class: lpc,
                 params: alloc::vec![ClassParams::default(); CLASSES],
-                unit_side,
-                unit_classes: alloc::vec![0x2f; maps * (unit_side as usize).pow(2)],
             }),
         }
     }
 
-    fn read_whole(tables: &DetailTables) -> Result<(u32, usize, usize), DetailError> {
-        let mut w = PackWriter::new();
-        tables.write(&mut w);
-        let bytes = w.finish();
-        let store = aligned_copy(&bytes);
-        let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-        Detail::from_pack(&Pack::parse(view).unwrap()).map(|d| (d.side, d.layers(), d.unit_maps()))
-    }
-
     #[test]
-    fn a_schema_2_pack_says_its_own_side_and_layers() {
-        assert_eq!(read_whole(&ultra(512, 2, 3, 16)), Ok((512, 30, 3)));
-        assert_eq!(read_whole(&ultra(64, 3, 0, 0)), Ok((64, 45, 0)));
-        // The Standard pack reads as before.
+    fn an_ultra_pack_says_its_own_side_and_layers() {
+        assert_eq!(read(&ultra(512, 2)), Ok((512, 30)));
+        assert_eq!(read(&ultra(64, 3)), Ok((64, 45)));
+        // A pack of the fixed shape reads as before.
         let standard = DetailTables {
             textures: alloc::vec![[3; 16]; LAYERS * BLOCKS_PER_LAYER],
             ..Default::default()
         };
-        assert_eq!(read_whole(&standard), Ok((DETAIL_SIZE, LAYERS, 0)));
+        assert_eq!(read(&standard), Ok((DETAIL_SIZE, LAYERS)));
     }
 
     #[test]
-    fn a_schema_2_pack_that_disagrees_with_itself_is_refused() {
+    fn an_ultra_pack_that_disagrees_with_itself_is_refused() {
         // Too few blocks for the side it claims.
-        let mut t = ultra(512, 2, 1, 16);
+        let mut t = ultra(512, 2);
         t.textures.truncate(t.textures.len() - 1);
-        assert_eq!(read_whole(&t), Err(DetailError::BadTextures));
+        assert_eq!(read(&t), Err(DetailError::BadTextures));
         // A side that is not a power of two.
-        let mut t = ultra(512, 2, 0, 0);
+        let mut t = ultra(512, 2);
         t.ultra.as_mut().unwrap().side = 500;
-        assert_eq!(read_whole(&t), Err(DetailError::BadShape));
-        // Class maps that are not whole maps.
-        let mut t = ultra(64, 2, 2, 16);
-        t.ultra.as_mut().unwrap().unit_classes.pop();
-        assert_eq!(read_whole(&t), Err(DetailError::BadShape));
+        assert_eq!(read(&t), Err(DetailError::BadShape));
         // Fewer layers than a class's albedo and relief.
-        let mut t = ultra(64, 2, 0, 0);
+        let mut t = ultra(64, 2);
         t.ultra.as_mut().unwrap().layers_per_class = 1;
         t.textures.truncate(CLASSES * blocks_per_layer(64));
-        assert_eq!(read_whole(&t), Err(DetailError::BadShape));
+        assert_eq!(read(&t), Err(DetailError::BadShape));
     }
 }

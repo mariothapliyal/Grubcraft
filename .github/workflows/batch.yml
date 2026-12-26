@@ -4,7 +4,7 @@ name: Batch checks
 # request (project rule, 2026-11-01): the balance runs, the full map sweeps
 # and screenshots of a real match against the computer. Pull requests keep the fast checks, the
 # golden replays and the stress scenarios and Conquest soak, which take
-# seconds (ci.yml), and run scripts/pre-pr-check.sh before pushing.
+# seconds (ci.yml), and run scripts/pre-pr-check.sh --quick before pushing.
 #
 # It runs every six hours when main has moved since the last batch run
 # (passed or not, so a failure is not re-run all weekend), and by hand from the Actions tab (Run workflow) after a batch of

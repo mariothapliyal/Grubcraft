@@ -126,9 +126,8 @@ impl App {
         })?;
         let loaded = spawn_named(Tag::Assets, "art", models::load_all)?;
 
-        // The Graphics preset the game starts at picks which of the world
-        // shader's two texts its pipelines are made from first (the other is
-        // made only if the tier ever needs it).
+        // The Graphics preset the game starts at says how large the textures
+        // are kept, and whether Ultra's go to the GPU at once.
         let settings = gc_ui::settings::settings_path()
             .as_deref()
             .map_or_else(Settings::default, Settings::load);
@@ -178,8 +177,7 @@ impl App {
                     .map_err(|e| logln!("grubcraft: Ultra detail off: {e}"))
                     .ok(),
             );
-            let tier = quality.tier;
-            if let Err(e) = models::set_effect_sheets(&mut renderer, tier, &mut apart_faults) {
+            if let Err(e) = models::set_effect_sheets(&mut renderer, &mut apart_faults) {
                 logln!("grubcraft: effect sheets off: {e}");
             }
             renderer.set_quality(&quality);

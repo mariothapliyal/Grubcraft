@@ -35,8 +35,7 @@ pub mod surface_kind {
     pub const STONE: u32 = 4;
     /// Rocks with moss on their tops.
     pub const MOSSY_STONE: u32 = 5;
-    /// Added to one of the others: light comes through it (in the realistic
-    /// look).
+    /// Added to one of the others: light comes through it.
     pub const WICKER: u32 = 1 << 31;
     /// Fences woven of rods.
     pub const WICKERWORK: u32 = BROADLEAF | WICKER;
@@ -94,26 +93,18 @@ pub struct SceneryBatch {
 }
 
 /// World shader: the shared part (`Globals`, terrain height, lighting, fog of
-/// war) followed by the scenery entry points, on the Standard world shader
-/// (`high` false) or on the High and Ultra one.
-pub(crate) fn shader_source_for(high: bool) -> String {
-    format!(
-        "{}\n{}",
-        crate::rock::world_source_for(high),
-        own_source(high)
-    )
+/// war) followed by the scenery entry points.
+pub(crate) fn shader_source() -> String {
+    format!("{}\n{}", crate::rock::world_source(), own_source())
 }
 
 /// The scenery's own part of it, which the plants' shader has too.
-pub(crate) fn own_source(high: bool) -> String {
+pub(crate) fn own_source() -> String {
     format!(
         "const SWAY_MAX: f32 = {:?};\nconst POSITION_SCALE: f32 = {:?};\n{}",
         SWAY_MAX,
         POSITION_SCALE,
-        crate::variant::select(
-            &crate::real::text("scenery.wgsl", include_str!("shaders/scenery.wgsl")),
-            high
-        )
+        crate::real::text("scenery.wgsl", include_str!("shaders/scenery.wgsl"))
     )
 }
 
@@ -299,11 +290,11 @@ pub(crate) struct SceneryGpu {
     still: Vec<u8>,
     still_next: Vec<u8>,
     still_version: u64,
-    /// The realistic look's own models, numbered after `models`' (plants.rs).
+    /// The textured plants and rocks, numbered after `models`' (plants.rs).
     plants: Option<crate::plants::Plants>,
 }
 
-/// A scenery pipeline made from `shader` (the Standard module or the Ultra
+/// A scenery pipeline made from `shader` (the plain module or the Ultra
 /// one): the entry `vs` and the target's fragment.
 fn make_pipeline(
     device: &wgpu::Device,
@@ -377,9 +368,8 @@ pub(crate) fn make(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     hdr: crate::Hdr,
-    high: bool,
 ) -> SceneryGpu {
-    let source = shader_source_for(high);
+    let source = shader_source();
     let shader = crate::shader::module(device, "scenery.wgsl", source);
     let pipeline =
         |label, vs, target: Target<'_>| make_pipeline(device, layout, &shader, label, vs, target);
@@ -845,7 +835,7 @@ mod tests {
 
     #[test]
     fn the_scenery_shader_has_its_entry_points() {
-        let source = shader_source_for(true);
+        let source = shader_source();
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         let names: Vec<&str> = module

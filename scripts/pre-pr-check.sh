@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# The Linux checks GitHub runs on a pull request, run here first, so a
-# failure costs minutes instead of a 30 to 45 minute CI round trip.
+# The checks to run here before a pull request, so the common failures cost
+# minutes instead of a CI round trip.
 #
-#   scripts/pre-pr-check.sh           everything a PR's Linux jobs check
-#   scripts/pre-pr-check.sh --quick   tests only the crates this branch changed
-#   STRESS=gate scripts/pre-pr-check.sh   runs that stress scenario only
-#                                         (with --quick, adds it to the run)
+#   scripts/pre-pr-check.sh --quick   the check before a PR and each push to one:
+#                                     tests only the crates this branch changed
+#   scripts/pre-pr-check.sh           everything a PR's Linux jobs check (slow;
+#                                     not needed before a PR, CI runs it)
+#   STRESS=gate scripts/pre-pr-check.sh --quick   adds that stress scenario
 #   BALANCE=1 scripts/pre-pr-check.sh     runs the balance tournament too
 #
-# Run it before opening a PR and before every push to one. It stops at the
-# first failure and prints the command to run again. What it leaves out, CI
-# still runs: the Mac and Windows test jobs, the app builds and smoke runs,
-# and the oldest-Rust build. The slow runs (balance runs, match screenshots)
-# run in batches, not per PR: see .github/workflows/batch.yml.
+# It stops at the first failure and prints the command to run again. What
+# --quick leaves out, CI runs on the pull request: the other crates' tests, the
+# stress scenarios, the Conquest soak and AI games, the benchmarks, the Windows
+# jobs, the Linux smoke run and the oldest-Rust build. The Mac jobs run once
+# the change is on main (.github/workflows/ci.yml). The slow runs (balance
+# runs, match screenshots) run in batches: see .github/workflows/batch.yml.
 #
 # It does not set RUSTFLAGS=-D warnings as CI does (that would rebuild
 # everything each time you switch back to a normal build); clippy gets
@@ -26,7 +28,7 @@ quick=false
 case "${1:-}" in
   --quick) quick=true ;;
   "") ;;
-  *) sed -n '2,12p' "$0"; exit 2 ;;
+  *) sed -n '2,10p' "$0"; exit 2 ;;
 esac
 
 start=$SECONDS
@@ -99,6 +101,13 @@ if $quick; then
           if [ -f "$toml" ] && ! grep -q '^\[workspace\]' "$toml"; then echo "$c"; fi
         done
       done || true)
+  # The game's data files have no crate of their own: add the ones whose tests
+  # read them (gc_bake: the rosters and tables; CI runs gc_game's).
+  extra=""
+  if grep -q '^data/' <<<"$changed"; then extra="gc_bake"; fi
+  if grep -q '^data/ai/' <<<"$changed"; then extra="$extra gc_ai"; fi
+  if grep -q '^data/maps/' <<<"$changed"; then extra="$extra gc_map"; fi
+  crates=$(printf '%s\n' $crates $extra | sed '/^$/d' | sort -u)
   if [ -n "$crates" ]; then
     step "Tests of the changed crates: $(echo $crates)"
     run cargo test $(printf -- '-p %s ' $crates)
@@ -112,14 +121,22 @@ else
   run cargo test -p gc_game --bins --features dev sandbox
 fi
 
-step "Determinism in release mode"
-run cargo test --release -p gc_sim --test determinism
-step "Golden replays"
-run cargo run -q --release -p gc_replay -- verify replays
-step "Golden replays through a twin (the match on its own thread)"
-run cargo test --release -p gc_match twin
-step "Maps are valid and fair"
-run cargo run -q --release -p gc_mapcheck -- check
+# Release builds of the rules take minutes in a fresh container, so --quick
+# leaves them out when the branch touches nothing they are built from (only
+# drawing, sound, the app, docs or CI). CI runs them on every PR.
+rules='^(crates/gc_(sim|fixed|map|match|replay|ai|data|assets|net|platform|type|ui)/|tools/gc_(mapcheck|bake)/|data/|replays/|assets/|Cargo\.|rust-toolchain)'
+if ! $quick || grep -qE "$rules" <<<"$changed"; then
+  step "Determinism in release mode"
+  run cargo test --release -p gc_sim --test determinism
+  step "Golden replays"
+  run cargo run -q --release -p gc_replay -- verify replays
+  step "Golden replays through a twin (the match on its own thread)"
+  run cargo test --release -p gc_match twin
+  step "Maps are valid and fair"
+  run cargo run -q --release -p gc_mapcheck -- check
+else
+  step "Golden replays and maps: skipped (nothing they use changed)"
+fi
 
 if [ -n "${STRESS:-}" ] || ! $quick; then
   step "Stress scenarios${STRESS:+: $STRESS}"
@@ -155,11 +172,11 @@ elif ! $quick && grep -qE -f <(grep -vE '^(#|\s*$)' scripts/balance-paths) <<<"$
   step "Balance tournament: skipped (report only for now; BALANCE=1 runs it, CI runs it on the PR)"
 fi
 
-if ! $quick; then
-  scripts/build-cache.sh save || echo "note: build cache not saved"
-fi
+# Quick runs save too, or nothing would after a Cargo.lock change. (It does
+# nothing when this key already has a cache.)
+scripts/build-cache.sh save || echo "note: build cache not saved"
 
 printf '\n\033[32mAll pre-PR checks passed\033[0m in %dm%02ds%s.\n' \
-  $(((SECONDS - start) / 60)) $(((SECONDS - start) % 60)) "$($quick && echo ' (quick: CI still tests every crate)')"
+  $(((SECONDS - start) / 60)) $(((SECONDS - start) % 60)) "$($quick && echo ' (quick: CI runs the rest)')"
 exit
 }

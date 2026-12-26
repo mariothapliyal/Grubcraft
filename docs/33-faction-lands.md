@@ -111,8 +111,7 @@ settled base, not the siege line. A building of theirs still going up breaks the
 earth 1.5 tiles round it. Only buildings the viewing
 side is shown count, as for the Brood.
 
-In the realistic look (what players see since the art files were released) these four painted grounds give way
-to textures: see docs/31, "The factions' ground". Everything else on this page,
+Where the ground's art pack is there, on every preset, these four painted grounds give way to textures: see docs/31, "The factions' ground". Everything else on this page,
 the grid and how the land spreads and fades, is the same there.
 
 ## Yards
@@ -146,8 +145,8 @@ and torches (Clans), glowcaps and ribs (Brood), headstones, bones and torches
 (Concord), crystals (Choir). A hash of the building or the tile picks them, so a
 base looks the same each time. Nothing stands on a slope, in water or against a
 wall, and they are for looks only: soldiers walk through them, so they are kept
-small and close to the walls. They are settled twice a second, near the camera,
-and only in the realistic look. The land clears wild plants, so what is planted
+small and close to the walls. They are settled twice a second, near the camera.
+The land clears wild plants, so what is planted
 here leans by a hair, and `plant_growth` in `plants.wgsl` leaves it standing.
 
 Hurdles stand on the ways between the Clans' fields, never in the crops, over a

@@ -121,9 +121,9 @@ impl Effects {
         self.glow(super::Glow {
             pos,
             color,
-            // The realistic look's lamps throw a pool of light on the ground.
-            radius: LAMP_REACH * if crate::real::on() { 2.3 } else { 1.0 },
-            strength: level.clamp(0.0, 1.0) * if crate::real::on() { 1.25 } else { 1.0 },
+            // Lamps throw a pool of light on the ground.
+            radius: LAMP_REACH * 2.3,
+            strength: level.clamp(0.0, 1.0) * 1.25,
             needs_dark: false,
             seed: None,
             placed: false,

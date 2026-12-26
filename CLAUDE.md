@@ -2,25 +2,25 @@
 
 ## Before a pull request
 
-- Run `scripts/pre-pr-check.sh` before opening a pull request and before every
-  push to one. It runs the Linux checks GitHub CI runs on a PR: formatting,
-  rules numbers, clippy, packs (when art or the bake tools changed), tests
-  (including the clearance check), golden replays, the map check, benchmark
-  budgets and instruction counts (`BALANCE=1` adds the 15-minute balance
-  tournament, which CI runs on PRs that change `scripts/balance-paths` files). In a fresh cloud container it first
-  unpacks the shared build cache (`scripts/build-cache.sh`, the compiled
-  third-party crates, about 30 s), so a first full run takes about 23
-  minutes instead of 29; later runs are faster still.
-- While iterating, use `scripts/pre-pr-check.sh --quick`, which tests only the
-  crates the branch changed. Run the full script before the final push.
-- Fix failures locally. Do not push to see whether CI finds them.
-- CI still runs what the script leaves out: the Mac and Windows test jobs, the
-  app builds and smoke runs, and the oldest Rust version in `Cargo.toml`.
+- Run `scripts/pre-pr-check.sh --quick` before opening a pull request and
+  before every push to one: formatting, rules numbers, clippy, packs (when art
+  or the bake tools changed), the tests of the crates the branch changed, and golden
+  replays and the map check when something they are built from changed. Do not run the full script first: GitHub CI runs
+  everything on the PR, and running it twice only costs time.
+- Fix failures locally. When CI finds one, fix it and re-run just that check
+  (`cargo test -p <crate> <name>`, or `STRESS=name` below) before pushing.
+- A PR's CI runs Linux and Windows only (except `update-rehearsal.yml`, on PRs
+  that change how updates work). The Mac test and app jobs run on main
+  after the merge (the `Latest` workflow). A release waits for no Mac tests. After
+  merging, check the first `Latest` run that holds your commit without sitting waiting for it (set a reminder): a
+  red Mac job holds back the "latest" build and is yours to fix first. For a
+  change to Mac-only code, run them on the branch first: the `Release` workflow
+  by hand (it publishes nothing).
 - Golden replays in `replays/` must stay green. A change that alters how
   battles play out re-blesses them in the same PR, as `replays/README.md`
   describes.
-- To run one stress scenario: `STRESS=name scripts/pre-pr-check.sh` (for
-  example `STRESS=gate`); CI runs the whole suite on every PR.
+- To run one stress scenario: `STRESS=name scripts/pre-pr-check.sh --quick`
+  (for example `STRESS=gate`); CI runs the whole suite on every PR.
 
 ## Batched checks
 

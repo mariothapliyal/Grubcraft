@@ -106,8 +106,7 @@ pub(crate) const MODEL_ATTRIBUTES: [wgpu::VertexAttribute; 5] = [
 ];
 
 /// The instance attributes the world pass reads: the flags (the highlight
-/// is the second byte), the team colour and, for the High and Ultra hem, the
-/// lift (the Standard text declares only what it uses).
+/// is the second byte), the team colour and, for the hem, the lift.
 pub(crate) const INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 3] = [
     wgpu::VertexAttribute {
         format: wgpu::VertexFormat::Unorm8x4,
@@ -287,13 +286,10 @@ pub(crate) struct Level {
     pub first: u32,
     pub len: u32,
     /// First index and index count of the mesh the world pass draws, and of
-    /// the one the shadow map does (no finer than `SHADOW_MIN_LOD`, but
-    /// level 1's where that level is a far mesh and this one is not).
+    /// the one the shadow map does (no finer than `SHADOW_MIN_LOD`).
     /// Indices count from the level's own first vertex.
     pub mesh: [u32; 2],
     pub shadow_mesh: [u32; 2],
-    /// The level's mesh is painted with a material, not in vertex colours.
-    pub textured: bool,
 }
 
 impl Level {
@@ -315,7 +311,7 @@ pub(crate) struct Levels {
 /// The levels of a model that use a vertex (bit `n`, level `n`), in the order
 /// its vertices lie in the buffer, so that nearly every level's own lie
 /// together. The levels nest: the coarser one's mesh is the finer one's
-/// shadow, except that a far mesh (alone in 4 or 8) has vertices of its own.
+/// shadow, except that a level alone in 4 or 8 has vertices of its own.
 const LAID_OUT: [u8; 15] = [1, 5, 9, 13, 3, 11, 7, 15, 14, 6, 12, 4, 2, 10, 8];
 
 /// A vertex's place in the buffer among those of its model: the levels it is
@@ -377,29 +373,12 @@ pub(crate) fn level_vertices(m: &Models<'_>) -> Levels {
         models: Vec::with_capacity(m.models.len()),
     };
     for r in m.models {
-        if r.replaced() {
-            out.models.push(Default::default());
-            continue;
-        }
         let mesh = |lod: usize| {
             let [first, count] = r.lods[lod];
             &m.indices[first as usize..(first + count) as usize]
         };
-        // A level is all of one kind, so its first vertex tells.
-        let kind = |lod: usize| {
-            let i = mesh(lod).first().copied().unwrap_or(0);
-            &m.vertices[(r.first_vertex + u32::from(i)) as usize]
-        };
-        let shadow_lods: [usize; LODS] = std::array::from_fn(|lod| {
-            let shadow = lod.clamp(SHADOW_MIN_LOD, LODS - 1);
-            // A close figure's shadow is not that of a far mesh in vertex
-            // colours: it casts level 1's, whose vertices are level 0's too.
-            if kind(shadow).is_coarse() && !kind(lod).is_coarse() {
-                1
-            } else {
-                shadow
-            }
-        });
+        let shadow_lods: [usize; LODS] =
+            std::array::from_fn(|lod| lod.clamp(SHADOW_MIN_LOD, LODS - 1));
         let mut used = vec![0u8; r.vertex_count as usize];
         for (lod, &shadow) in shadow_lods.iter().enumerate() {
             for &i in mesh(lod).iter().chain(mesh(shadow)) {
@@ -436,7 +415,6 @@ pub(crate) fn level_vertices(m: &Models<'_>) -> Levels {
                 shadow => add(shadow),
             };
             Level {
-                textured: kind(lod).material > 0,
                 first: base + first,
                 len,
                 mesh: main,
@@ -672,8 +650,8 @@ struct Positions {
 #[derive(Clone, Copy, Debug)]
 pub struct ModelInfo {
     pub levels: [Level; LODS],
-    /// Its family, which must be held for it to have any levels; None for one
-    /// that is never drawn.
+    /// Its family, which must be held for it to have any levels; one without
+    /// is never drawn.
     pub family: Option<u32>,
     /// Drawn with the textured pipeline and its family's maps.
     pub textured: bool,
@@ -1016,7 +994,7 @@ pub(crate) struct Parts<'a> {
     detail_sampler: &'a wgpu::Sampler,
 }
 
-/// The world pass's group: the Standard one (`detail` the 256 px pack), or the
+/// The world pass's group: High's (`detail` the 256 px pack), or the
 /// Ultra one (its pack and its sampler).
 pub(crate) fn draw_group(
     device: &wgpu::Device,
@@ -1100,9 +1078,7 @@ pub(crate) fn skin_group(
 }
 
 pub(crate) struct SoldiersGpu {
-    /// The pipelines' layout and the textured ones', for those made from the
-    /// other shader text (`other_pipelines`) and Ultra's.
-    layout: wgpu::PipelineLayout,
+    /// The textured pipelines' layout, for Ultra's.
     pub textured_layout: wgpu::PipelineLayout,
     /// The third group of the textured ones: a family's maps.
     maps_layout: wgpu::BindGroupLayout,
@@ -1253,16 +1229,6 @@ pub(crate) fn kept_vertex_buffers() -> [Option<wgpu::VertexBufferLayout<'static>
             attributes: &KEPT_SHADE,
         }),
     ]
-}
-
-/// The pipelines of the frame's soldiers from one of the world shader's
-/// texts: the models painted in vertex colours and the textured ones,
-/// skinned and kept.
-pub(crate) struct SoldierPipelines {
-    plain: wgpu::RenderPipeline,
-    textured: wgpu::RenderPipeline,
-    kept: wgpu::RenderPipeline,
-    kept_textured: wgpu::RenderPipeline,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1544,7 +1510,6 @@ pub(crate) fn make(
         mapped_at_creation: false,
     });
     SoldiersGpu {
-        layout,
         textured_layout,
         maps_layout,
         pipeline,
@@ -1586,43 +1551,6 @@ pub(crate) fn make(
 }
 
 impl SoldiersGpu {
-    /// The coloured and the textured soldiers' pipelines made from `shader`,
-    /// the world shader's other text (the ones in `self` are the first
-    /// tier's).
-    pub fn other_pipelines(
-        &self,
-        device: &wgpu::Device,
-        shader: &wgpu::ShaderModule,
-        hdr: crate::Hdr,
-    ) -> SoldierPipelines {
-        let (buffers, kept) = (vertex_buffers(), kept_vertex_buffers());
-        let make = |layout, label, vs, fs, cull_mode, buffers: &[_]| {
-            soldier_pipeline(
-                device,
-                layout,
-                shader,
-                label,
-                vs,
-                crate::Target::Color(hdr, fs),
-                cull_mode,
-                buffers,
-            )
-        };
-        let plain =
-            |label, vs, buffers: &[_]| make(&self.layout, label, vs, "fs_soldier", None, buffers);
-        let textured = |label, vs, buffers: &[_]| {
-            let back = Some(wgpu::Face::Back);
-            let fs = "fs_soldier_textured";
-            make(&self.textured_layout, label, vs, fs, back, buffers)
-        };
-        SoldierPipelines {
-            plain: plain("soldiers", "vs_soldier", &buffers),
-            textured: textured("textured soldiers", "vs_soldier_textured", &buffers),
-            kept: plain("kept soldiers", "vs_still", &kept),
-            kept_textured: textured("kept textured soldiers", "vs_still_textured", &kept),
-        }
-    }
-
     /// The Ultra world-pass group for the uploaded models, from the Ultra
     /// detail that is made.
     pub(crate) fn make_ultra_group(&mut self, device: &wgpu::Device) {
@@ -1808,7 +1736,7 @@ impl SoldiersGpu {
                 asked: load.asked,
                 level,
                 family: r.family,
-                textured: r.textured && level.textured,
+                textured: r.textured,
                 shadowless: r.shadowless,
                 on_screen: r.on_screen,
                 figure: r.figure,
@@ -1928,7 +1856,7 @@ impl SoldiersGpu {
                     level: r.levels[load.lod],
                     at,
                     family: r.family,
-                    textured: r.textured && r.levels[load.lod].textured,
+                    textured: r.textured,
                     on_screen: r.on_screen,
                     figure: r.figure,
                 });
@@ -2029,7 +1957,6 @@ impl SoldiersGpu {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         shadow: bool,
-        other: Option<&SoldierPipelines>,
         which: Which,
     ) -> (u32, u32, u64) {
         let (mut calls, mut drawn, mut tris) = (0, 0, 0);
@@ -2072,8 +1999,8 @@ impl SoldiersGpu {
                 pass.set_pipeline(match (kind, ultra) {
                     ((true, _), _) => &self.ghost_pipeline,
                     ((false, true), Some((u, _))) => &u.pipeline,
-                    ((false, true), None) => other.map_or(&self.textured_pipeline, |o| &o.textured),
-                    ((false, false), _) => other.map_or(&self.pipeline, |o| &o.plain),
+                    ((false, true), None) => &self.textured_pipeline,
+                    ((false, false), _) => &self.pipeline,
                 });
                 let detail = ultra.filter(|_| kind == (false, true));
                 pass.set_bind_group(1, detail.map_or(&models.bind_group, |(_, g)| g), &[]);
@@ -2121,10 +2048,8 @@ impl SoldiersGpu {
                     if textured_now != Some(textured) {
                         pass.set_pipeline(match (textured, ultra) {
                             (true, Some((u, _))) => &u.kept,
-                            (true, None) => {
-                                other.map_or(&self.kept_textured_pipeline, |o| &o.kept_textured)
-                            }
-                            (false, _) => other.map_or(&self.kept_pipeline, |o| &o.kept),
+                            (true, None) => &self.kept_textured_pipeline,
+                            (false, _) => &self.kept_pipeline,
                         });
                         let detail = ultra.filter(|_| textured);
                         pass.set_bind_group(1, detail.map_or(&models.bind_group, |(_, g)| g), &[]);
@@ -2611,7 +2536,7 @@ mod tests {
                 order.len()
             })
         };
-        // Level 3 a far mesh with vertices of its own: nothing is copied.
+        // Level 3 with vertices of its own: nothing is copied.
         assert_eq!(whole(&[1, 1, 3, 7, 2, 8, 8], 0b1111), Some(7));
         // Cut from the others, it cannot also lie beside its own.
         let nested = [1, 3, 7, 15, 2, 8];
@@ -2645,29 +2570,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_far_level_is_plain_and_the_levels_before_it_cast_level_1() {
-        let (mut records, mut vertices, mut indices) = strip();
-        vertices.iter_mut().for_each(|v| v.material = 1);
-        for (lod, i) in [(2, 6), (3, 7)] {
-            let mut far = ModelVertex::zeroed();
-            far.normal[3] = gc_assets::model::COARSE_MARK as i8;
-            vertices.push(far);
-            records[0].lods[lod] = [indices.len() as u32, 3];
-            indices.extend([i; 3]);
-        }
-        records[0].vertex_count = vertices.len() as u32;
-        let out = level_vertices(&models(&records, &vertices, &indices));
-        let levels = out.models[0];
-        assert_eq!(levels.map(|l| l.textured), [true, true, false, false]);
-        let [l0, l1, l2, l3] = levels;
-        assert_eq!(l0.shadow_mesh[1], records[0].lods[1][1]);
-        // Level 1's vertices are among level 0's, so its shadow poses no more.
-        assert_eq!((l0.len, l1.len), (6, 4));
-        assert_eq!(l1.shadow_mesh, l1.mesh);
-        assert_eq!([l2.shadow_mesh, l3.shadow_mesh], [l2.mesh, l3.mesh]);
     }
 
     #[test]

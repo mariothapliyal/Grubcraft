@@ -1,5 +1,5 @@
-//! The outline of what the Choir's fields of power cover, for the realistic
-//! look: fields that overlap are drawn as one, round the outside, so a player
+//! The outline of what the Choir's fields of power cover: fields
+//! that overlap are drawn as one, round the outside, so a player
 //! sees where there is power and not a tangle of rings.
 
 use gc_render::Sigil;

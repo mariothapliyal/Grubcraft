@@ -8,10 +8,9 @@
 
 use glam::Vec3;
 
-/// The lights Standard and High draw, and the most in one frame (Ultra's):
-/// `world.wgsl` holds `2 * BASE_LIGHTS` vectors in `Globals.lights`, and the
-/// High and Ultra text the rest in `Globals.lights_extra`, after everything
-/// else, where the Standard struct stops short of it.
+/// The lights High draws, and the most in one frame (Ultra's): `world.wgsl`
+/// holds `2 * BASE_LIGHTS` vectors in `Globals.lights`, and the rest in
+/// `Globals.lights_extra`, after everything else.
 pub const BASE_LIGHTS: usize = 24;
 pub const MAX_LIGHTS: usize = 40;
 

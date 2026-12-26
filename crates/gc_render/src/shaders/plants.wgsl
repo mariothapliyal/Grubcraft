@@ -178,7 +178,8 @@ fn vs_plant(v: PlantIn) -> PlantOut {
     if (v.kind >> 31u) != 0u {
         out.entry |= PLANT_WICKER;
     }
-    // The placing's tint is made for the painted look: half of it here.
+    // The placing's tint is made for the vertex-coloured scenery: half of it
+    // here.
     out.tint = mix(vec3<f32>(1.0), srgb_to_linear(v.tint.rgb) / srgb_to_linear(vec3<f32>(128.0 / 255.0)), 0.5);
     out.at = v.at;
     return out;

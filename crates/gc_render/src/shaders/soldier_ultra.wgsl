@@ -6,10 +6,10 @@
 // world.wgsl's `vs_soldier_textured`.
 //
 // The pack (`assets/detail-ultra.pak`) holds the fifteen classes at 512 px, in
-// the Standard pack's two layers (albedo and cavity, relief).
+// High's pack's two layers (albedo and cavity, relief).
 
 // The detail fades out between half this many repeats under one pixel (32 of
-// the 512 texels, as the Standard pack's 32 of its 256) and all of it.
+// the 512 texels, as High's pack's 32 of its 256) and all of it.
 const UD_FOOTPRINT: f32 = 32.0 / 512.0;
 // The relief's reach: its pixel footprint (repeats a pixel covers, at 720
 // lines) it is full below and gone above, and the eye's distance in tiles.
@@ -104,11 +104,9 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         a.a,
     );
     var shine = e.rgb;
-    if REAL {
-        let worn = side_worn(albedo, shine, in.team_color, tone, e.a, a.a);
-        albedo = worn.albedo;
-        shine = worn.shine;
-    }
+    let worn = side_worn(albedo, shine, in.team_color, tone, e.a, a.a);
+    albedo = worn.albedo;
+    shine = worn.shine;
     var nxy = b.xy * 2.0 - 1.0;
     var rough = b.w;
     var ao = b.z;
@@ -125,7 +123,7 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     let class_b = (in.detail >> 4u) & 15u;
     let share_b = f32((in.detail >> 8u) & 15u) / 15.0;
     let repeat = (in.detail >> 12u) & 15u;
-    // A repeat of the Ultra pack covers a tile: half as often as the Standard
+    // A repeat of the Ultra pack covers a tile: half as often as High's
     // one at twice the texels, the same texel density.
     let tiles = 0.5 * DETAIL_TILES[max(repeat, 1u) - 1u];
     let fp = sqrt(max(dot(uv_dx, uv_dx), dot(uv_dy, uv_dy))) * tiles;

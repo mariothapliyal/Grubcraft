@@ -1093,6 +1093,8 @@ pub(crate) mod tests {
             // The slowest ticks of the minds: when, how long, and whose
             // thinking it was.
             let mut slow: Vec<(f64, u32, String)> = Vec::new();
+            // The simulation's, and when.
+            let mut slow_sim: Vec<(f64, u32)> = Vec::new();
             while world.verdict().is_none() && world.tick_count() < end {
                 cmds.clear();
                 let t0 = Instant::now();
@@ -1103,6 +1105,9 @@ pub(crate) mod tests {
                 let (a, s) = ((t1 - t0).as_secs_f64() * 1e3, (t2 - t1).as_secs_f64() * 1e3);
                 ai.push(a);
                 sim.push(s);
+                slow_sim.push((s, world.tick_count()));
+                slow_sim.sort_by(|x, y| y.0.total_cmp(&x.0));
+                slow_sim.truncate(SLOW_TICKS);
                 if slow.len() < SLOW_TICKS || a > slow[SLOW_TICKS - 1].0 {
                     slow.push((a, world.tick_count(), planners(&minds)));
                     slow.sort_by(|x, y| y.0.total_cmp(&x.0));
@@ -1144,6 +1149,14 @@ pub(crate) mod tests {
                 over(&ai),
                 over(&both)
             );
+            for (ms, tick) in &slow_sim {
+                let s = tick / TICKS_PER_SECOND;
+                println!(
+                    "         {ms:>7.2} ms at {}:{:02}: the simulation",
+                    s / 60,
+                    s % 60
+                );
+            }
             for (ms, tick, who) in &slow {
                 let s = tick / TICKS_PER_SECOND;
                 println!("         {ms:>7.2} ms at {}:{:02}: {who}", s / 60, s % 60);

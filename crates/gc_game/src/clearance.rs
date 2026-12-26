@@ -107,7 +107,7 @@ fn widest_body(data: &gc_data::GameData, models: &Models<'_>) -> (f32, String) {
             let across = crate::creeps::model_of(models, u.name()).map_or_else(
                 || crate::fx_to_f32(u.stats.file_spacing()),
                 |m| {
-                    (models.close_vertices(m))
+                    (models.vertices_of(m).iter())
                         .map(|v| f32::from(v.pos[0]).abs() * 2.0 / POSITION_SCALE)
                         .fold(0.0, f32::max)
                 },
@@ -500,7 +500,7 @@ const RAMP_ABREAST: f32 = 3.0;
 /// A model's extent across (x) and up (y) at full detail, in tiles.
 fn extent(models: &Models<'_>, m: usize) -> (f32, f32) {
     let at = |axis: usize| {
-        (models.close_vertices(m)).map(move |v| f32::from(v.pos[axis]) / POSITION_SCALE)
+        (models.vertices_of(m).iter()).map(move |v| f32::from(v.pos[axis]) / POSITION_SCALE)
     };
     let (lo, hi) = at(1).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
     let x = at(0).fold(0.0_f32, |a, x| a.max(x.abs()));

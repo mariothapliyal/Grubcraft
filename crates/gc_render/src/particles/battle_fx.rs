@@ -1,6 +1,6 @@
-//! The battle effects of the realistic look: fire, smoke, dust, bursts,
-//! liquids and breaking glass drawn from animated picture sheets
-//! ([`gc_assets::effects`], `shaders/battle_fx.wgsl`).
+//! The battle effects: fire, smoke, dust, bursts, liquids and breaking glass
+//! drawn from animated picture sheets ([`gc_assets::effects`],
+//! `shaders/battle_fx.wgsl`).
 //!
 //! The recipes ([`crate::Effects`]) make them as [`Particle`]s whose
 //! [`Shape`](crate::Shape) is a sheet's, so they reach the renderer the way
@@ -49,7 +49,7 @@ const LEAN: f32 = 0.35;
 fn budget(tier: Tier) -> f32 {
     match tier {
         Tier::Ultra => 2.5,
-        _ => 1.8,
+        Tier::High => 1.8,
     }
 }
 
@@ -117,17 +117,16 @@ pub(crate) struct Tally {
     pub covered: f32,
 }
 
-/// Reads the pack of the sheets (see [`effects::Effects`]), or nothing if it
-/// is not to be had any more.
-pub type ReadSheets = Box<dyn FnOnce() -> Option<Box<dyn AsRef<[u8]>>>>;
+/// The bytes of the pack of the sheets (see [`effects::Effects`]).
+pub type SheetPack = Box<dyn AsRef<[u8]>>;
 
 #[derive(Default)]
 pub(crate) struct BattleFx {
-    /// Where the sheets are read, until High or Ultra first puts them on the
-    /// GPU. They are not held after that.
-    pack: Option<(ReadSheets, wgpu::BindGroupLayout)>,
+    /// The sheets, until the first frame puts them on the GPU. They are not
+    /// held after that.
+    pack: Option<(SheetPack, wgpu::BindGroupLayout)>,
     gpu: Option<Gpu>,
-    tier: Option<Tier>,
+    tier: Tier,
     pending: Vec<Particle>,
     live: Vec<Cloud>,
     /// Where the looping ones among `live` play.
@@ -189,17 +188,17 @@ fn ease(dt: f32) -> f32 {
 }
 
 impl BattleFx {
-    /// Read the sheets with `read` when High or Ultra is first drawn.
+    /// Take the sheets' `pack`, to put on the GPU with the first frame.
     pub fn set_pack(
         &mut self,
         device: &wgpu::Device,
         world_layout: &wgpu::BindGroupLayout,
-        read: ReadSheets,
+        pack: SheetPack,
     ) -> Result<(), String> {
         if !(device.features()).contains(wgpu::Features::TEXTURE_COMPRESSION_BC) {
             return Err("the GPU does not read BC7".into());
         }
-        self.pack = Some((read, world_layout.clone()));
+        self.pack = Some((pack, world_layout.clone()));
         Ok(())
     }
 
@@ -217,9 +216,9 @@ impl BattleFx {
         self.drawn = 0;
     }
 
-    /// Whether the sheets are there to be drawn at the present tier.
+    /// Whether the sheets are there to be drawn.
     pub fn ready(&self) -> bool {
-        self.gpu.is_some() && self.tier.is_some_and(|t| t != Tier::Standard)
+        self.gpu.is_some()
     }
 
     pub fn bytes(&self) -> u64 {
@@ -334,16 +333,11 @@ impl BattleFx {
         hdr: crate::Hdr,
         tier: Tier,
     ) {
-        self.tier = Some(tier);
-        if tier == Tier::Standard {
-            self.clear();
-            return;
-        }
-        let Some((read, world_layout)) = self.pack.take() else {
+        self.tier = tier;
+        let Some((pack, world_layout)) = self.pack.take() else {
             return;
         };
-        let Some(bytes) = read() else { return };
-        match effects::Effects::parse((*bytes).as_ref()) {
+        match effects::Effects::parse((*pack).as_ref()) {
             Ok(sheets) => {
                 self.gpu = Some(Self::upload(device, queue, hdr, &world_layout, &sheets));
             }
@@ -361,7 +355,7 @@ impl BattleFx {
         // (Not too far in one slow frame, or it would swing to and fro.)
         // By what this share came to, not what it was meant to: the fires
         // that always stay take their part of the budget first.
-        let room = budget(self.tier.unwrap_or(Tier::High)) / tally.covered.max(1e-3);
+        let room = budget(self.tier) / tally.covered.max(1e-3);
         let places = MOST as f32 * 0.9 / tally.shown.max(1) as f32;
         let fits = (thin * room.min(places)).clamp(LEAST, 1.0);
         let dt = self.laid.replace(std::time::Instant::now());
@@ -614,9 +608,9 @@ fn join(a: Shown, b: Shown) -> Option<Shown> {
     }
 }
 
-/// The High and Ultra world shader with the clouds behind it.
+/// The world shader with the clouds behind it.
 pub(crate) fn source() -> String {
-    crate::rock::world_source_for(true)
+    crate::rock::world_source()
         + "\n"
         + &crate::real::text("battle_fx.wgsl", include_str!("../shaders/battle_fx.wgsl"))
 }
@@ -682,20 +676,19 @@ fn pipeline(
 }
 
 impl crate::Renderer {
-    /// Tell the renderer how to `read` the battle effects' picture sheets, for
-    /// the realistic look. It does so once, when High or Ultra is first drawn,
-    /// and lets go of what it read once that is on the GPU. Without them (or on a GPU that cannot read them) the
-    /// effects stay the small particles, as `GC_FX_SHEETS=0` (a dev knob)
-    /// has them, to compare the two.
-    pub fn set_effect_sheets(&mut self, read: ReadSheets) -> Result<(), String> {
+    /// Give the renderer the `pack` of the battle effects' picture sheets,
+    /// which it lets go of once they are on the GPU. Without them (or on a GPU
+    /// that cannot read them) the effects stay the small particles, as
+    /// `GC_FX_SHEETS=0` (a dev knob) has them, to compare the two.
+    pub fn set_effect_sheets(&mut self, pack: SheetPack) -> Result<(), String> {
         let off = std::env::var("GC_FX_SHEETS").is_ok_and(|v| v == "0");
-        if off || !crate::real::on() {
+        if off {
             return Ok(());
         }
-        self.particles.set_sheets(&self.device, read)
+        self.particles.set_sheets(&self.device, pack)
     }
 
-    /// Whether the effects are drawn from sheets now (High and Ultra).
+    /// Whether the effects are drawn from sheets now.
     pub fn effect_sheets(&self) -> bool {
         self.particles.sheets_ready()
     }

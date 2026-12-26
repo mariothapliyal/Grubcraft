@@ -1,6 +1,5 @@
-// The realistic look's ground for the habitats that world.wgsl paints in
-// flat, bright colours (weather.rs puts this in, as it does weather.wgsl).
-// The rest of them keep `habitat_ground_painted`.
+// The ground of the habitats with one of their own (weather.rs puts this after
+// world.wgsl, as it does weather.wgsl). The rest of them keep `common_habitat`.
 
 // Plates of dried crust round `p`: how far in tiles of the grain the nearest
 // gap between two is (x), and a number for the plate (y).
@@ -99,7 +98,7 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
             r.k = smoothstep(0.4, 0.65, fbm(xz * 0.5 + vec2<f32>(5.0, 21.0))) * 0.6;
         }
         default: {
-            r = habitat_ground_painted(pattern, xz, px);
+            r = common_habitat(pattern, xz, px);
         }
     }
     return r;

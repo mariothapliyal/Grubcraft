@@ -149,8 +149,6 @@ pub struct Art {
     /// the pack has it (a pack without the goat or the hare shows only the
     /// others).
     pub fauna: [Option<usize>; ambient::wildlife::Species::ALL.len()],
-    /// How big the animals are drawn.
-    pub animals: ambient::sizes::Sizes,
     /// The stag among the deer, if the pack has it.
     pub stag: Option<usize>,
     /// The dove of the ambient birds, if the pack has it.
@@ -199,7 +197,7 @@ fn dress(models: &Models<'_>, model: usize) -> Vec<usize> {
 
 /// How far ahead of where it stands model `model`'s front reaches at rest.
 fn front(models: &Models<'_>, model: usize) -> f32 {
-    let far = (models.close_vertices(model))
+    let far = (models.vertices_of(model).iter())
         .map(|v| v.pos[2])
         .max()
         .unwrap_or(0);
@@ -219,9 +217,8 @@ impl Art {
         let looks = buildings::Looks::new(buildings, models);
         let count = models.models.len();
         let clips = models::Clips::new(models);
-        let realistic = gc_render::Renderer::realistic();
         Art {
-            props: crate::props::Props::new(|name| models.by_name(name), realistic),
+            props: crate::props::Props::new(|name| models.by_name(name)),
             steady: (0..count).map(|m| steady_pose(models, &clips, m)).collect(),
             man_height: man_height(models).unwrap_or(1.0),
             clips,
@@ -232,7 +229,6 @@ impl Art {
             looks,
             wrecks: crate::wreck::Wrecks::new(buildings, models),
             fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
-            animals: ambient::sizes::Sizes::new(realistic),
             stag: models.by_name("Deer Stag"),
             dove: models.by_name("Dove"),
             crow: models.by_name("Crow"),

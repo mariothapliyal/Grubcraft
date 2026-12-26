@@ -1,6 +1,6 @@
 //! The ground's memory of a fight (docs/31-surface-detail.md, "Graphics stage
 //! 5"): trampled earth, blood, scorch and snow tracks as one RGBA8 map that
-//! follows the camera, for High and Ultra.
+//! follows the camera.
 //!
 //! The map is toroidal: a world tile `p` lives at texel `fract(p / WINDOW)`
 //! whatever the camera does, so moving the window only has to clear the

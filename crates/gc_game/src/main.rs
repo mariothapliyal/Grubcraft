@@ -109,62 +109,66 @@
 //! Esc leaves placing, the stats panel or the credits, and otherwise opens
 //! the menu.
 //!
-//! Flags: `--sandbox` starts on an empty field; `--battle recruit|veteran|general|warlord`
-//! starts a Field Battle against one computer player of that level (with
-//! `--players N`, against N - 1 of them, each for themselves);
-//! `--conquest ribcage_pass|four_teeth|land-mixed|...` starts Conquest on that map (a
-//! shipped map's file or a lobby map's name), every other start held by an idle side;
-//! `--host` opens a LAN lobby at once and `--join ADDRESS` joins one; `--no-menu` skips the main menu
-//! (`--frames` implies it, `--menu` overrides); `--seed N` picks the map seed the Host a game card and a `--battle` start on; `--frames N` quits after N frames
-//! and prints a final stats line (for measuring memory on real machines);
-//! `--hidden-frames N` (2 or more) leaves the last N of them undrawn, as for a hidden window,
-//! and prints how much the process grew meanwhile;
-//! `--map NAME|FILE` opens on a shipped map (`ribcage_pass`, `four_teeth`) or
-//! a map file instead of the seeded map, to look round it in the sandbox
-//! (Field Battles, replays and network matches still play on seeded maps,
-//! and switch to one);
-//! `--quality battery|balanced|high|ultra` draws this run at that Graphics preset instead
-//! of the saved one (not saved: it is for measuring and for screenshots, docs/31-surface-detail.md);
-//! `--no-governor` keeps High and Ultra from shedding looks when the frames lag
-//! (docs/12-performance.md, "The governor"), for screenshots on a slow GPU;
-//! `--overlay` starts with the dev overlay shown; `--no-audio` never opens
-//! the sound card; `--no-shadows`, `--no-glow` and `--no-aa` turn off the sun's
-//! shadows, the glow around bright light and the anti-aliasing, and
-//! `--no-kept-ground` works the ground out afresh every frame even while the
-//! camera holds still (to measure what keeping it saves); `--no-still-cache`
-//! poses the settled dead and the buildings every frame like anyone else (to
-//! compare, and to measure what keeping their meshes saves); `--no-caster-sweep`
-//! poses and draws every soldier in the sun's square as one on screen, not only
-//! those whose shadow reaches the view (to compare); `--ultra-relief on|off`
-//! turns Ultra's relief from the textures' heights (parallax near the eye,
-//! cavity occlusion, rock relief) off to compare it in a screenshot (on by
-//! default, no effect below Ultra); `--ultra-detail on|off` the same for
-//! Ultra's 512 px detail over buildings and units; `--ultra-shadows on|off` the
-//! same for Ultra's near shadow map, contact-hardening edges and the sun's light
-//! in the air (High's shadows when off); `--haze on|off` the same
-//! for High and Ultra's heat haze and shock rings; `--filmic on|off` the same for High and Ultra's
-//! hue-keeping film curve and grade table (the plain curve when off; the tuning
-//! panel, F10, has the same switch); `GC_MIST_HOUR=H` (a dev knob) lays the
-//! mist that hour of the day would (6 is the dawn's thickest); `GC_EYE_NUDGE=DX,DZ` (tiles, a dev knob)
-//! moves a hero's first-person eye by that much, to see the parallax shift
-//! between two frames; `GC_SHOWROOM_VIEW=SCALE[,YAW[,PITCH[,DX[,DZ[,DY]]]]]` (a dev knob) closes the
-//! showroom's camera in on a wall, a roof or an arm (docs/31, "Ultra textures, stage 4"); `--latency 1|2|3` sets
-//! frames in flight; `--render-scale F` renders at a
-//! fraction of the window's pixels; `--draw all|terrain|blocks|none` turns
-//! parts of the frame off to measure what they cost; `--lod 0..3` draws
-//! every soldier at one level of detail, to inspect it;
-//! `--showroom all|buildings|NAME[,NAME...]` stands the named models (names as in
-//! `assets-src/models.ron` and `assets-src/buildings/*.ron`; `all` is every
-//! soldier, `buildings` every building stage) in a row on an empty field under a fixed camera,
-//! cycling through idle, walk, attack and death, and `--showroom-clip
-//! idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel` holds one clip instead (`march`
-//! walks with the attack on the upper body, `look` idles looking round, `kill`
-//! plays a half of a matched kill over and over, `finish` a finisher, `blows`
-//! a soldier's blows of a fight in turn, `reel` the ways a regiment reels);
-//! `--viewer NAME|start` opens the Unit viewer (main menu) on the named unit,
-//! or on the first unit with a model; `--fx-demo` sets off every particle
-//! effect at the camera's focus in slow motion, and `--fx-still` freezes them
-//! at several ages, to look at them.
+//! Flags: `--sandbox` starts on an empty field; `--battle
+//! recruit|veteran|general|warlord` starts a Field Battle against one computer
+//! player of that level (with `--players N`, against N - 1 of them, each for
+//! themselves); `--conquest ribcage_pass|four_teeth|land-mixed|...` starts
+//! Conquest on that map (a shipped map's file or a lobby map's name), every
+//! other start held by an idle side; `--host` opens a LAN lobby at once and
+//! `--join ADDRESS` joins one; `--no-menu` skips the main menu (`--frames`
+//! implies it, `--menu` overrides); `--seed N` picks the map seed the Host a
+//! game card and a `--battle` start on; `--frames N` quits after N frames and
+//! prints a final stats line (for measuring memory on real machines);
+//! `--hidden-frames N` (2 or more) leaves the last N of them undrawn, as for a
+//! hidden window, and prints how much the process grew meanwhile; `--map
+//! NAME|FILE` opens on a shipped map (`ribcage_pass`, `four_teeth`) or a map
+//! file instead of the seeded map, to look round it in the sandbox (Field
+//! Battles, replays and network matches still play on seeded maps, and switch
+//! to one); `--quality battery|balanced|high|ultra` draws this run at that
+//! Graphics preset instead of the saved one (not saved: it is for measuring and
+//! for screenshots, docs/31-surface-detail.md); `--no-governor` keeps High and
+//! Ultra from shedding looks when the frames lag (docs/12-performance.md, "The
+//! governor"), for screenshots on a slow GPU; `--overlay` starts with the dev
+//! overlay shown; `--no-audio` never opens the sound card; `--no-shadows`,
+//! `--no-glow` and `--no-aa` turn off the sun's shadows, the glow around bright
+//! light and the anti-aliasing, and `--no-kept-ground` works the ground out
+//! afresh every frame even while the camera holds still (to measure what
+//! keeping it saves); `--no-still-cache` poses the settled dead and the
+//! buildings every frame like anyone else (to compare, and to measure what
+//! keeping their meshes saves); `--no-caster-sweep` poses and draws every
+//! soldier in the sun's square as one on screen, not only those whose shadow
+//! reaches the view (to compare); `--ultra-relief on|off` turns Ultra's relief
+//! from the textures' heights (parallax near the eye, cavity occlusion, rock
+//! relief) off to compare it in a screenshot (on by default, no effect below
+//! Ultra); `--ultra-detail on|off` the same for Ultra's 512 px detail over
+//! buildings and units; `--ultra-shadows on|off` the same for Ultra's near
+//! shadow map, contact-hardening edges and the sun's light in the air (High's
+//! shadows when off); `--haze on|off` the same for the heat haze and shock
+//! rings; `--filmic on|off` the same for High and Ultra's hue-keeping film
+//! curve and grade table (the plain curve when off; the tuning panel, F10, has
+//! the same switch); `GC_MIST_HOUR=H` (a dev knob) lays the mist that hour of
+//! the day would (6 is the dawn's thickest); `GC_EYE_NUDGE=DX,DZ` (tiles, a dev
+//! knob) moves a hero's first-person eye by that much, to see the parallax
+//! shift between two frames;
+//! `GC_SHOWROOM_VIEW=SCALE[,YAW[,PITCH[,DX[,DZ[,DY]]]]]` (a dev knob) closes
+//! the showroom's camera in on a wall, a roof or an arm (docs/31, "Ultra
+//! textures, stage 4"); `--latency 1|2|3` sets frames in flight;
+//! `--render-scale F` renders at a fraction of the window's pixels; `--draw
+//! all|terrain|blocks|none` turns parts of the frame off to measure what they
+//! cost; `--lod 0..3` draws every soldier at one level of detail, to inspect
+//! it; `--showroom all|buildings|NAME[,NAME...]` stands the named models (names
+//! as in `assets-src/models.ron` and `assets-src/buildings/*.ron`; `all` is
+//! every soldier, `buildings` every building stage) in a row on an empty field
+//! under a fixed camera, cycling through idle, walk, attack and death, and
+//! `--showroom-clip
+//! idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel` holds
+//! one clip instead (`march` walks with the attack on the upper body, `look`
+//! idles looking round, `kill` plays a half of a matched kill over and over,
+//! `finish` a finisher, `blows` a soldier's blows of a fight in turn, `reel`
+//! the ways a regiment reels); `--viewer NAME|start` opens the Unit viewer
+//! (main menu) on the named unit, or on the first unit with a model;
+//! `--fx-demo` sets off every particle effect at the camera's focus in slow
+//! motion, and `--fx-still` freezes them at several ages, to look at them.
 
 // A released Windows exe opens no console window beside the game. Its log
 // lines still reach a pipe the launcher gives it (the smoke run reads them)
@@ -479,15 +483,8 @@ const TEAM_COLORS: [[u8; 3]; 4] = [
 const EDGE_SCROLL_PX: f64 = 6.0;
 /// Height of a placeholder box soldier, for unit types without a model.
 const SOLDIER_HEIGHT: f32 = 0.95;
-/// How far above the water line the ground still holds mist (a ford's ramps
-/// and a fen's low shores lie within it), how far in from the map's edge it
-/// begins, and its colour before the light: pale, for the sun and the sky to
-/// colour.
-const MIST_BANK: f32 = 0.3;
 /// Tiles from the camera's focus a storm's bolt is seen flash and heard.
 const THUNDER_REACH: f32 = 160.0;
-const MIST_EDGE: f32 = 3.0;
-const MIST_TINT: [u8; 3] = [214, 222, 232];
 /// A side's general (see `gc_sim::generals`) stands this much taller than
 /// his men, in his side's colour lightened by [`GENERAL_LIGHT`].
 const GENERAL_SCALE: f32 = 1.15;
@@ -1035,7 +1032,7 @@ struct Running {
     wakes: Vec<gc_render::Ribbon>,
     /// The lamps and fires that light the ground at night.
     lights: lights::Lights,
-    /// The shimmer over fires and the rings from blasts (High and Ultra).
+    /// The shimmer over fires and the rings from blasts.
     haze: haze::Haze,
     /// The living world: trees coming down as land is cleared.
     ambient: ambient::Ambient,
@@ -1227,7 +1224,7 @@ struct Running {
     /// The world's resolution as the graphics preset picks it; `None` when
     /// `--world-scale` or `--gpu-times` fixed it.
     auto_resolution: Option<resolution::AutoResolution>,
-    /// High and Ultra's frame-time governor (`resolution::Governor`), the
+    /// The frame-time governor (`resolution::Governor`), the
     /// preset it last governed (a new preset starts afresh), and whether
     /// `--no-governor` turned it off.
     governor: resolution::Governor,
@@ -1768,11 +1765,11 @@ impl Running {
         }
     }
 
-    /// Every half second, set the world's resolution (Balanced and Battery)
-    /// or what is shed (High and Ultra) from the GPU's time for the frames
-    /// since (see `resolution`), unless `--world-scale` or `--gpu-times`
-    /// fixed it. The GPU is timed only while something reads the times: this,
-    /// the dev overlay or `--gpu-times`.
+    /// Every half second, set the world's resolution (Balanced and Battery) or
+    /// what is shed from the GPU's time for the frames since (see
+    /// `resolution`), unless `--world-scale` or `--gpu-times` fixed it. The GPU
+    /// is timed only while something reads the times: this, the dev overlay or
+    /// `--gpu-times`.
     fn choose_resolution(&mut self) {
         let preset = self.preset();
         let aim = resolution::aim(preset);
@@ -1840,7 +1837,6 @@ impl Running {
         self.graphics_told = Some(key);
         self.menu
             .set_graphics_status(gc_ui::settings::GraphicsStatus {
-                realistic: gc_render::Renderer::realistic(),
                 ultra_offered: key.2,
                 held: self
                     .governor
@@ -2348,9 +2344,9 @@ impl Running {
                 (buildings::Aura::Acid, u16::from(r.acid)),
                 (buildings::Aura::Spores, u16::from(r.spored)),
             ];
-            // (The realistic look draws them its own way: `spells.rs`.)
-            // A worker is no block to frame: a town of them hurried would be a
-            // heap of squares. What harms one still shows.
+            // (With the effects' sheets they are drawn another way:
+            // `spells.rs`.) A worker is no block to frame: a town of them
+            // hurried would be a heap of squares. What harms one still shows.
             let worker = self.world.is_worker(r.handle);
             let auras = auras.map(|(aura, left)| {
                 let harms = matches!(aura, buildings::Aura::Acid | buildings::Aura::Spores);
@@ -3175,8 +3171,8 @@ impl Running {
             [at.x, at.y, reach, self.heightmap.surface_at(at.x, at.y)]
         });
         self.renderer.set_gut_fog(banks);
-        // What the weather puts in the air, for the High and Ultra looks
-        // (mist banks on the water, the rain and snow veils).
+        // What the weather puts in the air, for the looks (mist banks on the
+        // water, the rain and snow veils).
         let (rain, snow) = self.atmosphere.precipitation();
         self.renderer.set_air(gc_render::Air {
             mist: self.atmosphere.mist(),
@@ -3355,17 +3351,10 @@ impl Running {
                         view_distance,
                         &mut self.effects,
                     );
-                    // Forge sparks, and lanterns on the gates and towers of the
-                    // viewer's own walled town (an enemy's ring is not for
-                    // them to see closed).
-                    // The realistic look lights every gate and tower, which
-                    // tells nothing.
-                    let walled = gc_render::Renderer::realistic()
-                        || (reveal || look.owner == self.sandbox.side)
-                            && self.world.walled_town(look.owner);
+                    // Forge sparks, and lanterns on every gate and tower: lit
+                    // only on a closed ring, they would tell of an enemy's.
                     ambient::town::emit(
                         look,
-                        walled,
                         dt.as_secs_f32() * fx_speed,
                         dusk,
                         view_distance,
@@ -3570,63 +3559,6 @@ impl Running {
                     },
                 );
             }
-            // Mist lies on the rivers and pools: not under Clarity, nor from
-            // the saddle (a puff round the eye would fill the screen), and
-            // only where the viewer sees the water.
-            if !self.menu.settings().clarity && self.ride.is_none() {
-                let (reveal, fog) = (self.reveal_all, &self.fog);
-                let side = heightmap.tiles as f32;
-                let eye = self.camera.eye();
-                self.effects.mist(
-                    dt.as_secs_f32() * fx_speed,
-                    density,
-                    // The realistic look's own mist (weather.wgsl) lies on the
-                    // water already, without puffs that the banks cut.
-                    (
-                        if gc_render::draws_ground_fog(quality.tier) {
-                            0.0
-                        } else {
-                            self.atmosphere.mist()
-                        },
-                        MIST_TINT,
-                        wind,
-                    ),
-                    (view_focus, view_distance, Vec2::new(eye.x, eye.z)),
-                    |p| heightmap.surface_at(p.x, p.y),
-                    |p| {
-                        p.cmpge(Vec2::splat(MIST_EDGE)).all()
-                            && p.cmplt(Vec2::splat(side - MIST_EDGE)).all()
-                            && heightmap.height_at(p.x, p.y)
-                                < heightmap.water_at(p.x, p.y) + MIST_BANK
-                            && (reveal || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)))
-                    },
-                );
-                // Gut Fog: a bank is a patch of the same mist, on any ground,
-                // pale and sickly, that follows the bank as it drifts.
-                // (The realistic look draws the banks as fog: `set_gut_fog`.)
-                let banks = self.world.gut_fog().banks();
-                if !banks.is_empty() && !gc_render::draws_ground_fog(quality.tier) {
-                    let reach = gc_sim::gut_fog::BANK_TILES as f32;
-                    let in_bank = |p: Vec2| {
-                        (banks.iter())
-                            .any(|b| p.distance_squared(from_fx_vec(b.at)) <= reach * reach)
-                    };
-                    self.effects.mist(
-                        dt.as_secs_f32() * fx_speed,
-                        density,
-                        (banks.len() as f32, titan_ui::FOG_TINT, Vec2::ZERO),
-                        (view_focus, view_distance, Vec2::new(eye.x, eye.z)),
-                        |p| heightmap.surface_at(p.x, p.y),
-                        |p| {
-                            p.cmpge(Vec2::splat(MIST_EDGE)).all()
-                                && p.cmplt(Vec2::splat(side - MIST_EDGE)).all()
-                                && in_bank(p)
-                                && (reveal
-                                    || fog.sees_tile((p.x.floor() as i32, p.y.floor() as i32)))
-                        },
-                    );
-                }
-            }
             for (weather, amount) in [self.atmosphere.leaving(), self.atmosphere.weather()] {
                 self.effects.weather(
                     dt.as_secs_f32() * fx_speed,
@@ -3764,7 +3696,7 @@ impl Running {
         } else {
             heats.clear();
         }
-        // The ground's memory (High and Ultra): the marks of the feet, blows,
+        // The ground's memory: the marks of the feet, blows,
         // blood and fires the viewer sees now. A stamp, like a light, would
         // show an army in the fog, so only those on a tile the viewer sees are
         // kept; the unit viewer and a rejoining player's catch-up make none.
@@ -3951,9 +3883,6 @@ impl Running {
 
 fn main() {
     gc_platform::diag::attach_terminal();
-    // The realistic look comes with its art files: a build that lists none
-    // has no models at all.
-    gc_render::set_realistic(!gc_art::files::list().is_empty());
     let opts = parse_args();
     if let Some(dir) = gc_ui::settings::app_dir() {
         gc_platform::diag::init(&dir);

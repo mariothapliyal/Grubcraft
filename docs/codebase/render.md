@@ -40,16 +40,14 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `contact.rs` | 512 x 512 field of what stands near the ground, for soft darkening (High, Ultra) |
 | `trample.rs` | Lasting marks on the ground: a wrap-around 128-tile map, stamps, slow fading, a CPU ledger |
 | `ecology.rs`, `water_data.rs` | One texel a tile, worked out on the CPU at `set_terrain` |
-| `rock.rs`, `surface.rs`, `detail.rs` | Ground, cliff and scenery textures; `rock.rs` also assembles the world shader text (`world_source_for`) and holds `RELIEF_MAX` |
+| `rock.rs`, `surface.rs`, `detail.rs` | Ground, cliff and scenery textures; `rock.rs` also assembles the world shader text (`world_source`, `world_source_ultra`) and holds `RELIEF_MAX` |
 | `look.rs` | `Look` (all colours and light numbers), presets, the day cycle, weather and land blends, the F10 knobs |
-| `looks.rs` | `OtherLooks`: the pipelines of the other quality text, made when the tier changes |
-| `variant.rs` | Picks lines of WGSL by `//#if high`, `//#else`, `//#endif` |
 | `quality.rs` | `Tier`, the quality lanes in `Globals`, the governor's `SHED_ORDER` |
 | `post.rs`, `grade_lut.rs` | Glow chain, composite, the 32-cubed grade table |
 | `particles.rs`, `particle_atlas.rs` | A 32,768 slot ring drawn with closed-form motion, and its painted atlas |
 | `effects.rs`, `effects/ambient.rs` | CPU recipes: dust, sparks, smoke, fire, weather, footsteps, light flashes, stamps |
-| `particles/battle_fx.rs`, `effects/sheets.rs` | The realistic look's fire, smoke, dust, bursts, liquids and glass from animated picture sheets, and the recipes that make them (docs/30, "Battle effects from picture sheets") |
-| `particles/spells.rs`, `shaders/spells.wgsl`, `effects/magic.rs` | The realistic look's spells: figures laid over the ground (`Sigil`) and bands in the air (`Ribbon`), and the particles that go with them. The game's side is `gc_game/src/spells.rs` (one score per ability and power), `draw_spells.rs` and `missiles.rs` (docs/30, "Spells, powers, missiles") |
+| `particles/battle_fx.rs`, `effects/sheets.rs` | Fire, smoke, dust, bursts, liquids and glass from animated picture sheets, and the recipes that make them (docs/30, "Battle effects from picture sheets") |
+| `particles/spells.rs`, `shaders/spells.wgsl`, `effects/magic.rs` | Spells: figures laid over the ground (`Sigil`) and bands in the air (`Ribbon`), and the particles that go with them. The game's side is `gc_game/src/spells.rs` (one score per ability and power), `draw_spells.rs` and `missiles.rs` (docs/30, "Spells, powers, missiles") |
 | `budget.rs` | Who is coarsened and left out when the soldiers pass the skinning budget |
 | `still.rs` | The kept meshes of what stands still on the GPU: their buffers and what makes them |
 | `still_plan.rs` | The same without a GPU: which meshes are kept, the order figures are drawn from them, when they go in the kept shadow map |
@@ -68,14 +66,11 @@ and `ui` stand alone.
 
 ## Quality tiers
 
-`Tier::Standard` serves Battery and Balanced, then `High`, then `Ultra`. Standard is the floor and
-its shader text must not change by accident: `the_standard_text_has_none_of_the_high_looks`
-guards it. High and Standard are two texts of one file; both sets of pipelines can exist at once,
-one of them in `OtherLooks`. Ultra splices more text in and adds packs loaded from disk.
-
-In the realistic look (`GC_REAL=1`) Standard is not used: Battery, Balanced and High draw at
-`Tier::High` with the Ultra ground, and `Quality::spend` (a `Spend`) says how much of the look each
-pays for. The table is in docs/12, "The realistic look at each setting".
+`Tier::High` serves Battery, Balanced and High, `Tier::Ultra` the Ultra preset. Every preset draws the
+same look, with the Ultra ground; `Quality::spend` (a `Spend`) says how much of it each pays for. The
+table is in docs/12, "The look at each setting". High's shader text is the shared one; Ultra splices
+more text in and adds packs loaded from disk. (Until 26 December 2026 there was a third tier,
+`Standard`, with a painted look of its own.)
 
 The governor (`quality.rs`) sheds Ultra and High looks one step at a time when the GPU is late:
 shafts first, then the near shadow map, then soft shadow edges, then smaller things. Balanced can
@@ -87,8 +82,8 @@ switch it off.
 | # | Pass | Target | When |
 |---|---|---|---|
 | 1 | "skin soldiers": `cs_pose` (a workgroup per soldier), `cs_skin` (a thread per vertex) | storage buffers | every frame with soldiers |
-| 2 | contact field | 512² R8 | High and up, when scenery or the square changed |
-| 3 | ground marks | trample map, RGBA8 | High and up, when there are stamps, scrolls or fading |
+| 2 | contact field | 512² R8 | when scenery or the square changed |
+| 3 | ground marks | trample map, RGBA8 | when there are stamps, scrolls or fading |
 | 4 | sun shadow | 2048² Depth16 | every frame. Moving camera: all casters, cleared. Still camera: copy of the kept map, then only what moves |
 | 5 | sun shadow near | 2048² Depth16 | Ultra, every frame |
 | 6 | kept ground clear | two RGBA32Uint, screen size | the frame the ground is kept |
@@ -113,13 +108,8 @@ of them.
 - `Art` (`gc_game/src/art.rs`) buckets instances by model, level, whether on screen and
   whether dead or settled. `LodView::place` asks `Cull::shown`, then picks the level by how many pixels tall
   the figure is (`LOD_PIXELS`: 100, 40, 16).
-  A level may be a far mesh (`ModelVertex::is_coarse`, marked by `COARSE_MARK`): no material, its albedo,
-  team share and grey, roughness, metal, occlusion and glow in the vertex. `Level::textured` sends it to the
-  vertex colour pipelines, where `far_paint` and `far_lit` in `world.wgsl` colour and light it as the
-  textured shader does (without the High hem and surface detail). Where a normal points well away from the eye,
-  `fs_soldier` turns it: the two sides of a thin sheet share one. Only the older
-  soldiers have any: nothing makes them now. A level
-  finer than such a mesh casts level 1's shadow (`level_vertices`), whose vertices are level 0's too.
+  `ModelInfo::textured` sends a model to the textured pipelines; one without a material (none is
+  shipped) draws in its vertex colours.
 - `Art::finish` lays the buckets out as the ghost, then still models, the living and the dead, one
   `SoldierBatch` each, with what it is and how far off it is.
 - `SoldiersGpu::prepare` turns batches into runs. If the frame needs more than `SKIN_VERTICES`
@@ -205,7 +195,7 @@ until the camera moves.
 - Shader derivatives must stay in uniform control flow. Two struct shapes are avoided on purpose:
   barriers after early returns (the Windows software driver) and constant structs (Metal).
 - Every frame must submit even when hidden, or readbacks and fences stall.
-- Standard may not get slower (docs/12). High and Ultra answer to the governor.
+- Battery may not get slower (docs/12). High and Ultra answer to the governor.
 
 ## Where to make common changes
 
@@ -252,7 +242,6 @@ until the camera moves.
 | Test (all in `gc_render` unless said) | Guards |
 |---|---|
 | `shaders_validate` | every text variant parses and validates |
-| `the_standard_text_has_none_of_the_high_looks` | the low tier stays as it was |
 | `globals_layout_is_stable`, `the_near_shadow_uniform_matches_its_shader_struct`, `the_grade_uniform_matches_the_shaders` | Rust and WGSL structs |
 | instance size tests | vertex layouts |
 | chunk level and crack tests in `lib.rs` | no gaps between terrain levels |
@@ -286,5 +275,5 @@ until the camera moves.
 - F9 steps through the looks, F10 opens the look panel, F11 (or backquote) shows the dev overlay,
   which prints soldiers posed,
   triangles, draw calls and "NOT DRAWN: over capacity".
-- Before a push: `scripts/pre-pr-check.sh`. Screenshots of real matches come from
+- Before a push: `scripts/pre-pr-check.sh --quick`. Screenshots of real matches come from
   `.github/workflows/batch.yml`.

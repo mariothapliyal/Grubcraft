@@ -101,12 +101,8 @@ impl Running {
         d: f32,
         seed: u32,
     ) {
-        // Thin strokes in the realistic look, where thick ones read as toys.
-        let (thick, color) = if gc_render::Renderer::realistic() {
-            (0.05, [214, 158, 84, DISORDER_GLOW / 2])
-        } else {
-            (0.12, [235, 150, 40, DISORDER_GLOW])
-        };
+        // Thin strokes: thick ones read as toys.
+        let (thick, color) = (0.05, [214, 158, 84, DISORDER_GLOW / 2]);
         let half = (width / 2.0 + 0.4, depth / 2.0 + 0.4);
         let corners = buildings::block_corners(centre, facing, half);
         let length = DISORDER_DASH * (0.3 + 0.7 * d);
@@ -307,12 +303,12 @@ impl Running {
     }
 
     /// The fallen lie where they fell for the whole battle: in the death pose
-    /// of their model, or flat in a darker shade of their team's colour
-    /// (as a plain box) without one, or when far away. Only those the camera
-    /// (or the sun, for shadows) can see are drawn. A body lying down gets a
-    /// level of detail coarser than a man standing at the same spot, and
-    /// past the coarsest a box (not in the realistic look), so the dead of a
-    /// whole battle cost little to draw. The living take the renderer's room for soldiers first.
+    /// of their model, or flat in a darker shade of their team's colour (as a
+    /// plain box) without one, or when far away. Only those the camera (or the
+    /// sun, for shadows) can see are drawn. A body lying down gets a level of
+    /// detail coarser than a man standing at the same spot, and past the
+    /// coarsest stays so, so the dead of a whole battle cost little to draw.
+    /// The living take the renderer's room for soldiers first.
     pub(crate) fn push_corpses(&mut self, cull: &gc_render::Cull) {
         profile::zone!("corpses");
         let living = self.art.as_ref().map_or(0, |a| a.buckets.len());
@@ -344,9 +340,9 @@ impl Running {
                     };
                     // Still standing, waiting for the blow, he is a man.
                     let lying = age >= 0.0 && art.view.force.is_none();
-                    // (Among the realistic look's men a box is seen for what
-                    // it is: there he stays a man at the coarsest.)
-                    let coarsest = LODS - usize::from(gc_render::Renderer::realistic());
+                    // (Among the men a box is seen for what it is: he stays a
+                    // man at the coarsest.)
+                    let coarsest = LODS - 1;
                     let lod = spot.lod + if lying { CORPSE_LOD_BIAS } else { 0 };
                     let spot = Spot {
                         lod: lod.min(coarsest),

@@ -123,7 +123,7 @@ morale) updates its limit in the same pull request and says why.
 3. Play only through `report.tick` so the time is measured.
 4. `report.metric` what is worth seeing; `report.check` what must hold.
    Set limits about one and a half times what it measures today.
-5. Run it before the PR: `STRESS=name scripts/pre-pr-check.sh`.
+5. Run it before the PR: `STRESS=name scripts/pre-pr-check.sh --quick`.
 
 Every new feature units interact with (gates, bridges, dams, walls,
 terrain, buildings, water) adds its scenario, and one where a computer
@@ -138,13 +138,17 @@ See the project instructions.
 
 ## 4. Per PR and batched
 
-What runs where (2026-11-01). Run `scripts/pre-pr-check.sh` before opening
-a pull request and before each push to one; it runs the per-PR Linux checks
-below on your machine, so CI rarely finds something new.
+What runs where (2026-11-01, updated 2026-12-26). Run
+`scripts/pre-pr-check.sh --quick` before opening a pull request and before
+each push to one (with `STRESS=name` for a new scenario); CI runs the rest of
+the per-PR checks below. The Mac test and app jobs are not per PR: they run on
+main after merges (the newest commit when several land together).
 
 | Runs | Checks |
 |---|---|
-| Every pull request (`ci.yml`) | formatting, clippy, rules numbers, `cargo test --workspace` (with the clearance check), golden replays, map check, the stress scenarios and the Conquest soak (seconds in release), one Warlord determinism test, Conquest AI-only games, benchmarks and instruction counts, pack manifests, app builds and smoke runs, the oldest Rust |
+| Every pull request (`ci.yml`) | formatting, clippy, rules numbers, `cargo test --workspace` (with the clearance check), golden replays, map check, the stress scenarios and the Conquest soak (seconds in release), one Warlord determinism test, Conquest AI-only games, benchmarks and instruction counts, pack manifests, the Windows app build, Windows and Linux smoke runs, the oldest Rust |
+| Main after merges (`latest.yml`) | all of the above again, plus the Mac tests and the Mac app build and smoke run |
+| A release tag (`release.yml`) | both zips built; the Linux and Windows checks only if the commit had not passed them; no Mac tests |
 | Once per batch of merges (`batch.yml`: every six hours when main has moved, or by hand from the Actions tab) | the balance runs: the 72-battle Warlord contest, the Field Battle and full-roster tables and Conquest balance (`balance-report`); the full map sweeps (`SWEEP=1 cargo test -p gc_mapcheck --test recipes`: every grown map at four seeds and every lobby map at every big size, where a PR checks a quarter); screenshots of a real battle against a General (`match-screenshots`) |
 
 A failure in a batch gets fixed before the next batch merges.

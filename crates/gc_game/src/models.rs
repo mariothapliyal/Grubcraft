@@ -10,7 +10,7 @@ use gc_assets::anim::{Act, JointPose, JointRecord, Mask, ROOT, Role, Weapon};
 use gc_assets::detail::Detail;
 use gc_assets::families::{Family, Places, families};
 use gc_assets::ground::Ground;
-use gc_assets::model::{ModelRecord, ModelTables, ModelVertex, Models, POSITION_SCALE};
+use gc_assets::model::{ModelTables, ModelVertex, Models, POSITION_SCALE};
 use gc_platform::logln;
 use gc_render::{Families, LAYER_ADDITIVE, PoseLayer, Renderer};
 use glam::{Mat4, Quat, Vec3};
@@ -80,18 +80,6 @@ impl Shelf {
             self.places.push((Arc::clone(&name), places, family));
         }
     }
-
-    /// Leave out of the families the models `drop` says, and those that have
-    /// no other.
-    fn without(&mut self, drop: impl Fn(usize) -> bool) {
-        for (models, (_, _, family)) in self.models.iter_mut().zip(&mut self.places) {
-            let mut kept = models.iter().map(|&m| !drop(m));
-            family.models.retain(|_| kept.next().unwrap_or(false));
-            models.retain(|&m| !drop(m));
-        }
-        self.models.retain(|models| !models.is_empty());
-        (self.places).retain(|(_, _, family)| !family.models.is_empty());
-    }
 }
 
 impl Families for Shelf {
@@ -137,14 +125,19 @@ pub fn load_all() -> Result<Loaded, String> {
     // Whole packs that do not go together are a mistake in the build, and
     // leave the tables half joined.
     let mut unlike = None;
+    let mut names = std::collections::HashSet::new();
     let faults = gc_art::files::each(|name, bytes| {
         let pack = Pack::parse(bytes).map_err(|e| e.to_string())?;
         let m = Models::from_pack(&pack).map_err(|e| e.to_string())?;
         (0..m.materials()).try_for_each(|n| gc_render::drawable(&m.material(n)))?;
         if unlike.is_none() {
             shelf.add(name, &m, bytes, tables.models.len());
-            let joined = tables.append_over(&m);
+            let joined = tables.append(&m);
             unlike = joined.err().map(|e| format!("{name}: {e}"));
+            // The first of two with one name would hide the other.
+            if let Some(r) = m.models.iter().find(|r| !names.insert(r.name)) {
+                unlike = Some(format!("{name}: another file has a {} too", r.name()));
+            }
         }
         (m.models.iter())
             .filter(|r| scenery::draws(r.name()))
@@ -158,7 +151,6 @@ pub fn load_all() -> Result<Loaded, String> {
     if let Some(e) = &unlike {
         logln!("grubcraft: art files off: they do not go together: {e}");
     }
-    shelf.without(|m| tables.models.get(m).is_none_or(ModelRecord::replaced));
     let joined = (unlike.is_none() && !tables.models.is_empty()).then_some(tables);
     Ok(Loaded {
         joined,
@@ -192,7 +184,7 @@ pub fn load_detail() -> Result<Detail<'static>, String> {
 
 /// The embedded Ultra surface detail (`assets/detail-ultra.pak`: the
 /// classes at 512 px). It is part of the executable but reaches the GPU only on the Ultra preset. A failure
-/// means the committed pack is broken, so Ultra keeps the Standard detail.
+/// means the committed pack is broken, so Ultra keeps High's detail.
 pub fn load_detail_ultra() -> Result<Detail<'static>, String> {
     let pack = Pack::parse(gc_art::detail_ultra())
         .map_err(|e| format!("embedded detail-ultra pack: {e}"))?;
@@ -215,12 +207,9 @@ pub fn load_ground() -> Result<(Ground<'static>, Ground<'static>), String> {
     Ok((ground, extra))
 }
 
-/// The pack `which` beside the game, if it is there and the realistic look,
-/// the only one to draw it, is on. What is wrong with it goes in `faults`.
+/// The pack `which` beside the game, if it is there. What is wrong with it
+/// goes in `faults`.
 pub fn apart(which: Apart, faults: &mut Vec<Fault>) -> Option<Aligned> {
-    if !gc_render::Renderer::realistic() {
-        return None;
-    }
     gc_art::files::apart(which).unwrap_or_else(|fault| {
         logln!("grubcraft: art file off: {fault}");
         faults.push(fault);
@@ -228,30 +217,23 @@ pub fn apart(which: Apart, faults: &mut Vec<Fault>) -> Option<Aligned> {
     })
 }
 
-/// The ground of each faction's land in its pack's `bytes`, which the
-/// realistic look draws on Ultra.
+/// The ground of each faction's land in its pack's `bytes`.
 pub fn faction_ground(bytes: &[u8]) -> Result<Ground<'_>, String> {
     let pack = Pack::parse(bytes).map_err(|e| format!("faction ground pack: {e}"))?;
     Ground::factions_from_pack(&pack).map_err(|e| format!("faction ground pack: {e}"))
 }
 
 /// Give the renderer the battle effects' picture sheets, if their art file is
-/// there. It draws with them in the realistic look, on High and Ultra: at a
-/// lower `tier` they are read again once they are wanted.
+/// there.
 pub fn set_effect_sheets(
     renderer: &mut gc_render::Renderer,
-    tier: gc_render::Tier,
     faults: &mut Vec<Fault>,
 ) -> Result<(), String> {
     let Some(pack) = apart(Apart::Effects, faults) else {
         return Ok(());
     };
     gc_assets::effects::Effects::parse(pack.bytes())?;
-    let now = (tier != gc_render::Tier::Standard).then_some(pack);
-    renderer.set_effect_sheets(Box::new(move || {
-        let pack = now.or_else(|| apart(Apart::Effects, &mut Vec::new()));
-        pack.map(|p| Box::new(p) as Box<dyn AsRef<[u8]>>)
-    }))
+    renderer.set_effect_sheets(Box::new(pack))
 }
 
 /// What a soldier is doing, which picks the clip he plays.
@@ -1216,7 +1198,7 @@ pub struct Look {
 
 /// The tone byte a unit's body is drawn with: a siege engine, whole or
 /// wrecked, has one of its own, which no man is given. Nor is he given the
-/// neutral one: the realistic look takes that for a building, without his
+/// neutral one: the shader takes that for a building, without his
 /// side's colours.
 pub fn tone_of(tone: u8, engine: bool) -> u8 {
     match tone {

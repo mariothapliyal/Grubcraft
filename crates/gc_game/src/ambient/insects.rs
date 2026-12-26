@@ -51,18 +51,6 @@ impl Kind {
         }
     }
 
-    /// How much bigger than the model one is drawn, so that it reads: less
-    /// so beside the realistic look's men.
-    fn size(self) -> f32 {
-        if gc_render::Renderer::realistic() {
-            return 0.6;
-        }
-        match self {
-            Kind::Butterfly | Kind::Moth => 1.6,
-            Kind::Dragonfly => 1.8,
-        }
-    }
-
     /// The seconds one hop to the next waypoint takes, the least and how
     /// much more at most.
     fn hop(self) -> (f32, f32) {
@@ -83,6 +71,8 @@ impl Kind {
     }
 }
 
+/// How big one is drawn, times its model's size.
+const DRAWN: f32 = 0.6;
 /// The side of a cell, in tiles.
 const CELL: i32 = 8;
 /// Insects in a cell that has some, the least and how many more at most.
@@ -337,7 +327,7 @@ impl Insects {
                         facing,
                         beating,
                         phase: hash(c, 30 + k) * 8.0,
-                        scale: kind.size() * fade,
+                        scale: DRAWN * fade,
                     });
                 }
             }
@@ -548,7 +538,7 @@ mod tests {
                     s.kind,
                     "swapped at {sun}"
                 );
-                halfway |= s.scale > 0.0 && s.scale < s.kind.size() - 0.05;
+                halfway |= s.scale > 0.0 && s.scale < DRAWN - 0.05;
             }
         }
         assert!(halfway, "nothing faded");
