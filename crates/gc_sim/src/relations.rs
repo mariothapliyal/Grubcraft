@@ -68,10 +68,14 @@ pub enum Deed {
     BrokeContract,
     /// Word from a kin company that the player broke a contract.
     KinBroke,
+    /// Did what it asked (see [`crate::pleas`]).
+    Answered,
+    /// Word from a kin hamlet of an answer.
+    KinAnswered,
 }
 
 impl Deed {
-    pub const ALL: [Deed; 13] = [
+    pub const ALL: [Deed; 15] = [
         Deed::Traded,
         Deed::Gift,
         Deed::Creeps,
@@ -85,6 +89,8 @@ impl Deed {
         Deed::PaidLate,
         Deed::BrokeContract,
         Deed::KinBroke,
+        Deed::Answered,
+        Deed::KinAnswered,
     ];
 }
 
@@ -127,6 +133,8 @@ pub const fn rule(deed: Deed) -> Rule {
         Deed::PaidLate => r(-5, -10, 20, 30, 600),
         Deed::BrokeContract => r(-60, -40, 100, 60, 1800),
         Deed::KinBroke => r(-12, -15, 24, 30, 1800),
+        Deed::Answered => r(12, 8, 30, 25, 600),
+        Deed::KinAnswered => r(3, 0, 9, 0, 300),
     }
 }
 
@@ -145,20 +153,25 @@ pub enum Stance {
 }
 
 impl Stance {
-    /// The stance liking `liking` gives, coming from stance `was`.
-    pub fn from_liking(liking: i32, was: Stance) -> Stance {
-        let fresh = match liking {
-            l if l >= 30 => Stance::Friendly,
+    /// The stance liking `liking` gives with none before it.
+    fn fresh(liking: i32) -> Stance {
+        match liking {
+            l if l >= FRIENDLY_FROM => Stance::Friendly,
             l if l >= 0 => Stance::Neutral,
             l if l > -30 => Stance::Wary,
             _ => Stance::Hostile,
-        };
+        }
+    }
+
+    /// The stance liking `liking` gives, coming from stance `was`.
+    pub fn from_liking(liking: i32, was: Stance) -> Stance {
+        let fresh = Stance::fresh(liking);
         if fresh == was {
             return was;
         }
         // The line `was` must be crossed by the gap: the one above it on
         // the way up, below it on the way down.
-        let lines = [-30, 0, 30];
+        let lines = [-30, 0, FRIENDLY_FROM];
         let past = if fresh > was {
             liking >= lines[was as usize] + GAP
         } else {
@@ -168,10 +181,8 @@ impl Stance {
     }
 }
 
-/// A liking from its memories' sum (in 256ths), -100 to 100.
-fn liking_of(sum: i32) -> i32 {
-    (START_LIKING + sum / ONE).clamp(-100, 100)
-}
+/// The liking a hamlet turns Friendly at (and [`GAP`] past it coming up).
+pub const FRIENDLY_FROM: i32 = 30;
 
 /// Each deed's fading a second, in 65536ths: half over its half-life,
 /// times 1 - ln 2 / half a second (ln 2 = 45426 / 65536).
@@ -198,6 +209,12 @@ struct Memory {
     trust: i32,
 }
 
+impl Memory {
+    fn wrong(&self) -> bool {
+        self.liking < 0
+    }
+}
+
 /// What a hamlet thinks of a player, for the screen and the computer
 /// players.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,20 +233,24 @@ pub struct Ledger {
     /// Stance of hamlet `h` to player `p`, at `h * MAX_PARTIES + p`.
     stances: Vec<Stance>,
     hamlets: usize,
+    /// How far above [`START_LIKING`] every hamlet starts out (0 but for
+    /// an Omen, see [`crate::omens`]). It is gone while the hamlet
+    /// remembers a wrong, so an attack makes an old friend an enemy too.
+    warmth: i32,
 }
 
 impl Ledger {
-    /// A ledger for `hamlets` hamlets, everything reserved.
-    pub(crate) fn new(hamlets: usize) -> Ledger {
+    /// A ledger for `hamlets` hamlets that start out liking every player
+    /// `start` ([`START_LIKING`] but for an Omen), everything reserved.
+    pub(crate) fn new(hamlets: usize, start: i32) -> Ledger {
+        let start = start.clamp(-100, 100);
+        let stance = Stance::fresh(start);
         Ledger {
             memories: Vec::with_capacity(MAX_MEMORIES),
-            stances: alloc::vec![Stance::Neutral; hamlets * MAX_PARTIES],
+            stances: alloc::vec![stance; hamlets * MAX_PARTIES],
             hamlets,
+            warmth: start - START_LIKING,
         }
-    }
-
-    pub fn hamlets(&self) -> usize {
-        self.hamlets
     }
 
     /// Hamlet `h`'s stance to player `p`.
@@ -241,7 +262,15 @@ impl Ledger {
 
     /// Hamlet `h`'s liking of player `p`, -100 to 100.
     pub fn liking(&self, h: usize, p: PlayerId) -> i32 {
-        liking_of(self.of(h, p).map(|m| m.liking).sum())
+        let wronged = self.of(h, p).any(Memory::wrong);
+        self.liking_from(self.of(h, p).map(|m| m.liking).sum(), wronged)
+    }
+
+    /// A liking from its memories' sum (in 256ths), -100 to 100; a wrong
+    /// among them ends the warmth the match began with.
+    fn liking_from(&self, sum: i32, wronged: bool) -> i32 {
+        let warmth = if wronged { 0 } else { self.warmth };
+        (START_LIKING + warmth + sum / ONE).clamp(-100, 100)
     }
 
     /// Hamlet `h`'s trust in player `p`, 0 to 100.
@@ -356,20 +385,21 @@ impl Ledger {
     ) {
         // Every (hamlet, player)'s liking summed in one pass over the
         // memories, on the stack.
-        let mut sums = [0i32; crate::hamlets::MAX_HAMLETS * MAX_PARTIES];
+        let mut sums = [(0i32, false); crate::hamlets::MAX_HAMLETS * MAX_PARTIES];
         for m in &self.memories {
             if let Some(s) = sums.get_mut(usize::from(m.of) * MAX_PARTIES + usize::from(m.about)) {
-                *s += m.liking;
+                s.0 += m.liking;
+                s.1 |= m.wrong();
             }
         }
         for h in 0..self.hamlets {
             for p in (0..MAX_PARTIES as PlayerId).filter(|p| players >> p & 1 == 1) {
                 let was = self.stance(h, p);
-                let sum = sums
+                let (sum, wronged) = sums
                     .get(h * MAX_PARTIES + usize::from(p))
                     .copied()
-                    .unwrap_or(0);
-                let mut now = Stance::from_liking(liking_of(sum), was);
+                    .unwrap_or_default();
+                let mut now = Stance::from_liking(self.liking_from(sum, wronged), was);
                 if was == Stance::Hostile && now != Stance::Hostile && holds(h, p) {
                     now = Stance::Hostile;
                 }
@@ -393,12 +423,34 @@ impl Ledger {
         for &s in &self.stances {
             h.u8(s as u8);
         }
+        // A match with no Omen hashes as it did before there were any.
+        if self.warmth != 0 {
+            h.i32(self.warmth);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An Omen's hamlets start out Friendly and stay so: with nothing to
+    /// remember, no deed fades.
+    #[test]
+    fn a_ledger_of_old_friends_stays_friendly() {
+        let mut l = Ledger::new(2, 35);
+        assert_eq!((l.liking(1, 0), l.stance(1, 0)), (35, Stance::Friendly));
+        for _ in 0..3600 {
+            l.fade();
+            l.settle(0b11, |_, _| false, |h, p, s| panic!("{h} {p} {s:?}"));
+        }
+        l.remember_with_kin(0, 1, Deed::Attacked, Deed::KinAttacked);
+        l.settle(0b11, |_, _| false, |_, _, _| {});
+        // As without the Omen: the friendship is over.
+        assert_eq!((l.stance(0, 1), l.liking(0, 1)), (Stance::Hostile, -40));
+        assert_eq!((l.stance(1, 1), l.liking(1, 1)), (Stance::Wary, -15));
+        assert_eq!(l.stance(0, 0), Stance::Friendly);
+    }
 
     #[test]
     fn stances_change_only_past_the_gap() {
@@ -417,7 +469,7 @@ mod tests {
 
     #[test]
     fn an_attack_makes_the_hamlet_hostile_and_its_kin_wary_for_about_ten_minutes() {
-        let mut l = Ledger::new(3);
+        let mut l = Ledger::new(3, START_LIKING);
         l.remember_with_kin(0, 1, Deed::Attacked, Deed::KinAttacked);
         let mut changed = Vec::new();
         l.settle(0b11, |_, _| false, |h, p, s| changed.push((h, p, s)));
@@ -437,7 +489,7 @@ mod tests {
 
     #[test]
     fn trade_memories_add_up_to_a_cap_and_fade() {
-        let mut l = Ledger::new(1);
+        let mut l = Ledger::new(1, START_LIKING);
         for _ in 0..40 {
             l.remember(0, 0, Deed::Traded, 1);
         }
@@ -455,7 +507,7 @@ mod tests {
 
     #[test]
     fn a_hamlet_fighting_a_player_stays_hostile() {
-        let mut l = Ledger::new(1);
+        let mut l = Ledger::new(1, START_LIKING);
         l.remember(0, 0, Deed::Attacked, 1);
         l.settle(1, |_, _| false, |_, _, _| {});
         for _ in 0..3000 {
@@ -469,7 +521,7 @@ mod tests {
 
     #[test]
     fn the_faintest_memory_is_forgotten_when_the_pool_is_full() {
-        let mut l = Ledger::new(16);
+        let mut l = Ledger::new(16, START_LIKING);
         for h in 0..16 {
             for p in 0..6 {
                 for d in Deed::ALL {

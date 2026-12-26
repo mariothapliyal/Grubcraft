@@ -369,6 +369,7 @@ mod tests {
         let turns: Vec<Msg> = (0..2000)
             .map(|turn| Msg::Bundle {
                 turn,
+                more: false,
                 commands: Vec::new(),
             })
             .collect();

@@ -94,8 +94,10 @@ use crate::terrain::{Cover, Terrain};
 use crate::{PlayerId, Stances, StateHasher, TICKS_PER_SECOND, UnitStats, tricks};
 
 /// The most watch posts that aren't buildings: a rumour a player, the
-/// map's Titan scars and its held Shrines.
-const WATCHES: usize = crate::MAX_PARTIES + crate::sites::MAX_SITES + crate::shrines::MAX_SHRINES;
+/// beating Heart for every party, the map's Titan scars and its held
+/// Shrines.
+const WATCHES: usize =
+    2 * crate::MAX_PARTIES + crate::sites::MAX_SITES + crate::shrines::MAX_SHRINES;
 
 /// Parties whose sight is tracked.
 pub const PARTIES: usize = crate::MAX_PARTIES;
@@ -240,8 +242,9 @@ pub(crate) struct Vision {
     /// In fog of war, this tick: each building's owner, footprint and
     /// sight, then each rumour's.
     posts: Vec<Post>,
-    /// The live rumours, by whose and where (see [`Vision::hear`]).
-    rumours: Vec<(PlayerId, FxVec2)>,
+    /// The live rumours, by whose, where and how far they see (see
+    /// [`Vision::hear`]).
+    rumours: Vec<(PlayerId, FxVec2, Fx)>,
     /// The middles of the Gut Fog's banks this tick (see
     /// [`crate::gut_fog`]): sight into, out of or within one reaches half
     /// as far.
@@ -497,11 +500,10 @@ impl Vision {
         (self.banks.iter()).any(|&b| crate::generals::near(b, p, reach))
     }
 
-    /// The live rumours, claimed Titan scars and held Shrines, for the next
-    /// update's watch: each lets its owner's side see
-    /// [`crate::hamlets::RUMOUR_TILES`] round its point, dark or not. Only
-    /// in fog of war.
-    pub(crate) fn hear(&mut self, rumours: impl Iterator<Item = (PlayerId, FxVec2)>) {
+    /// The live rumours, claimed Titan scars, held Shrines and a woken
+    /// Titan's beat, for the next update's watch: each lets its owner's
+    /// side see so far round its point, dark or not. Only in fog of war.
+    pub(crate) fn hear(&mut self, rumours: impl Iterator<Item = (PlayerId, FxVec2, Fx)>) {
         if self.fog {
             self.rumours.clear();
             self.rumours.extend(rumours.take(WATCHES));
@@ -678,10 +680,9 @@ impl Vision {
                 lit_sight: self.air.lit_sight(s.sight(slot)),
                 eyes: Some(lines::tower_eyes(s.stats_of(slot).role)),
             }));
-            let sight = crate::hamlets::rumour_sight();
             let half = Fx::ONE / 2;
             self.posts
-                .extend(self.rumours.iter().map(|&(owner, at)| Post {
+                .extend(self.rumours.iter().map(|&(owner, at, sight)| Post {
                     slot: None,
                     owner,
                     block: Block::square(at, half, half),
@@ -934,34 +935,6 @@ impl Vision {
         self.sighting[k..k + PARTIES].fill(SURPRISE_TICKS);
         self.linger[k..k + PARTIES].fill(LINGER_TICKS);
         self.behind[i] = 0;
-    }
-
-    /// Give slot `i` what `from`, a world on the same map, knows about the
-    /// regiment in it: who has seen it and for how long.
-    pub(crate) fn copy_from(&mut self, from: &Vision, i: usize) {
-        if !self.active {
-            return;
-        }
-        self.tracked[i] = from.tracked[i];
-        let k = i * PARTIES;
-        self.sighting[k..k + PARTIES].copy_from_slice(&from.sighting[k..k + PARTIES]);
-        self.linger[k..k + PARTIES].copy_from_slice(&from.linger[k..k + PARTIES]);
-        self.revealed[i] = from.revealed[i];
-        self.off_guard[i] = from.off_guard[i];
-        self.was_engaged[i] = from.was_engaged[i];
-        self.lit[i] = from.lit[i];
-        self.any_lit |= from.lit[i];
-        self.dark_only[i] = from.dark_only[i];
-        self.in_cover[i] = from.in_cover[i];
-        self.hid_in[i] = from.hid_in[i];
-        self.behind[i] = from.behind[i];
-        self.unlooked[i] = from.unlooked[i];
-        self.in_fire[i] = from.in_fire[i];
-        self.fire_lit[i] = from.fire_lit[i];
-        if self.fog && from.fog {
-            self.in_sight[i] = from.in_sight[i];
-            self.sight_linger[k..k + PARTIES].copy_from_slice(&from.sight_linger[k..k + PARTIES]);
-        }
     }
 
     /// Whether the regiment in slot `i` takes `party` by surprise: that

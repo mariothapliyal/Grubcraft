@@ -23,6 +23,45 @@ impl Tier {
     }
 }
 
+/// How much of the realistic look a Graphics preset pays for. Every preset
+/// draws the same look; a lighter one draws it smaller, thinner and with
+/// coarser maps. Shares are percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spend {
+    /// The drawn world's size against the screen's, each way; the frames
+    /// gathered over time make up the rest (temporal.rs).
+    pub size: u8,
+    /// The blades of grass near the camera.
+    pub blades: u8,
+    /// Grass plants and pebbles.
+    pub plants: u8,
+    /// How tall a figure or building counts as when its level of detail is
+    /// chosen.
+    pub figures: u8,
+    /// How many times the sides of the sun's shadow map are halved. Every
+    /// leafy plant casts the shadow of its coarsest level in a halved one.
+    pub shadow_halved: u8,
+}
+
+impl Default for Spend {
+    fn default() -> Self {
+        Spend {
+            size: 67,
+            blades: 100,
+            plants: 100,
+            figures: 100,
+            shadow_halved: 0,
+        }
+    }
+}
+
+impl Spend {
+    /// The share of its size a figure or a plant counts as.
+    pub fn detail(&self) -> f32 {
+        f32::from(self.figures.max(1)) / 100.0
+    }
+}
+
 /// What to draw, set by the game from the Graphics preset and Clarity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Quality {
@@ -33,17 +72,21 @@ pub struct Quality {
     pub clarity: bool,
     /// How many of Ultra's heaviest extras the frame-time governor has
     /// switched off, 0 to [`SHED_STEPS`] (docs/12-performance.md, "The
-    /// governor"). It means nothing to the shaders below Ultra; the game
-    /// draws Ultra held at High's looks as High with `SHED_STEPS` shed, which
-    /// keeps the ground's marks off ([`Quality::trample_gate`]). The order is
-    /// `SHED_ORDER`.
+    /// governor"), or a lighter preset of the realistic look does without.
+    /// The game draws Ultra held at High's looks as High with `SHED_STEPS`
+    /// shed, which keeps the ground's marks off
+    /// ([`Quality::trample_gate`]). The order is `SHED_ORDER`.
     pub shed: u8,
+    pub spend: Spend,
+    /// The tier the preset draws at when nothing is shed: what is costly to
+    /// make again is kept for it while the governor holds a lower one.
+    pub ceiling: Tier,
 }
 
 /// What the weather puts in the air, each 0 to 1: the game sets it from its
 /// atmosphere ([`crate::Renderer::set_air`]). The High and Ultra looks read
 /// it (fog banks on the water, the rain and snow veils, the waste's dust);
-/// all but `zoom` run from 0 to 1.
+/// all but `zoom` and `eye` run from 0 to 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Air {
     /// The mist on the water: thick at dawn and dusk and after rain.
@@ -56,6 +99,8 @@ pub struct Air {
     /// How far the camera is from what it looks at, in tiles (the strategy
     /// view's zoom; a ride's is a few paces).
     pub zoom: f32,
+    /// How far the eye is above the ground under it, in tiles.
+    pub eye: f32,
     /// The camera is a ride or first person: its `zoom` is then only the
     /// strategy camera's nearest (the near shadow square is put ahead of the
     /// eye, not along the view ray).
@@ -78,6 +123,11 @@ impl Air {
             dust: c(self.dust),
             zoom: if self.zoom.is_finite() {
                 self.zoom.clamp(0.0, 400.0)
+            } else {
+                0.0
+            },
+            eye: if self.eye.is_finite() {
+                self.eye.clamp(0.0, 400.0)
             } else {
                 0.0
             },
@@ -148,6 +198,11 @@ pub const SHED_FLUTTER_AT: u8 = 8;
 pub const SHED_MARKS_AT: u8 = 9;
 
 impl Quality {
+    /// Whether the preset draws at `tier`, now or once the governor lets it.
+    pub(crate) fn may_reach(&self, tier: Tier) -> bool {
+        self.tier.max(self.ceiling) >= tier
+    }
+
     /// The four lanes of `Globals.quality`: x the tier, y 1 under Clarity,
     /// z and w the contact field's corner (the renderer writes them).
     pub(crate) fn lanes(self) -> [f32; 4] {
@@ -187,13 +242,13 @@ impl Quality {
         }
     }
 
-    /// How many extras are shed, as the shaders read it (0 below Ultra,
+    /// How many extras are shed, as the shaders read it (0 on Standard,
     /// where nothing is shed). It counts from the bark's reach: the shadows'
     /// three steps ahead of it are read from the Ultra shadows' own uniform
     /// (`NearShadow`), so the Standard and High texts, whose thresholds are
     /// these, are what they were.
     pub(crate) fn shed_lane(self) -> f32 {
-        if self.tier == Tier::Ultra {
+        if self.tier != Tier::Standard {
             f32::from(self.shed.min(SHED_STEPS).saturating_sub(SHED_LEAD))
         } else {
             0.0
@@ -218,6 +273,7 @@ mod tests {
             tier,
             clarity,
             shed,
+            ..Default::default()
         };
         let all = ShadowLooks {
             contact_hardening: true,
@@ -268,16 +324,18 @@ mod tests {
             tier: Tier::High,
             clarity: true,
             shed: 0,
+            ..Default::default()
         };
         assert_eq!(q.lanes(), [1.0, 1.0, 0.0, 0.0]);
     }
 
     #[test]
-    fn shedding_counts_only_on_ultra_and_stops_at_the_last_step() {
+    fn shedding_counts_above_standard_and_stops_at_the_last_step() {
         let q = |tier, shed| Quality {
             tier,
             clarity: false,
             shed,
+            ..Default::default()
         };
         // The shaders count from the bark's reach, after the shadows' three.
         assert_eq!(q(Tier::Ultra, 3).shed_lane(), 0.0);
@@ -286,7 +344,9 @@ mod tests {
             q(Tier::Ultra, 200).shed_lane(),
             f32::from(SHED_STEPS - SHED_LEAD)
         );
-        assert_eq!(q(Tier::High, 3).shed_lane(), 0.0);
+        // High has the Ultra ground's relief to shed in the realistic look.
+        assert_eq!(q(Tier::High, 6).shed_lane(), 3.0);
+        assert_eq!(q(Tier::Standard, 6).shed_lane(), 0.0);
         assert_eq!(SHED_ORDER.len(), usize::from(SHED_STEPS));
     }
 
@@ -296,6 +356,7 @@ mod tests {
             tier,
             clarity,
             shed,
+            ..Default::default()
         };
         assert_eq!(q(Tier::Standard, false, 0).trample_gate(), 0.0);
         assert_eq!(q(Tier::High, false, 0).trample_gate(), 1.0);

@@ -4,6 +4,8 @@
 //! that slows the wading), float off again in a flood, and strike the
 //! troops wading where they pass.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
@@ -14,6 +16,8 @@ use gc_sim::sky::{Spell, Weather, WeatherKind};
 use gc_sim::{
     Capacities, Command, Cover, Flow, Ground, MatchSetup, PlayerCommand, RegimentHandle, Sky, World,
 };
+
+use common::hp;
 
 const MAP: i32 = 128;
 const SECOND: u32 = gc_sim::TICKS_PER_SECOND;
@@ -115,18 +119,7 @@ fn middle(x: i32, y: i32) -> FxVec2 {
 }
 
 fn spawn(w: &mut World, player: u8, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit: 0,
-            position: middle(x, y),
-            facing,
-        },
-    }]);
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .expect("spawned")
+    common::spawn_at(w, player, 0, middle(x, y), facing)
 }
 
 /// Whether wading the lower ford is slow anywhere.
@@ -134,10 +127,6 @@ fn slow(w: &World) -> bool {
     RIVER
         .clone()
         .any(|y| LOWER.clone().any(|x| w.terrain().deep(middle(x, y))))
-}
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    (w.regiments.model_hp(h)).map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
 }
 
 /// The first seed (from 0) whose storm at `at` seconds rolls a front of

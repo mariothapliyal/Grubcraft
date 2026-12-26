@@ -16,7 +16,9 @@ use std::collections::HashSet;
 
 use crate::Party;
 use crate::ambient::town::Part;
-use crate::bridge_deck::Decks;
+use crate::art::Art;
+use crate::bridge_span::Decks;
+use crate::props::{self, Prop};
 use crate::scenery::{Extra, Model};
 use crate::wall_lines::{Kind, Shape, WallLines};
 use gc_ui::conquest::node_color;
@@ -683,6 +685,11 @@ pub const STAGES: usize = 4;
 const STAGE_FROM: [u8; STAGES - 1] = [25, 60, 100];
 /// The finished building.
 const FINISHED: usize = STAGES - 1;
+/// The looks a finished building wears as it is hurt, and the share of its
+/// hit points each shows below. Its breach look is what a fall leaves, so a
+/// standing one never wears it.
+const HURT_LOOKS: [&str; 2] = ["Damaged", "Battlements Lost"];
+const HURT_BELOW: [f32; 2] = [0.6, 0.3];
 /// The stage a tier upgrade shows in its second half: the upgrade nearly
 /// done, scaffolding still up.
 const UPGRADE_STAGE: usize = 2;
@@ -727,6 +734,9 @@ pub fn stage_name(name: &str, stage: usize) -> String {
 pub struct Looks {
     /// By building type, the model of each stage, if it has one.
     stages: Vec<[Option<usize>; STAGES]>,
+    /// By building type, the looks its finished model wears as it is hurt,
+    /// worst last: holed and smashed, and a tower's or gate's top gone.
+    hurt: Vec<[Option<usize>; HURT_BELOW.len()]>,
     /// By building type, its faction's worker model.
     crews: Vec<Option<usize>>,
     /// By building type, the model of a gate's door leaf (`<Name> Leaf`),
@@ -743,16 +753,18 @@ pub struct Looks {
     /// By model, how far a still model's walls reach from its middle
     /// across and along the map, in tiles: the eaves and roof left out.
     walls: Vec<Option<Vec2>>,
-    /// The timber kit every bridge is built from, if the pack has all of it.
-    kit: Option<crate::bridge_kit::BridgeKit>,
-    /// By building type, whether it is a bridge.
-    bridges: Vec<bool>,
+    /// By building type, the kit a bridge is built from, if it is one: its
+    /// faction's, or the timber one where the pack lacks that.
+    bridge_kits: Vec<Option<crate::bridge_kit::BridgeKit>>,
     /// By building type, the kit of a dam, if the pack has all of it.
     dam_kits: Vec<Option<crate::dam_kit::DamKit>>,
     /// By building type, the kit a drawn wall is built from, if it has one.
     wall_kits: Vec<Option<crate::wall_kit::WallKit>>,
     /// By building type, the kit of a siege ramp, if the pack has all of it.
     ramp_kits: Vec<Option<crate::ramp_kit::RampKit>>,
+    /// By building type, the kit of a moat or an earth bank, if the pack has
+    /// all of it.
+    ditch_kits: Vec<Option<crate::ditch_kit::DitchKit>>,
     /// While a recording is shown, the building type each of its own is;
     /// empty when they are the game's.
     places: Vec<usize>,
@@ -769,10 +781,18 @@ fn stages_of(
         .zip(wall_kits)
         .map(|((name, stats), kit)| {
             core::array::from_fn(|k| {
-                if boxed_line(stats) || stats.is_bridge() || kit.is_some() {
+                let kit = kit.is_some() || stats.role == Role::Ramp;
+                if boxed_line(stats) || stats.is_bridge() || kit {
                     return None;
                 }
-                models.by_name(&stage_name(name, k))
+                // A trap made anew may show one look while it is dug.
+                models.by_name(&stage_name(name, k)).or_else(|| {
+                    let digging = stats.role == Role::Trap && k != FINISHED;
+                    [format!("Stage{}", k + 1), "Digging".into(), "Stage1".into()]
+                        .iter()
+                        .filter(|_| digging)
+                        .find_map(|look| models.by_name(&format!("{name} {look}")))
+                })
             })
         })
         .collect();
@@ -805,6 +825,24 @@ fn stages_of(
         }
     }
     stages
+}
+
+/// The [`HURT_LOOKS`] of the building `name`. Names cut to fit can be shared
+/// ("Great H" is a Great Hive and a Great Horoku Tower), so a look has to
+/// wear the maps of the building it is of, as every delivered one does.
+fn hurt_looks(models: &Models<'_>, name: &str) -> [Option<usize>; HURT_LOOKS.len()] {
+    let maps = |m: usize| {
+        let r = &models.models[m];
+        (models.close_vertices(m))
+            .find(|v| v.material != 0)
+            .map(|v| r.painted_with(v))
+    };
+    let whole = models.by_name(name).and_then(maps);
+    HURT_LOOKS.map(|look| {
+        models
+            .by_name(&crate::wall_kit::look_name(name, look))
+            .filter(|&m| maps(m) == whole)
+    })
 }
 
 impl Looks {
@@ -845,11 +883,14 @@ impl Looks {
             // A drawn wall with a model of its own (the Palisade) shows it
             // along its line (`model_spots`); the rest, and stakes and
             // barricades, are drawn as boxes. A bridge has no model of its
-            // own: it is built from the timber kit's pieces (`kit`), or
+            // own: it is built from a kit's pieces (`bridge_kits`), or
             // drawn as boxes without them.
             // A wall built from a kit (`wall_kits`) leaves its one-piece
             // models unused, unless its kit is missing.
             stages: stages_of(table, models, &wall_kits),
+            hurt: (table.names.iter())
+                .map(|name| hurt_looks(models, name))
+                .collect(),
             crews: (table.factions.iter())
                 .map(|&f| models.by_name(worker_of(f)))
                 .collect(),
@@ -865,8 +906,13 @@ impl Looks {
             tops,
             reach,
             walls,
-            kit: crate::bridge_kit::BridgeKit::new(models),
-            bridges: table.stats.iter().map(BuildingStats::is_bridge).collect(),
+            bridge_kits: {
+                let kits = crate::bridge_kit::KITS
+                    .map(|name| crate::bridge_kit::BridgeKit::new(models, name));
+                (table.stats.iter().zip(&table.factions))
+                    .map(|(s, &f)| kits[f as usize].or(kits[0]).filter(|_| s.is_bridge()))
+                    .collect()
+            },
             dam_kits: (table.names.iter().zip(&table.stats))
                 .map(|(name, s)| {
                     s.is_dam()
@@ -875,6 +921,13 @@ impl Looks {
                 })
                 .collect(),
             wall_kits,
+            ditch_kits: (table.names.iter().zip(&table.stats))
+                .map(|(name, s)| {
+                    matches!(s.role, Role::Bank | Role::Channel)
+                        .then(|| crate::ditch_kit::DitchKit::new(models, name))
+                        .flatten()
+                })
+                .collect(),
             // A ramp's kit is named as the ramp is ("Earth Ramp ...").
             ramp_kits: (table.names.iter().zip(&table.stats))
                 .map(|(name, s)| {
@@ -894,7 +947,7 @@ impl Looks {
     }
 
     /// Where building type `building` is in the tables here.
-    fn place(&self, building: BuildingId) -> usize {
+    pub(crate) fn place(&self, building: BuildingId) -> usize {
         let id = usize::from(building);
         self.places.get(id).copied().unwrap_or(id)
     }
@@ -903,6 +956,12 @@ impl Looks {
     /// the pack has its pieces.
     pub fn ramp_kit_for(&self, building: BuildingId) -> Option<&crate::ramp_kit::RampKit> {
         self.ramp_kits.get(self.place(building))?.as_ref()
+    }
+
+    /// The kit that builds moat or earth bank type `building`, if it is one
+    /// and the pack has its pieces.
+    pub fn ditch_kit_for(&self, building: BuildingId) -> Option<&crate::ditch_kit::DitchKit> {
+        self.ditch_kits.get(self.place(building))?.as_ref()
     }
 
     /// The kit that builds dam type `building`, if it is a dam and the
@@ -916,15 +975,10 @@ impl Looks {
         self.wall_kits.get(self.place(building))?.as_ref()
     }
 
-    /// The timber kit that builds bridge type `building`, or `None` for
-    /// another building (or without the kit, when bridges are boxes).
+    /// The kit that builds bridge type `building`, or `None` for another
+    /// building (or without a kit, when bridges are boxes).
     pub fn kit_for(&self, building: BuildingId) -> Option<&crate::bridge_kit::BridgeKit> {
-        let bridge = self
-            .bridges
-            .get(self.place(building))
-            .copied()
-            .unwrap_or(false);
-        self.kit.as_ref().filter(|_| bridge)
+        self.bridge_kits.get(self.place(building))?.as_ref()
     }
 
     /// How far still model `model`'s walls reach from its middle, across
@@ -971,8 +1025,18 @@ impl Looks {
             Some((to, percent)) if percent >= 50 => self
                 .stage(to, UPGRADE_STAGE)
                 .or_else(|| self.stage(s.building, FINISHED)),
-            _ => self.stage(s.building, FINISHED),
+            _ => self.worn(s).or_else(|| self.stage(s.building, FINISHED)),
         }
+    }
+
+    /// The hurt look `s` wears, if it is hurt enough for one: the worst it
+    /// has.
+    fn worn(&self, s: &StructureView) -> Option<usize> {
+        let hp = crate::siege::health(s.hp, s.max_hp);
+        let looks = self.hurt.get(self.place(s.building))?;
+        (looks.iter().zip(HURT_BELOW).rev())
+            .filter(|&(_, below)| hp < below)
+            .find_map(|(&look, _)| look)
     }
 
     /// The way `s`'s model faces: its door on the model's +z, south unturned.
@@ -1027,6 +1091,30 @@ impl Looks {
         let floor = ground_range(ground, s).1;
         (lined.into_iter().flatten().chain(once))
             .map(move |(at, facing)| (at, facing, floor - ground(at.x, at.y)))
+    }
+
+    /// Every model `building` is ever drawn with, its kit's told by what
+    /// numbers the kit holds.
+    #[cfg(test)]
+    pub(crate) fn all_of(&self, building: BuildingId) -> Vec<usize> {
+        let b = usize::from(building);
+        let kits = format!(
+            "{:?} {:?} {:?} {:?} {:?}",
+            self.bridge_kits[b],
+            self.dam_kits[b],
+            self.wall_kits[b],
+            self.ramp_kits[b],
+            self.ditch_kits[b]
+        );
+        let numbers = kits.split(|c: char| !(c.is_ascii_digit() || c == '.'));
+        (self.stages[b]
+            .iter()
+            .chain(&self.hurt[b])
+            .flatten()
+            .copied())
+        .chain(self.leaves[b].map(|l| l.model))
+        .chain(numbers.filter_map(|n| n.parse().ok()))
+        .collect()
     }
 
     /// The worker model of a building type's faction, if it has one.
@@ -1478,7 +1566,7 @@ fn wall_block(
 /// where the deck meets the bank stay open. `deck` is the deck's colour
 /// (with its glow), `team` the owner's, which tints the posts and rails;
 /// `raise` lifts the whole tile, so the deck runs level with its banks
-/// (see [`crate::bridge_deck`]).
+/// (see [`crate::bridge_span`]).
 fn push_bridge_tile(
     s: &StructureView,
     deck: [u8; 4],
@@ -2172,7 +2260,7 @@ pub fn inside_left(path: &gc_sim::drawn::DrawnPath, hall: Vec2) -> Option<bool> 
 /// colour, dimmer as its hit points fall, and a bar over it once it is
 /// damaged, white for a moment as a blow lands (`flash`, 0 to 1).
 /// `across` is the way the camera looks along the ground, so the bars face
-/// it.
+/// it; `None` draws no bars.
 #[allow(clippy::too_many_arguments)]
 pub fn push(
     world: &World,
@@ -2183,12 +2271,11 @@ pub fn push(
     modelled: impl Fn(&StructureView) -> Option<f32>,
     leaves_modelled: impl Fn(&StructureView) -> bool,
     flash: impl Fn(StructureHandle) -> f32,
-    across: Vec2,
+    across: Option<Vec2>,
     decks: &Decks,
     lines: &WallLines,
     out: &mut Vec<BoxInstance>,
 ) {
-    let right = Vec2::new(-across.y, across.x);
     // The channel tiles that hold water, found once a channel is drawn.
     let mut full: Option<HashSet<(i32, i32)>> = None;
     for s in shown {
@@ -2225,6 +2312,13 @@ pub fn push(
                     .map_or(0.0, |f| f - ground(mid.x, mid.y));
                 push_bridge_tile(&s, [r, g, b, look.glow], team, &joined, raise, out);
             }
+        } else if model.is_some()
+            && matches!(
+                stats.role,
+                Role::Stakes | Role::Barricade | Role::Trap | Role::Bank | Role::Channel
+            )
+        {
+            // Its models draw it all.
         } else if matches!(
             stats.role,
             Role::Stakes | Role::Barricade | Role::Bank | Role::Channel
@@ -2286,9 +2380,10 @@ pub fn push(
                 (false, Some(_)) => {}
             }
         }
-        if s.hp >= s.max_hp {
+        let Some(across) = across.filter(|_| s.hp < s.max_hp) else {
             continue;
-        }
+        };
+        let right = Vec2::new(-across.y, across.x);
         let (lo, hi) = ground_range(&ground, &s);
         // A wall's tiles are side by side, so each bar is only a tile long.
         let len = if s.line.is_some() {
@@ -2305,14 +2400,15 @@ pub fn push(
         out.push(BoxInstance {
             pos: centre.to_array(),
             facing: across.to_array(),
-            size: [len + BAR_FRAME * 2.0, BAR_THICK, BAR_DEPTH],
+            // Below zero, as neither box may cast a shadow.
+            size: [len + BAR_FRAME * 2.0, -BAR_THICK, BAR_DEPTH],
             color: BAR_BACK,
             lift,
         });
         out.push(BoxInstance {
             pos: (centre - right * ((len - fill) / 2.0)).to_array(),
             facing: across.to_array(),
-            size: [fill, BAR_THICK + BAR_FRAME, BAR_DEPTH + BAR_FRAME],
+            size: [fill, -(BAR_THICK + BAR_FRAME), BAR_DEPTH + BAR_FRAME],
             color: flashed(bar_colour(frac), flash(s.handle)),
             lift: lift - BAR_FRAME / 2.0,
         });
@@ -2350,7 +2446,7 @@ pub fn push_nodes(world: &World, out: &mut Vec<BoxInstance>) {
 
 /// A gathering spot's size as a share of full: 1 while full, down to
 /// `NODE_LEAST` percent as it runs down.
-fn node_fill(n: &gc_sim::NodeView) -> f32 {
+pub fn node_fill(n: &gc_sim::NodeView) -> f32 {
     let left = n.left as f32 / n.full.max(1) as f32;
     (NODE_LEAST + (100.0 - NODE_LEAST) * left) / 100.0
 }
@@ -2454,25 +2550,36 @@ fn push_ribbon(
     }
 }
 
-/// Draw what moves along the Brood's root-veins (Conquest); the veins
-/// themselves are the ground's (`land.rs`). Where `side`'s burrowed workers
-/// work a node on the veins, a bright ribbon pulses from the node to the
-/// building that carries the load home; a node off the veins gets a dull
-/// stub and a red cross, so the break shows. `reveal_all` shows every
-/// side's workers too.
-pub fn push_veins(
-    world: &World,
-    side: PlayerId,
-    reveal_all: bool,
-    team: impl Fn(PlayerId) -> [u8; 3],
-    out: &mut Vec<BoxInstance>,
-) {
+/// What burrowed workers of `owner` at a node on or off the Brood's
+/// root-veins send home.
+pub struct VeinFlow {
+    pub owner: PlayerId,
+    /// The node.
+    pub from: Vec2,
+    /// The building that carries the load home; for a node that is `cut`
+    /// off, a little way toward the nearest veins, if there are any.
+    pub to: Option<Vec2>,
+    pub cut: bool,
+}
+
+impl VeinFlow {
+    /// The flow's colour, its side's being `team`.
+    pub fn colour(&self, team: [u8; 3]) -> [u8; 3] {
+        if self.cut {
+            CUT_COLOR
+        } else {
+            tint(VEIN_FLOW_COLOR, team, 25)
+        }
+    }
+}
+
+/// The flows of `side`'s workers, or everyone's if `reveal_all`: an enemy's
+/// can be in the fog.
+pub fn vein_flows(world: &World, side: PlayerId, reveal_all: bool) -> Vec<VeinFlow> {
     let Some(economy) = world.economy() else {
-        return;
+        return Vec::new();
     };
-    // The nodes burrowed workers are at, each once, with who works it:
-    // `side`'s own only, unless everything is shown (an enemy's workers
-    // can be in the fog).
+    // The nodes burrowed workers are at, each once, with who works it.
     let mut worked: Vec<(PlayerId, u16)> = Vec::new();
     for r in world.regiments.iter() {
         if (r.owner == side || reveal_all)
@@ -2482,55 +2589,70 @@ pub fn push_veins(
             worked.push((r.owner, node));
         }
     }
-    let tick = world.tick_count();
     let nodes = economy.node_positions();
-    for &(owner, node) in &worked {
+    let flow = |(owner, node): (PlayerId, u16)| {
+        let &node_at = nodes.get(usize::from(node))?;
+        let from = crate::from_fx_vec(node_at);
+        let home = world.vein_home(owner, node_at);
+        let to = match &home {
+            Some(v) => Some(crate::from_fx_vec(v.at)),
+            None => (world.veins())
+                .filter(|v| v.owner == owner)
+                .min_by_key(|v| (v.at - node_at).length_sq_raw())
+                .map(|v| {
+                    let d = crate::from_fx_vec(v.at) - from;
+                    from + d.normalize_or_zero() * CUT_STUB.min(d.length() / 2.0)
+                }),
+        };
+        Some(VeinFlow {
+            owner,
+            from,
+            to,
+            cut: home.is_none(),
+        })
+    };
+    worked.into_iter().filter_map(flow).collect()
+}
+
+/// Draw what moves along the Brood's root-veins (Conquest); the veins
+/// themselves are the ground's (`land.rs`). Where `side`'s burrowed workers
+/// work a node on the veins, a bright ribbon pulses from the node to the
+/// building that carries the load home; a node off the veins gets a dull
+/// stub and a red cross, so the break shows. `reveal_all` shows every
+/// side's workers too. Without `ribbons` only the crosses are drawn.
+pub fn push_veins(
+    world: &World,
+    side: PlayerId,
+    reveal_all: bool,
+    ribbons: bool,
+    team: impl Fn(PlayerId) -> [u8; 3],
+    out: &mut Vec<BoxInstance>,
+) {
+    let phase = (world.tick_count() / FLOW_PULSE_TICKS) as usize % 4;
+    for flow in vein_flows(world, side, reveal_all) {
         if out.len() >= MAX_BOX_INSTANCES {
             return;
         }
-        let Some(&node_at) = nodes.get(usize::from(node)) else {
-            continue;
-        };
-        let at = crate::from_fx_vec(node_at);
-        if let Some(v) = world.vein_home(owner, node_at) {
+        if let Some(to) = flow.to.filter(|_| ribbons) {
             // The Grub flows: pulses run from the node to the building
             // that carries it home.
+            let end = if flow.cut { 0.5 } else { 1.0 };
             push_ribbon(
-                at,
-                crate::from_fx_vec(v.at),
-                (VEIN_FLOW_WIDTH, VEIN_FLOW_WIDTH),
-                tint(VEIN_FLOW_COLOR, team(owner), 25),
+                flow.from,
+                to,
+                (VEIN_FLOW_WIDTH, VEIN_FLOW_WIDTH * end),
+                flow.colour(team(flow.owner)),
                 RIBBON_LIFT + 0.01,
-                |i| {
-                    let phase = (tick / FLOW_PULSE_TICKS) as usize % 4;
-                    if (i + 4 - phase).is_multiple_of(4) {
-                        150
-                    } else {
-                        80
-                    }
+                |i| match (i + 4 - phase).is_multiple_of(4) {
+                    _ if flow.cut => 0,
+                    true => 150,
+                    false => 80,
                 },
                 out,
             );
-            continue;
         }
-        // Cut off: a dull stub towards the nearest veins and a red cross on
-        // the node.
-        let nearest = world
-            .veins()
-            .filter(|v| v.owner == owner)
-            .min_by_key(|v| (v.at - node_at).length_sq_raw());
-        if let Some(v) = nearest {
-            let d = crate::from_fx_vec(v.at) - at;
-            let stub = d.normalize_or_zero() * CUT_STUB.min(d.length() / 2.0);
-            push_ribbon(
-                at,
-                at + stub,
-                (VEIN_FLOW_WIDTH, VEIN_FLOW_WIDTH * 0.5),
-                CUT_COLOR,
-                RIBBON_LIFT + 0.01,
-                |_| 0,
-                out,
-            );
+        if !flow.cut {
+            continue;
         }
         for facing in [Vec2::new(1.0, 1.0), Vec2::new(1.0, -1.0)] {
             if out.len() >= MAX_BOX_INSTANCES {
@@ -2538,7 +2660,7 @@ pub fn push_veins(
             }
             let [r, g, b] = CUT_MARK_COLOR;
             out.push(BoxInstance {
-                pos: at.to_array(),
+                pos: flow.from.to_array(),
                 facing: facing.normalize().to_array(),
                 size: [0.25, 0.1, 1.5],
                 color: [r, g, b, CUT_GLOW],
@@ -2792,6 +2914,8 @@ pub fn push_reliquary_rings(foot: [i32; 4], glow: u8, out: &mut Vec<BoxInstance>
 /// raises the dead is aimed.
 const GRAVE_BONE_COLOR: [u8; 3] = [205, 198, 176];
 const GRAVE_BONE_LIT_COLOR: [u8; 3] = [250, 245, 225];
+/// How brightly a grave model shows while a raising is aimed.
+const GRAVE_LIT_HIGHLIGHT: u8 = 90;
 /// The bones' thickness and height, and their length for one corpse and
 /// the most a grave's bones grow to.
 const GRAVE_BONE_THICK: f32 = 0.1;
@@ -2823,20 +2947,36 @@ pub fn grave_marks(at: Vec2, dead: u16, lit: bool) -> [BoxInstance; 2] {
 }
 
 /// Draw the field's graves (Conquest, for a side whose meter is Tithe),
-/// those `seen` allows, as crossed bones; `lit` while a contract that raises
-/// the dead is being aimed.
+/// those `seen` allows, as crossed bones, or as grave models on `ground`
+/// where `art` has them; `lit` while a contract that raises the dead is
+/// being aimed.
 pub fn push_graves(
     world: &World,
     seen: impl Fn(Vec2) -> bool,
     lit: bool,
+    mut art: Option<&mut Art>,
+    ground: impl Fn(Vec2) -> f32,
     out: &mut Vec<BoxInstance>,
 ) {
     for (at, dead) in world.graves() {
         let at = crate::from_fx_vec(at);
-        if out.len() + 2 > MAX_BOX_INSTANCES {
-            return;
+        if !seen(at) {
+            continue;
         }
-        if seen(at) {
+        if let Some(art) = art.as_deref_mut()
+            && let Some(model) = art.props.grave(dead)
+        {
+            let prop = Prop {
+                scale: props::GRAVE_SCALE,
+                highlight: if lit { GRAVE_LIT_HIGHLIGHT } else { 0 },
+                still: true,
+                ..Prop::at(at)
+            };
+            if props::put(art, model, prop, ground(at)) {
+                continue;
+            }
+        }
+        if out.len() + 2 <= MAX_BOX_INSTANCES {
             out.extend(grave_marks(at, dead, lit));
         }
     }
@@ -3333,7 +3473,7 @@ pub fn manned_slot(
     let Some((looks, kit)) = looks.and_then(|l| l.wall_kit_for(s.building).map(|k| (l, k))) else {
         return slot;
     };
-    if kit.has_walkway() {
+    if let Some((deck, back)) = kit.walk() {
         // As the kit is laid.
         let (centre, dir) = match shape {
             Some(shape) => (slot.centre, (shape.to - shape.from).normalize_or(Vec2::X)),
@@ -3343,8 +3483,8 @@ pub fn manned_slot(
             }
         };
         let front = crate::wall_kit::front(dir, sides.out(s, centre, dir));
-        slot.centre = centre - front * crate::wall_kit::WALKWAY_BACK;
-        slot.lift = crate::wall_kit::WALKWAY_DECK;
+        slot.centre = centre - front * back;
+        slot.lift = deck;
     } else {
         slot.lift = looks.top(kit.run());
     }
@@ -3932,8 +4072,12 @@ mod tests {
                 .map(|k| models.by_name(&stage_name(&table.names[i], k)))
                 .collect();
             // Bridges are built from the timber kit, and some walls from
-            // wall kits.
-            if stats.is_bridge() || looks.wall_kits[i].is_some() {
+            // wall kits, moats and banks from ditch kits.
+            if stats.is_bridge()
+                || stats.role == Role::Ramp
+                || looks.wall_kits[i].is_some()
+                || looks.ditch_kits[i].is_some()
+            {
                 continue;
             }
             if own.iter().any(Option::is_some) {
@@ -4040,58 +4184,92 @@ mod tests {
                 dressed.extend(leaf.map(|l| l.model));
             }
         }
-        let still = models.models.iter().filter(|m| m.is_still()).count();
-        // Stakes and barricades are drawn as boxes: a model their name would
-        // find is left unused.
-        // And the walls built from a wall kit leave their one-piece models.
-        let unused = (table.names.iter().zip(&table.stats).zip(&looks.wall_kits))
-            .filter(|((_, s), kit)| boxed_line(s) || kit.is_some())
-            .flat_map(|((n, _), _)| (0..STAGES).map(move |k| stage_name(n, k)))
-            .filter(|n| models.by_name(n).is_some())
-            .count();
-        // So is the old one-tile bridge model.
-        let bridge = (0..STAGES)
-            .filter(|&k| models.by_name(&stage_name(SHARED_BRIDGE, k)).is_some())
-            .count();
-        // And the timber bridge kit's pieces (assets-src/buildings/bridges.ron:
-        // "Bridge Deck A", "Bridge Pier L2 Mid", ...): `bridge_kit` lays them
-        // along each bridge, so none dresses a building by name.
-        let kit = models
-            .models
+        // The rest are known by name: what a kit lays along a line or a
+        // crossing, a one-piece look its kit replaced, or a look the game
+        // does not draw yet.
+        let replaced: std::collections::BTreeSet<String> =
+            (table.names.iter().zip(&table.stats).zip(&looks.wall_kits))
+                .filter(|((_, s), kit)| boxed_line(s) || s.role == Role::Ramp || kit.is_some())
+                .flat_map(|((n, _), _)| (0..STAGES).map(move |k| stage_name(n, k)))
+                .chain((0..STAGES).map(|k| stage_name(SHARED_BRIDGE, k)))
+                .collect();
+        let laid = |n: &str| {
+            [
+                // `bridge_kit` and `wall_kit` (bridges.ron, wall-kits.ron).
+                "Bridge ",
+                "Palisade Kit ",
+                "Bone Fence ",
+                "Ossuary Wall ",
+                "Mausoleum Wall ",
+                "Stone Wall ",
+                "Castle Wall ",
+                "Resin Ridge ",
+                "Chitin Wall ",
+                "Thorn Bulwark ",
+                "Light Curtain ",
+                "Glass Wall ",
+                "Singing Wall ",
+                "Stakes",
+                "Bone Stakes ",
+                "Spine Stakes ",
+                "Shard Stakes ",
+                "Cart Barricade ",
+                "Coffin Barricade ",
+                "Husk Barricade ",
+                "Glass Barricade ",
+            ]
             .iter()
-            .filter(|m| m.is_still() && m.name().starts_with("Bridge "))
-            .count();
-        // And the wall kits' pieces (assets-src/buildings/wall-kits.ron:
-        // "Palisade Kit Run A", "Bone Fence Kit L3 Run B", ...): a generator
-        // lays them along each drawn wall, so none dresses a building by name.
-        // So are the dam kits' ("Weir Kit Deck", ...).
-        let kit = kit
-            + models
-                .models
+            .any(|p| n.starts_with(p))
+                || (crate::dam_kit::KITS.iter()).any(|(_, p)| n.starts_with(&format!("{p} ")))
+                || crate::siege_kit::is_part(n)
+        };
+        let waiting = |n: &str| {
+            // An old model whose name a new one took.
+            n.starts_with('~')
+                // Works the game has no building for yet.
+                || [
+                    "Moat",
+                    "Earth Bank",
+                    "Gnawed D",
+                    "Spoil Bank",
+                    "Burial D",
+                    "Grave Bank",
+                    "Mirror C",
+                    "Crystal Levee",
+                ]
                 .iter()
-                .filter(|m| {
-                    m.is_still()
-                        && (m.name().starts_with("Palisade Kit ")
-                            || m.name().starts_with("Bone Fence Kit ")
-                            // The dam kits (assets-src/buildings/dams.ron): `dam_kit`.
-                            || crate::dam_kit::KITS
-                                .iter()
-                                .any(|(_, prefix)| m.name().starts_with(&format!("{prefix} "))))
-                })
-                .count();
-        // And the siege kit's tower looks, chunks and ramp pieces
-        // (assets-src/buildings/siege-kit.ron, siege-ramps.ron).
-        let kit = kit
-            + models
-                .models
-                .iter()
-                .filter(|m| m.is_still() && crate::siege_kit::is_part(m.name()))
-                .count();
-        assert_eq!(
-            dressed.len() + unused + bridge + kit,
-            still,
-            "a building model's name matches no building"
-        );
+                .any(|p| n.starts_with(p))
+                // The Brood's, Choir's and Concord's own bridges, which are
+                // still built from the timber kit.
+                || ["Chitin Sp", "Glass Sp", "Bone Caus"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
+                || n.starts_with("Cocoon")
+                // Worn looks and the pieces of a fall.
+                || [" Piece", " Damaged", " Breach", " Lost", " Broken", " Partial Gap", " Rubble", " Cracked", " Sprung", " Burst"]
+                    .iter()
+                    .any(|p| n.contains(p))
+                || n == "Palisade Tips Lost"
+                || n.starts_with("Palisade Half Run Stage")
+                // The houses the scenery takes (scenery.rs).
+                || ["Grubfolk ", "Haystack", "Market Stall", "Wattle Fence"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
+                // Small things `props` draws none of yet: a plain chip, the
+                // other shots, the Ancestors' standard and the torches. (The
+                // Bloodseep is a landmark.)
+                || ["Chips", "Standard Ancestors"].contains(&n)
+                || ["Shots ", "Torch", "Bloodseep"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
+        };
+        let lost: Vec<&str> = (models.models.iter().enumerate())
+            .filter(|(m, r)| r.is_still() && !dressed.contains(m))
+            .map(|(_, r)| r.name())
+            .filter(|n| !crate::props::names().any(|p| p == *n))
+            .filter(|n| !replaced.contains(*n) && !laid(n) && !waiting(n))
+            .collect();
+        assert!(lost.is_empty(), "models that match no building: {lost:?}");
         assert!(
             looks.stages[0][FINISHED].is_some(),
             "the Clan Hall has no model"
@@ -4133,7 +4311,7 @@ mod tests {
             width: 5,
             depth: 5,
             turn: 0,
-            hp: 10,
+            hp: 100,
             max_hp: 100,
             built_percent: 30,
             upgrading: None,
@@ -4150,6 +4328,33 @@ mod tests {
         assert_eq!(looks.crew_of(&s), None);
         s.built_percent = 100;
         assert_eq!(model(&s), Some("Clan Hall"));
+        // Hurt, it is holed; a tower loses its top as well.
+        // (Only the art files have those looks.)
+        if models.by_name("Clan Hall Damaged").is_some() {
+            s.hp = 59;
+            assert_eq!(model(&s), Some("Clan Hall Damaged"));
+            s.building = id(&table, "Watchtower");
+            assert_eq!(model(&s), Some("Watchtower Damaged"));
+            s.hp = 29;
+            assert_eq!(model(&s), Some("Watchto Battlements Lost"));
+            // One that shares its cut name with another's look keeps its own.
+            for (name, look) in [
+                ("Castle Keep", "Castle Keep Damaged"),
+                ("Great Hive", "Great Hive Damaged"),
+                ("Great Bell Tower", "Great Bell Tower Damaged"),
+                ("Ossuary", "Ossuary Damaged"),
+                ("Ossuary Catapult", "Ossuary Catapult Damaged"),
+                ("Great Horoku Tower", "Great H Battlements Lost"),
+                ("Great Ballista Yagura", "Great B Battlements Lost"),
+            ] {
+                // (A build may have only some factions' art.)
+                if models.by_name(look).is_some() {
+                    s.building = id(&table, name);
+                    assert_eq!(model(&s), Some(look));
+                }
+            }
+        }
+        (s.building, s.hp) = (hall, 100);
         // An upgrade shows the old hall, then the upgrade going up (or the
         // old hall while the upgrade has no model), with a crew at work.
         s.upgrading = Some((keep, 20));

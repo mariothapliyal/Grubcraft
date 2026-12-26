@@ -30,6 +30,7 @@ Main at 4827c14, 2026-12-21. Nothing in the repository was changed. Paths are fr
 - Verify: `gh run rerun 50634701447 --failed`, then `latest` shows 4827c14. Later, a deliberate 10% slowdown still fails on callgrind.
 
 ### INFRA-2 · Continue a match from its recording: saves, crash recovery and host loss without snapshots
+**Built:** offline 2026-12-23, with friends and from a list 2026-12-26 (docs/11, Save, load and replays).
 - Kind: mechanic
 - Payoff: huge. A match can be stopped and picked up another evening, a crash costs at most a minute, and a host who quits no longer ends the game for everyone.
 - Effort: L for all of it, M for one machine only. Risk: medium. No sim change (one `FORMAT` bump).
@@ -151,6 +152,7 @@ Main at 4827c14, 2026-12-21. Nothing in the repository was changed. Paths are fr
 - Verify: the same list of tests by name before and after, and the wall time of three runs.
 
 ### INFRA-9 · Rejoin that survives a new address, and catches up at full speed
+**Built 2026-12-26** (docs/11, Disconnects and rejoining).
 - Kind: bug
 - Payoff: medium. A friend whose laptop hops from Wi-Fi to cable can get back in, and waits less.
 - Effort: M, Risk: low. No sim change; `PROTOCOL` bump.
@@ -221,7 +223,7 @@ Main at 4827c14, 2026-12-21. Nothing in the repository was changed. Paths are fr
   - `sha2` has no row in `docs/dependencies.md`, which its own rule asks for. docs/11 stops at protocol 60 (it is 64).
   - The repository is 419 MB on GitHub, and each art bake adds whole packs. INFRA-3 could move the packs to release assets later. Do not rewrite history for it.
   - `cpal` 0.16 brings a second copy of the `windows` crate (0.54 beside 0.62). Try the next `cpal` when it is due anyway.
-  - Dead constants: `SHALLOWS_DEPTH` is only named in a comment, `EXTRA_ROCKS` is never read, `Raster` water's `fords` is kept under `allow(dead_code)`.
+  - Dead constants: `SHALLOWS_DEPTH` and `EXTRA_ROCKS` (gone, December 2026); `Raster` water's `fords` is kept under `allow(dead_code)` for the tests' reports.
 
 ---
 

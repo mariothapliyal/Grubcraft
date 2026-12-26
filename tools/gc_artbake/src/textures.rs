@@ -319,11 +319,6 @@ fn shrink(img: &Image, path: &Path, enc: Encoding, target: usize) -> Result<Laye
     Ok(layer)
 }
 
-/// A map read from `path` and shrunk to [`TEXTURE_SIZE`], in linear values.
-pub(crate) fn load_layer(path: &Path, enc: Encoding) -> Result<Layer, String> {
-    shrink(&load_png(path)?, path, enc, TEXTURE_SIZE as usize)
-}
-
 /// One material: what the pack says of it, and the BC7 blocks of its layers,
 /// each with its mips, back to back.
 pub fn bake(

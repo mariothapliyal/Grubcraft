@@ -31,6 +31,8 @@ pub(crate) struct ThroneSeen {
     exiled: u8,
     out: u8,
     heart_open: bool,
+    /// How long the Heart had to be held (see [`gc_sim::HEART_WAKES`]).
+    heart_hold: u32,
     /// When a main building of the viewer's side last took a blow.
     struck: Option<u32>,
 }
@@ -73,6 +75,17 @@ fn ended_words(why: &str) -> String {
 /// two spaces, which wrapped text loses.
 pub(crate) fn result_words(outcome: &str) -> String {
     outcome.replacen("  ", ": ", 1)
+}
+
+/// The news as the Titan wakes, for the `first` time or once more, and
+/// holding its Heart for `hold` ticks wins.
+fn waking_words(first: bool, hold: u32) -> String {
+    let hold = gc_ai::lens::clock(hold);
+    if first {
+        format!("The ground groans: the Titan is waking. Holding its Heart for {hold} now wins")
+    } else {
+        format!("The Titan is nearly awake: holding its Heart for {hold} now wins")
+    }
 }
 
 /// The banner's words for who holds the Titan's Heart, and how the hold is
@@ -167,8 +180,8 @@ impl Running {
             let text = heart_words(me == Some(holder), ally, &name, heart.pace);
             out.push(Objective {
                 waits: heart.pace != HeartPace::Counting,
-                left_secs: Some(secs(HEART_HOLD_TICKS.saturating_sub(held))),
-                bar: Some(thousandths(held, HEART_HOLD_TICKS)),
+                left_secs: Some(secs(heart.hold.saturating_sub(held))),
+                bar: Some(thousandths(held, heart.hold)),
                 ..banner(HEART, 4, AlertKind::Titan, text)
             });
         }
@@ -386,17 +399,26 @@ impl Running {
         let out = (players.clone())
             .filter(|&p| world.is_out(p))
             .fold(0u8, |m, p| m | 1 << p);
-        let heart_open = world.heart().is_some_and(|h| h.open);
+        let heart = world.heart();
+        let heart_open = heart.is_some_and(|h| h.open);
+        let heart_hold = heart.map_or(0, |h| h.hold);
         let seen = &self.hud.throne;
         let follows = seen.tick.is_some_and(|t| t + 1 == now);
         let mut news = Vec::new();
+        let of_heart = |text| {
+            let mut told = News::new(AlertKind::Titan, text);
+            told.at = heart.map(|h| from_fx_vec(h.at).to_array());
+            told
+        };
         if follows && !catching_up && world.verdict().is_none() {
             if heart_open && !seen.heart_open {
-                let hold = gc_ai::lens::clock(HEART_HOLD_TICKS);
+                let hold = gc_ai::lens::clock(heart_hold);
                 let text = format!("The Titan's Heart can be held: hold it for {hold} to win");
-                let mut opened = News::new(AlertKind::Titan, text);
-                opened.at = world.heart().map(|h| from_fx_vec(h.at).to_array());
-                news.push(opened);
+                news.push(of_heart(text));
+            }
+            if heart_hold < seen.heart_hold {
+                let first = seen.heart_hold == HEART_HOLD_TICKS;
+                news.push(of_heart(waking_words(first, heart_hold)));
             }
             for p in players.filter(|&p| Some(p) != me) {
                 let bit = 1u8 << p;
@@ -420,6 +442,7 @@ impl Running {
             exiled,
             out,
             heart_open,
+            heart_hold,
             struck: seen.struck,
         };
         for n in news {
@@ -447,6 +470,9 @@ mod tests {
             heart_words(true, true, "Red", HeartPace::Contested),
             "You hold the Titan's Heart: contested, the count waits"
         );
+        let [(_, two), (_, one)] = gc_sim::HEART_WAKES;
+        assert!(waking_words(true, two).ends_with("Holding its Heart for 2:00 now wins"));
+        assert!(waking_words(false, one).ends_with("holding its Heart for 1:00 now wins"));
         assert_eq!(
             result_words("DEFEAT  Red holds the field after 7:06"),
             "DEFEAT: Red holds the field after 7:06"

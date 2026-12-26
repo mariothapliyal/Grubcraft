@@ -26,6 +26,10 @@ use bytemuck::{Pod, Zeroable};
 use crate::particle_atlas;
 use glam::Vec3;
 
+pub(crate) mod battle_fx;
+pub mod spells;
+use battle_fx::{BattleFx, Eye};
+
 /// Slots in the ring buffer: the most particles alive at once.
 pub const MAX_PARTICLES: usize = 32_768;
 
@@ -86,9 +90,35 @@ pub enum Shape {
     /// A lumpy fireball (High and Ultra only).
     Fireball0,
     Fireball1,
+    /// The battle effects' animated picture sheets, in the order of
+    /// [`gc_assets::effects::SHEETS`]: drawn by `battle_fx.rs`, which plays
+    /// one over the particle's life (or for ever, for a fire asked for again
+    /// every frame) at `size` for half its side, tinted `color`, with
+    /// `light` of its own.
+    FireSmall,
+    FireBuilding,
+    EmberSheet,
+    SmokeColumn,
+    SmokePuff,
+    DustMarch,
+    DustCharge,
+    DustCollapse,
+    BurstRocket,
+    BurstFirepot,
+    SplashWater,
+    SprayWater,
+    SplashAcid,
+    BloodHit,
+    GlassBreak,
 }
 
 impl Shape {
+    /// Which picture sheet this is (a place in
+    /// [`gc_assets::effects::SHEETS`]), if it is one.
+    pub fn sheet(self) -> Option<usize> {
+        (self as usize).checked_sub(Shape::FireSmall as usize)
+    }
+
     pub const PUFFS: [Shape; 4] = [Shape::PuffA, Shape::PuffB, Shape::PuffC, Shape::PuffD];
     pub const TONGUES: [Shape; 4] = [
         Shape::Tongue0,
@@ -149,6 +179,10 @@ pub struct Particle {
     pub spin: i8,
     /// Varies the turn it starts in, its flicker and its wind.
     pub seed: u8,
+    /// How brightly a picture sheet shines by itself: its flames, its glints
+    /// or, for smoke, the glow of the fire it rises from. Nothing else reads
+    /// it.
+    pub light: f32,
 }
 
 impl Default for Particle {
@@ -168,6 +202,7 @@ impl Default for Particle {
             flags: 0,
             spin: 0,
             seed: 0,
+            light: 0.0,
         }
     }
 }
@@ -462,6 +497,13 @@ pub(crate) struct ParticlesGpu {
     ring: Ring,
     /// Particles spawned since the last frame, waiting to be written.
     pending: Vec<ParticleInstance>,
+    /// The effects drawn from picture sheets, and what their pipeline is made
+    /// with.
+    battle: BattleFx,
+    /// The shapes of the abilities and powers.
+    spells: spells::Spells,
+    world_layout: wgpu::BindGroupLayout,
+    hdr: crate::Hdr,
 }
 
 /// One mip of an atlas: width, height and texels.
@@ -540,6 +582,16 @@ fn atlas_group(
     (group, bytes)
 }
 
+/// What the clouds and lights leave in the drawn image's alpha, which is 1
+/// before them: more by how much they cover, a little less for light added
+/// (`fx_mark` in particles.wgsl). temporal.wgsl gathers fewer frames there, as
+/// it cannot follow how they move.
+const MARKS: wgpu::BlendComponent = wgpu::BlendComponent {
+    src_factor: wgpu::BlendFactor::One,
+    dst_factor: wgpu::BlendFactor::One,
+    operation: wgpu::BlendOperation::Add,
+};
+
 /// The particle pipeline made from the Standard world shader (`high` false)
 /// or from the High and Ultra one.
 fn pipeline(
@@ -548,10 +600,7 @@ fn pipeline(
     hdr: crate::Hdr,
     high: bool,
 ) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("particles.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(shader_source_for(high).into()),
-    });
+    let shader = crate::shader::module(device, "particles.wgsl", shader_source_for(high));
     let instance_layout = wgpu::VertexBufferLayout {
         array_stride: size_of::<ParticleInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
@@ -560,7 +609,7 @@ fn pipeline(
             5 => Unorm8x4, 6 => Unorm8x4, 7 => Float32x3, 8 => Uint8x4
         ],
     };
-    // Premultiplied: alpha for dust and smoke, and a zero alpha adds light.
+    // Premultiplied: alpha for dust and smoke, and next to none adds light.
     let premultiplied = wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
         dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
@@ -597,7 +646,7 @@ fn pipeline(
                 format: hdr.format,
                 blend: Some(wgpu::BlendState {
                     color: premultiplied,
-                    alpha: premultiplied,
+                    alpha: MARKS,
                 }),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
@@ -682,6 +731,10 @@ pub(crate) fn make(
         fire_dies: 0.0,
         ring: Ring::default(),
         pending: Vec::new(),
+        battle: BattleFx::default(),
+        spells: spells::Spells::default(),
+        world_layout: world_layout.clone(),
+        hdr,
     };
     if high {
         gpu.prepare(device, queue, crate::Tier::High);
@@ -704,7 +757,7 @@ impl ParticlesGpu {
     /// The RGBA atlas of High and Ultra as it is now (0 until it is made; it
     /// is made, and swapped for Ultra's finer one, after the renderer is).
     pub fn rich_bytes(&self) -> u64 {
-        self.rich.as_ref().map_or(0, |r| r.bytes)
+        self.rich.as_ref().map_or(0, |r| r.bytes) + self.battle.bytes()
     }
 
     /// Have the atlas the tier draws from: High and Ultra's RGBA one, made
@@ -714,6 +767,9 @@ impl ParticlesGpu {
     /// ([`ParticlesGpu::flush`]), so the pictures never wait on it.
     pub fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, tier: crate::Tier) {
         self.ultra_wanted = tier == crate::Tier::Ultra;
+        self.battle.prepare(device, queue, self.hdr, tier);
+        self.spells
+            .prepare(device, &self.world_layout, self.hdr, tier);
         let rich = tier != crate::Tier::Standard;
         if self.was_rich && !rich && self.fire_dies > self.clock {
             // Standard's text has no flame pictures: a tongue or fireball
@@ -793,8 +849,13 @@ impl ParticlesGpu {
     /// Queue particles to start at the next frame. A flood larger than the
     /// ring keeps its newest.
     pub fn spawn(&mut self, particles: &[Particle]) {
-        self.pending
-            .extend(particles.iter().map(ParticleInstance::from));
+        for p in particles {
+            if p.shape.sheet().is_some() {
+                self.battle.spawn(p);
+            } else {
+                self.pending.push(ParticleInstance::from(p));
+            }
+        }
         keep_newest(&mut self.pending);
     }
 
@@ -802,6 +863,27 @@ impl ParticlesGpu {
     pub fn clear(&mut self) {
         self.pending.clear();
         self.ring = Ring::default();
+        self.battle.clear();
+    }
+
+    /// How to read the battle effects' picture sheets, for High and Ultra.
+    pub fn set_sheets(
+        &mut self,
+        device: &wgpu::Device,
+        read: battle_fx::ReadSheets,
+    ) -> Result<(), String> {
+        self.battle.set_pack(device, &self.world_layout, read)
+    }
+
+    pub fn sheets_ready(&self) -> bool {
+        self.battle.ready()
+    }
+
+    /// Lay out the sheets' clouds for a frame seen through `view_proj` from
+    /// `eye`, after [`ParticlesGpu::flush`].
+    pub fn look(&mut self, queue: &wgpu::Queue, view_proj: glam::Mat4, eye: Vec3) {
+        self.battle
+            .frame(queue, self.clock, Eye { at: eye, view_proj });
     }
 
     /// Write the queued particles into the ring, born at effects time `now`
@@ -863,9 +945,12 @@ impl ParticlesGpu {
         other: Option<&wgpu::RenderPipeline>,
         rich: bool,
     ) -> u32 {
+        // The clouds before the sparks and embers among them, which are small
+        // and bright and show through; under both, the spells' shapes.
+        let clouds = self.spells.draw(pass) + self.battle.draw(pass);
         let runs = self.ring.live_runs();
         if runs[0].1 == 0 {
-            return 0;
+            return clouds;
         }
         pass.set_pipeline(other.unwrap_or(&self.pipeline));
         let group = match (&self.rich, rich) {
@@ -874,7 +959,7 @@ impl ParticlesGpu {
         };
         pass.set_bind_group(1, group, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..));
-        let mut calls = 0;
+        let mut calls = clouds;
         for (first, end) in runs.into_iter().filter(|&(first, end)| end > first) {
             pass.draw(0..4, first..end);
             calls += 1;

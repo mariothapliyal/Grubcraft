@@ -4,9 +4,13 @@ use crate::bank::Bus;
 use crate::bank::{Bank, BankError, SoundId};
 use crate::mixer::{Meter, Mixer};
 use crate::queue::{Command, DELAY_STEP, Producer, channel};
+use crate::reverb::Room;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
+use std::cell::{Cell, RefCell};
 use std::fmt;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -45,17 +49,67 @@ fn device_err(e: impl fmt::Display) -> AudioError {
 
 /// A running audio output. Dropping it stops the sound.
 pub struct Audio {
-    commands: Producer,
+    output: Output,
     meter: Arc<Meter>,
     /// Set by the stream's error callback (headphones unplugged, device
     /// removed): the stream is dead and the game should call `start` again.
     lost: Arc<AtomicBool>,
     device: String,
     rate: u32,
-    _stream: Stream,
+}
+
+enum Output {
+    Card { commands: Producer, _stream: Stream },
+    Log(Log),
+}
+
+/// Where the commands go instead of a sound card (see [`Audio::log`]).
+struct Log {
+    file: RefCell<BufWriter<File>>,
+    /// Seconds into the match film (as the game tells it).
+    now: Cell<f64>,
 }
 
 impl Audio {
+    /// No sound card: every command is written to `path`, a line each of the
+    /// time ([`Audio::set_log_time`]) and the packed command, for
+    /// `examples/render_log.rs` to mix later. For films, which are drawn
+    /// slower than they play, and for machines with no sound output.
+    pub fn log(path: &str) -> std::io::Result<Audio> {
+        Ok(Audio {
+            output: Output::Log(Log {
+                file: RefCell::new(BufWriter::new(File::create(path)?)),
+                now: Cell::new(0.0),
+            }),
+            meter: Arc::new(Meter::default()),
+            lost: Arc::new(AtomicBool::new(false)),
+            device: format!("log {path}"),
+            rate: 48_000,
+        })
+    }
+
+    /// The time the next commands are logged at, in seconds. Does nothing
+    /// for a sound card.
+    pub fn set_log_time(&self, seconds: f64) {
+        if let Output::Log(log) = &self.output {
+            log.now.set(seconds);
+            // A film is ended by killing the game.
+            let _ = log.file.borrow_mut().flush();
+        }
+    }
+
+    fn send(&self, command: Command) {
+        match &self.output {
+            Output::Card { commands, .. } => {
+                commands.push(command);
+            }
+            Output::Log(log) => {
+                let (now, word) = (log.now.get(), command.pack());
+                let _ = writeln!(log.file.borrow_mut(), "{now:.4} {word}");
+            }
+        }
+    }
+
     /// Open the default output device and start mixing. The bank must hold
     /// every sound; the game carries on silently if this returns an error.
     pub fn start(bank: Bank<'static>) -> Result<Audio, AudioError> {
@@ -109,26 +163,23 @@ impl Audio {
         stream.play().map_err(device_err)?;
 
         Ok(Audio {
-            commands: producer,
+            output: Output::Card {
+                commands: producer,
+                _stream: stream,
+            },
             meter,
             lost,
             device: device.name().unwrap_or_else(|_| "unknown".into()),
             rate,
-            _stream: stream,
         })
     }
 
     /// Play a sound. `gain` is 0..=1 (already reduced for distance), `pan` is
     /// -1 (left) to 1 (right), `priority` decides who is cut off when the 32
-    /// voices are all busy. Silent sounds are not sent.
-    pub fn play(&self, sound: SoundId, gain: f32, pan: f32, priority: u8) {
-        self.play_muffled(sound, gain, pan, priority, 0.0, 1.0, 0.0);
-    }
-
-    /// Like [`play`](Audio::play), with the highs taken off: `dull` is 0
-    /// (clear) to 1 (muffled), how distance changes a sound; `speed` plays
-    /// it faster (above 1) or slower, up to an octave either way; `delay`
-    /// holds it back that many seconds (up to 2.5).
+    /// voices are all busy. `dull` takes the highs off, 0 (clear) to 1
+    /// (muffled), how distance changes a sound; `speed` plays it faster
+    /// (above 1) or slower, up to an octave either way; `delay` holds it back
+    /// that many seconds (up to 2.5).
     #[allow(clippy::too_many_arguments)]
     pub fn play_muffled(
         &self,
@@ -144,7 +195,7 @@ impl Audio {
         if gain == 0 {
             return;
         }
-        self.commands.push(Command::Play {
+        self.send(Command::Play {
             sound,
             gain,
             pan: to_pan(pan),
@@ -162,7 +213,7 @@ impl Audio {
     /// The mixer glides to the new values, so this is cheap to call as the
     /// scene changes.
     pub fn set_bed(&self, bed: usize, level: f32, pan: f32, dull: f32) {
-        self.commands.push(Command::Bed {
+        self.send(Command::Bed {
             bed: bed as u8,
             level: to_byte(level),
             pan: to_pan(pan),
@@ -172,37 +223,42 @@ impl Audio {
 
     /// 0 = calm music, 1 = full battle layer; it fades between them.
     pub fn set_music_intensity(&self, intensity: f32) {
-        self.commands
-            .push(Command::MusicIntensity(to_byte(intensity)));
+        self.send(Command::MusicIntensity(to_byte(intensity)));
     }
 
     /// 0 stops the music.
     pub fn set_music_volume(&self, volume: f32) {
-        self.commands.push(Command::MusicVolume(to_byte(volume)));
+        self.send(Command::MusicVolume(to_byte(volume)));
+    }
+
+    /// The place the match is heard in now; the mixer glides to it.
+    pub fn set_room(&self, room: Room) {
+        self.send(Command::Room {
+            size: to_byte(room.size),
+            bright: to_byte(room.bright),
+            wet: to_byte(room.wet),
+            echo: to_byte(room.echo),
+        });
     }
 
     /// Switch the music to theme `theme` ([`SoundId::theme`]): the old one
     /// fades out, then the new one fades in.
     pub fn set_music_theme(&self, theme: u8) {
-        self.commands.push(Command::MusicTheme(theme));
+        self.send(Command::MusicTheme(theme));
     }
 
     pub fn set_master_volume(&self, volume: f32) {
-        self.commands.push(Command::MasterVolume(to_byte(volume)));
+        self.send(Command::MasterVolume(to_byte(volume)));
     }
 
     /// The volume of a bus (0..=1): applies to sounds already playing too.
     pub fn set_bus_volume(&self, bus: Bus, volume: f32) {
-        self.commands.push(Command::BusVolume(bus, to_byte(volume)));
-    }
-
-    pub fn stop_effects(&self) {
-        self.commands.push(Command::StopEffects);
+        self.send(Command::BusVolume(bus, to_byte(volume)));
     }
 
     /// Forget the sounds played with a delay that have not started yet.
     pub fn drop_waiting(&self) {
-        self.commands.push(Command::DropWaiting);
+        self.send(Command::DropWaiting);
     }
 
     /// Effect voices playing now.

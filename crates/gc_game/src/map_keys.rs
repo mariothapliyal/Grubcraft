@@ -90,16 +90,6 @@ impl From<MapPreviewKey> for MapKey {
     }
 }
 
-/// The renderer's tier of look for a Graphics preset.
-pub(crate) fn tier_of(preset: gc_ui::settings::GraphicsPreset) -> gc_render::Tier {
-    use gc_ui::settings::GraphicsPreset;
-    match preset {
-        GraphicsPreset::Battery | GraphicsPreset::Balanced => gc_render::Tier::Standard,
-        GraphicsPreset::High => gc_render::Tier::High,
-        GraphicsPreset::Ultra => gc_render::Tier::Ultra,
-    }
-}
-
 /// The prepared look a lobby's time of day stands for.
 pub(crate) fn preset_of(time_of_day: gc_ui::lobby::TimeOfDay) -> gc_render::LookPreset {
     use gc_ui::lobby::TimeOfDay;
@@ -175,6 +165,7 @@ pub(crate) fn print_memory(renderer: &Renderer) {
     if let Some(c) = mem.current {
         eprintln!("  process  {:>8.2}", mb(c as usize));
     }
+    renderer.print_allocations();
 }
 
 /// What the renderer draws `map`'s ground with, worked out on this thread:

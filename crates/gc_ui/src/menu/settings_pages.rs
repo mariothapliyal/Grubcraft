@@ -188,7 +188,7 @@ pub const ROWS: [Row; 32] = [
         Page::Interface,
         "check_for_updates",
         "Check for updates",
-        "Looks for a newer build on the main menu. Takes effect next launch.",
+        "Looks for a newer version on the main menu. Takes effect next launch.",
     ),
     row(
         Page::Controls,
@@ -210,9 +210,9 @@ pub const ROWS: [Row; 32] = [
     ),
     row(
         Page::Controls,
-        "take_command",
+        "hero_view",
         "Hero view (F6)",
-        "Lets F6 take command of a hero in first person.",
+        "F6 plays the selected hero; V swaps first and third person.",
     ),
     row(
         Page::Controls,
@@ -272,7 +272,14 @@ pub const ROWS: [Row; 32] = [
 
 /// Fields with no row: what the game keeps for itself, and the keys, which
 /// have their own list on the Controls page.
-pub const FILE_ONLY: [&str; 5] = ["last_game", "hint_matches", "skirmish", "host", "keys"];
+pub const FILE_ONLY: [&str; 6] = [
+    "last_game",
+    "last_pass",
+    "hint_matches",
+    "skirmish",
+    "host",
+    "keys",
+];
 
 /// Put the field named `field` back to its default.
 fn reset(s: &mut Settings, field: &str) {
@@ -300,7 +307,7 @@ fn reset(s: &mut Settings, field: &str) {
         "smooth_camera" => s.smooth_camera = d.smooth_camera,
         "pan_speed" => s.pan_speed = d.pan_speed,
         "edge_scroll" => s.edge_scroll = d.edge_scroll,
-        "take_command" => s.take_command = d.take_command,
+        "hero_view" => s.hero_view = d.hero_view,
         "look_speed" => s.look_speed = d.look_speed,
         "look_invert_y" => s.look_invert_y = d.look_invert_y,
         "eye_fov" => s.eye_fov = d.eye_fov,
@@ -409,7 +416,7 @@ impl<N: Network> Menu<N> {
         if let Some(help) = help {
             ui.label(note_x, back.y - 24, 1, theme::INK, &fit(help, 1, room));
         } else if page == Page::Graphics {
-            let cost = fit(self.settings.graphics.describe(), 1, room);
+            let cost = fit(self.settings.graphics.describe(status.realistic), 1, room);
             ui.label(note_x, back.y - 24, 1, theme::INK_MUTED, &cost);
             if let Some(held) = &status.held {
                 let held = fit(held, 1, room);
@@ -504,7 +511,7 @@ impl<N: Network> Menu<N> {
             let text_y = r.y + (r.h - LINE_H) / 2;
             let name = fit(a.name(), 1, col - key_w - 18);
             ui.label(r.x + 6, text_y, 1, theme::INK, &name);
-            ui.label(r.right() - 6 - key_w, text_y, 1, theme::MADDER, &key);
+            ui.label(r.right() - 6 - key_w, text_y, 1, theme::MADDER_INK, &key);
         }
 
         let mut below = top + half as i32 * (row_h + 3) + 8;
@@ -608,7 +615,7 @@ impl<N: Network> Menu<N> {
                         s.player_color = i;
                     }
                     if s.player_color == i {
-                        ui.draw.border(sq.inset(-3), 3, theme::MADDER);
+                        ui.draw.outline(sq.inset(-3), 5, 4, theme::WELD_HI);
                     }
                 }
             }
@@ -624,7 +631,7 @@ impl<N: Network> Menu<N> {
             "smooth_camera" => _ = ui.toggle(r, label, &mut s.smooth_camera),
             "pan_speed" => steps(ui, r, label, &mut s.pan_speed, &PAN_SPEEDS, percent),
             "edge_scroll" => _ = ui.toggle(r, label, &mut s.edge_scroll),
-            "take_command" => _ = ui.toggle(r, label, &mut s.take_command),
+            "hero_view" => _ = ui.toggle(r, label, &mut s.hero_view),
             "look_speed" => steps(ui, r, label, &mut s.look_speed, &LOOK_SPEEDS, percent),
             "look_invert_y" => _ = ui.toggle(r, label, &mut s.look_invert_y),
             "eye_fov" => steps(ui, r, label, &mut s.eye_fov, &EYE_FOVS, |v| {
@@ -694,7 +701,7 @@ mod tests {
             smooth_camera: false,
             pan_speed: 200,
             edge_scroll: false,
-            take_command: true,
+            hero_view: true,
             look_speed: 300,
             look_invert_y: true,
             eye_fov: 100,

@@ -1,15 +1,19 @@
 //! Gates: a wall its owner's side walks through and enemies don't, set
 //! Auto, Locked or Open (docs/26-fortifications.md, stage 2).
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::gates::{GATE_HOLD, GateMode};
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::structures::{Armour, GATE, Role};
 use gc_sim::{
-    BuildingStats, Capacities, Command, ConquestSetup, MatchSetup, PlayerCommand, RegimentHandle,
-    StructureHandle, TICKS_PER_SECOND, World,
+    BuildingStats, Capacities, Command, ConquestSetup, MatchSetup, RegimentHandle, StructureHandle,
+    TICKS_PER_SECOND, World,
 };
+
+use common::order;
 
 const SPEARS: u16 = 0;
 /// A stretch of wall five tiles long, east to west.
@@ -90,12 +94,6 @@ fn walled(teams: &[u8]) -> (World, StructureHandle) {
     (w, gate)
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
 fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16, turn: u8) -> StructureHandle {
     assert!(
         order(
@@ -117,36 +115,11 @@ fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16, turn: u8) ->
 }
 
 fn spawn(w: &mut World, player: u8, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit: SPEARS,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, SPEARS, x, y, facing)
 }
 
 fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) {
-    assert!(order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        }
-    ));
+    assert!(order(w, player, common::move_to(regiment, x, y)));
 }
 
 fn set_gate(w: &mut World, player: u8, gate: StructureHandle, mode: GateMode) -> bool {

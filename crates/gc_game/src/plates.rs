@@ -113,7 +113,7 @@ impl Running {
             if !field.contains(at.0, at.1) {
                 continue;
             }
-            let enemy = self.world.hostile(side, r.owner);
+            let enemy = self.world.stances().fights(side, 0, r.owner, r.band);
             let (left, full) = health(&self.world, h);
             let order = (selected && mine)
                 .then(|| self.world.regiments.feedback(h))

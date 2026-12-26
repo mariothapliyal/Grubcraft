@@ -1,6 +1,6 @@
 # Grubcraft: what the game is today
 
-Written 2026-12-21 against main at 4827c14 (SIM_VERSION 126). It describes what is built, not what the docs plan.
+Written 2026-12-21 against main at 4827c14 (SIM_VERSION 126); what is and is not built was checked again on 2026-12-26 (version 0.2.0). It describes what is built, not what the docs plan.
 Where the docs and the code disagree, this page follows the code. Numbers are the shipped ones.
 
 ## 1. In one paragraph
@@ -26,7 +26,7 @@ Notes on the modes:
 - Field Battle armies come from a points budget of 2,000, 4,000 or 8,000 and the units in `data/units.ron` and the rosters. There are 90 s to deploy. There is no clock and no objective.
 - Siege has five story maps (The Gullet, Deepwall, Crown Mesa, Marrowmere, Ribwall) and can put a fortress (Outpost, Castle, Citadel) on any Conquest map. Attackers get a war chest and 130% supply. "Play both sides" swaps the roles for a second round and compares times.
 - Restage takes one battle out of a finished Conquest match and lets you fight it again on your own machine only.
-- There is no campaign, no save game, no profile, no unlocks and no spectator seat.
+- A match left before its end can be gone on with (Continue, Saved matches), alone or with the friends who were in it. There is no campaign, no profile, no unlocks and no spectator seat.
 
 ## 3. A Conquest match, minute by minute (Standard tempo)
 
@@ -36,7 +36,7 @@ Notes on the modes:
 4. **Minute 10 and every 10 after: the Heartbeat.** For 30 s all living troops heal and gain morale.
 5. **12, 24, 36: Tremors.** A beacon stands a minute, then a Bloodseep opens at a contested spot: 5,000 Grub at double rate.
 6. **From 15: Marrow Blooms.** Every 4 to 7 min a guarded vein refills.
-7. **20: the Heart unlocks.** Any unit within 6 tiles of it for 3 minutes wins. The count waits while enemies are there too, and runs back while none of the holder's side is.
+7. **20: the Heart unlocks.** Any unit within 6 tiles of it for 3 minutes wins. The count waits while enemies are there too, and runs back while none of the holder's side is. From minute 30 two minutes win, from 36 one (Titan Events on).
 8. **25 to 45: decision.** In the last survey of four-player General games, 41 of 96 were decided by minute 30, the average end was 33:42 and 13 of 96 were still open at minute 45.
 
 Upkeep keeps leaders in check: income is 100% up to 60 supply, 75% up to 100 and 55% above it. The supply cap is 150.
@@ -70,10 +70,11 @@ Faction code is spread by rule: `honor.rs`, `larvae.rs`, `evolve.rs`, `chords.rs
 
 Every roster has the same skeleton: a cheap tier 1 line, a tier 1 shooter (the Brood evolves its own at tier 2), a tier 2 heavy, a tier 2 rider or fast unit, artillery, a tier 3 monster, a "flyer", a ram, a tower, a siege engine and three heroes.
 
-**The simulation knows numbers, not classes.** `gc_sim::UnitStats` holds speed, turn rate, soldiers, hit points, files, spacing, melee attack, defence and damage, charge bonus, range, missile damage, reload, accuracy, morale, mass, reach, swing room, shield and discipline. There is no class, no flying, no per-unit sight and no per-unit ability. The class counters of docs/05 (Spear v Cavalry x1.5 and so on) are planned; the Guide no longer shows them. Class matters in three places only: rams and artillery do more to buildings (`Breaker`), which regiments man walls, and what computer players pick.
+**The simulation knows numbers, not classes.** `gc_sim::UnitStats` holds speed, turn rate, soldiers, hit points, files, spacing, melee attack, defence and damage, charge bonus, range, missile damage, reload, accuracy, morale, mass, reach, swing room, shield and discipline. There is no flying yet. The kind a regiment counts as (Spears, Swarm, Swords, Shooters, Horse, Monster, Engine) is read from those numbers (`UnitStats::kind` in `tricks.rs`), and it does 150% to the kinds it beats; the Guide's "Who beats whom" lists them. What a unit does beyond its numbers (fear, acid, healing and the like) is its tricks, also in `tricks.rs`.
 
 What does decide a fight:
 - **To hit:** 50 + attack - defence, kept between 10 and 90 per cent.
+- **Kind:** 150% to a kind it is meant to beat.
 - **Angle:** a blow in the flank does 1.4 times the damage, in the rear 1.8 times, and both cost morale.
 - **Touch:** only soldiers who touch an enemy strike, so width beats depth until the line breaks. Long weapons strike from the second rank; big swings need room.
 - **Charge:** weight times speed at contact. It needs a run-up. Braced points at the front of a spear block stop it. Mud, uphill ground, woods and stakes spoil it.
@@ -118,10 +119,10 @@ The defender starts with a finished fortress, the attacker with a war chest and 
 
 - They live on the host and send ordinary commands, so a match with them records and replays like any other. Crate `gc_ai`.
 - **Levels:** Recruit, Veteran, General, Warlord. They differ in reaction time (30, 16, 12 and 5 ticks), clicks, what they look at and whether they rehearse. They do not cheat with resources or sight.
-- **Parts:** the Captain fights one battle (`captain/`), the Steward runs the economy (`conquest/steward.rs` and `steward/`), the Marshal picks targets, the Spymaster remembers enemies, the Sovereign sets the plan, the Envoy talks to hamlets, the Pilgrim collects items, plus a scout, raider, creeper, engineer (walls, stakes, traps), bridge, river and dam work.
+- **Parts:** the Captain fights one battle (`captain/`), the Steward runs the economy (`conquest/steward.rs` and `steward/`), the Marshal (`conquest/marshal.rs` and `marshal/`) picks targets, the Spymaster remembers enemies, the Sovereign sets the plan, the Envoy talks to hamlets, the Pilgrim collects items, plus a scout, raider, creeper, engineer (walls, stakes, traps), bridge, river and dam work.
 - Eight personalities (`data/ai/personalities.ron`) and four openings (`data/ai/openings.ron`). A Warlord tries its plan in a copy of the battle first (`rehearsal.rs`, `gc_sim::fork`).
 - `gc_match::cover` lets a computer play for somebody who dropped out.
-- What they do not do: answer pings in a Field Battle, use Support units.
+- What they do not do: answer pings in a Field Battle.
 
 ## 11. How the systems meet
 
@@ -131,7 +132,7 @@ The defender starts with a finished fortress, the attacker with a war chest and 
 - **World and politics:** gifts, trades, rescued caravans and sacks move a hamlet's liking, which sets its prices, its mercenaries and whether its garrison attacks you.
 - **After the match:** `gc_match::chronicle` samples income and army value and groups deaths into battles; the post-game screen shows them, plays them back and restages them.
 
-Weak links, for whoever plans next: Shrines and the Heart meet only at the end; most roster abilities of ordinary troops are planned, not built (the Guide and Unit viewer say so; `built: Some(Rule)` in the rosters marks the rest); the class counters of docs/05 are not in the battle.
+Weak links, for whoever plans next: Shrines and the Heart meet only at the end; nine abilities of ordinary troops are planned, not built (the Guide and Unit viewer say so; `built: Some(Rule)` in the rosters marks the rest).
 
 ## 12. Rules that must stay true
 
@@ -151,7 +152,7 @@ Weak links, for whoever plans next: Shrines and the Heart meet only at the end; 
 | Words in the Guide | `data/guide/*.ron`, joined with the rosters in `gc_game/src/guide_data.rs`, mechanics pages in `mechanics_data.rs` |
 | A hero ability | `gc_sim/src/abilities.rs`, `gc_game/src/hero_casts.rs`, `gc_ai/src/casting.rs`, `stress/abilities.rs` |
 | A meter power | `gc_sim/src/powers.rs`, `gc_game/src/faction_powers.rs`, `gc_ai/src/conquest/steward/meters.rs` |
-| Combat maths | `gc_sim/src/combat.rs`, `morale.rs`, `bodies.rs`; the estimator in `gc_ai/src/estimator.rs` must follow |
+| Combat maths | `gc_sim/src/combat.rs` and `combat/`, `morale.rs`, `bodies.rs`; the estimator in `gc_ai/src/estimator.rs` must follow |
 | A map event | `gc_sim/src/titan.rs`, `gc_game/src/titan_plan.rs`, `titan_ui.rs` |
 | Lobby settings | `gc_ui/src/lobby.rs`, and `gc_net/src/proto.rs` if the wire changes (`PROTOCOL`) |
 | How an AI spends | `gc_ai/src/conquest/steward.rs` and `steward/` |

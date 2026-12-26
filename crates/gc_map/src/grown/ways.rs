@@ -183,10 +183,8 @@ fn passes(r: &mut Raster, standable: &[u8]) -> bool {
         // (Pairs are walked from their lower start, so never from the last.)
         (0..starts.len() - 1).collect()
     };
-    let walks: Vec<Vec<u32>> = from
-        .iter()
-        .map(|&k| walk(standable, n, starts[k], &starts))
-        .collect();
+    let tiles: Vec<usize> = from.iter().map(|&k| starts[k]).collect();
+    let walks = walks(standable, n, &tiles, &starts);
     // Only the worst-stretched pair gets a pass each round: one pass often
     // mends several pairs, and the next round measures again.
     let mut worst: Option<(u64, usize, usize)> = None;
@@ -254,45 +252,87 @@ fn passes(r: &mut Raster, standable: &[u8]) -> bool {
 /// it stops once they all are.
 pub(super) fn walk(standable: &[u8], n: usize, from: usize, targets: &[usize]) -> Vec<u32> {
     let mut dist = vec![u32::MAX; n * n];
-    let mut heap = BinaryHeap::new();
+    // The tiles reached and not yet left, by their walk: a ring with a
+    // bucket for each walk from the one being looked at to a dearest step
+    // more, which is all there ever are. (A heap spent most of the time.)
+    let mut ring: Vec<Vec<u32>> = vec![Vec::new(); DEAREST_STEP + 1];
+    let mut waiting = 1;
     dist[from] = 0;
-    heap.push(Reverse((0u32, from as u32)));
+    ring[0].push(from as u32);
     let ni = n as i64;
     let mut left = targets.len();
-    while let Some(Reverse((d, i))) = heap.pop() {
-        let i = i as usize;
-        if d > dist[i] {
-            continue;
+    let mut d = 0u32;
+    'walks: while waiting > 0 {
+        // No step is free, so nothing joins the bucket while it is emptied.
+        let mut now = std::mem::take(&mut ring[d as usize % (DEAREST_STEP + 1)]);
+        waiting -= now.len();
+        // In the order of the tiles, so that where it stops short the
+        // walks that aren't final are always the same too.
+        if !targets.is_empty() {
+            now.sort_unstable();
         }
-        if targets.contains(&i) {
-            left -= 1;
-            if left == 0 {
-                break;
+        for &i in &now {
+            let i = i as usize;
+            if d > dist[i] {
+                continue;
             }
-        }
-        let (x, y) = ((i % n) as i64, (i / n) as i64);
-        let ok = |x: i64, y: i64| {
-            (0..ni).contains(&x) && (0..ni).contains(&y) && standable[(y * ni + x) as usize] != 0
-        };
-        for dy in -1..=1 {
-            for dx in -1..=1 {
-                if (dx, dy) == (0, 0) || !ok(x + dx, y + dy) {
-                    continue;
-                }
-                if dx != 0 && dy != 0 && !(ok(x + dx, y) && ok(x, y + dy)) {
-                    continue;
-                }
-                let j = ((y + dy) * ni + x + dx) as usize;
-                let base = if dx != 0 && dy != 0 { 14 } else { 10 };
-                let nd = d + base * u32::from(standable[j]) / 10;
-                if nd < dist[j] {
-                    dist[j] = nd;
-                    heap.push(Reverse((nd, j as u32)));
+            if targets.contains(&i) {
+                left -= 1;
+                if left == 0 {
+                    break 'walks;
                 }
             }
+            let (x, y) = ((i % n) as i64, (i / n) as i64);
+            let ok = |x: i64, y: i64| {
+                (0..ni).contains(&x)
+                    && (0..ni).contains(&y)
+                    && standable[(y * ni + x) as usize] != 0
+            };
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if (dx, dy) == (0, 0) || !ok(x + dx, y + dy) {
+                        continue;
+                    }
+                    if dx != 0 && dy != 0 && !(ok(x + dx, y) && ok(x, y + dy)) {
+                        continue;
+                    }
+                    let j = ((y + dy) * ni + x + dx) as usize;
+                    let base = if dx != 0 && dy != 0 { 14 } else { 10 };
+                    let nd = d + base * u32::from(standable[j]) / 10;
+                    if nd < dist[j] {
+                        dist[j] = nd;
+                        ring[nd as usize % (DEAREST_STEP + 1)].push(j as u32);
+                        waiting += 1;
+                    }
+                }
+            }
         }
+        // Its room is used again.
+        now.clear();
+        ring[d as usize % (DEAREST_STEP + 1)] = now;
+        d += 1;
     }
     dist
+}
+
+/// The dearest step of a [`walk`]: a diagonal one onto the worst ground.
+const DEAREST_STEP: usize = 14 * u8::MAX as usize / 10;
+
+/// A [`walk`] from each of `from`, all at once.
+pub(super) fn walks(
+    standable: &[u8],
+    n: usize,
+    from: &[usize],
+    targets: &[usize],
+) -> Vec<Vec<u32>> {
+    std::thread::scope(|s| {
+        let going: Vec<_> = (from.iter())
+            .map(|&f| s.spawn(move || walk(standable, n, f, targets)))
+            .collect();
+        (going.into_iter())
+            .map(|g| g.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
 }
 
 /// The cheapest way four ways over the grid from the `sources` (each at
@@ -644,6 +684,76 @@ mod tests {
         let row = &r.height.v[mid..mid + n / 2];
         for w in row.windows(2) {
             assert!((w[1] - w[0]).abs() <= RAMP_RISE * 3 / 2, "{row:?}");
+        }
+    }
+
+    /// [`walk`] as it was first written, on a heap.
+    fn by_heap(standable: &[u8], n: usize, from: usize, targets: &[usize]) -> Vec<u32> {
+        let mut dist = vec![u32::MAX; n * n];
+        let mut heap = BinaryHeap::new();
+        dist[from] = 0;
+        heap.push(Reverse((0u32, from as u32)));
+        let ni = n as i64;
+        let mut left = targets.len();
+        while let Some(Reverse((d, i))) = heap.pop() {
+            let i = i as usize;
+            if d > dist[i] {
+                continue;
+            }
+            if targets.contains(&i) {
+                left -= 1;
+                if left == 0 {
+                    break;
+                }
+            }
+            let (x, y) = ((i % n) as i64, (i / n) as i64);
+            let ok = |x: i64, y: i64| {
+                (0..ni).contains(&x)
+                    && (0..ni).contains(&y)
+                    && standable[(y * ni + x) as usize] != 0
+            };
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    if (dx, dy) == (0, 0) || !ok(x + dx, y + dy) {
+                        continue;
+                    }
+                    if dx != 0 && dy != 0 && !(ok(x + dx, y) && ok(x, y + dy)) {
+                        continue;
+                    }
+                    let j = ((y + dy) * ni + x + dx) as usize;
+                    let base = if dx != 0 && dy != 0 { 14 } else { 10 };
+                    let nd = d + base * u32::from(standable[j]) / 10;
+                    if nd < dist[j] {
+                        dist[j] = nd;
+                        heap.push(Reverse((nd, j as u32)));
+                    }
+                }
+            }
+        }
+        dist
+    }
+
+    /// The land of every map code hangs on these walks: the ring gives
+    /// what the heap gave, tile for tile, stopped short or not.
+    #[test]
+    fn walks_are_what_a_heap_gives() {
+        let n = 61;
+        let mut rng = gc_fixed::Pcg32::new(5, 5);
+        for holes in [2, 3, 6] {
+            let ground: Vec<u8> = (0..n * n)
+                .map(|_| match rng.next_u32() {
+                    v if v.is_multiple_of(holes) => 0,
+                    v if v & 0x300 == 0 => 255,
+                    v => 1 + (v >> 16) as u8 % 40,
+                })
+                .collect();
+            let at = [0, n * n / 2, n * n - 1, 7 * n + 9];
+            for targets in [&at[..], &at[1..2], &[]] {
+                let now = walks(&ground, n, &at, targets);
+                for (&from, now) in at.iter().zip(&now) {
+                    assert!(*now == by_heap(&ground, n, from, targets), "{from}");
+                }
+            }
         }
     }
 }

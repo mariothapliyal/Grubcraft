@@ -14,7 +14,7 @@ clear ([32](32-changing-land.md#faction-twists)) the ground is scorched. Felled 
 | Byte | What it holds |
 |---|---|
 | R | felled: turned earth where trees stood (150 for scrub, 255 for woods and thicket) |
-| G | scorched: char and ash where the Concord burnt the tile (255 when `Event::Cleared` says `burnt`) |
+| G | scorched: char and ash where the Concord burnt the tile (255 when `Event::Cleared` says `burnt`), and round buildings that burn or fall (less than 255) |
 | B | worn: trodden bare, 0 grass to 255 bare dirt |
 | A | soaked: mud where rain has soaked the ground soft (255 for each of `Terrain::soaked_tiles`, refreshed when `Terrain::soaked` changes; drawn with the soft ground's mud, [32](32-changing-land.md#rain-soaks-the-ground-stage-2)) |
 
@@ -44,7 +44,12 @@ regiment (`0.6 + 0.12 * sqrt(models)` tiles). Roads and favourite routes therefo
 in over a few passes and a battlefield is churned quickly. Wear heals at 0.004
 a second (about four minutes from fully bare, on the clock), in batches every five seconds
 so the whole map is not walked each frame. A grid that has gone back to bare
-is released (`set_scars(None)`).
+is released (`set_scars(None)`). A match wound on or rejoined shows the paths it
+would have worn: `past.rs` keeps the wear (`Wear`) as it plays the missed ticks.
+
+**Raids.** A building under half its hit points chars the ground up to 2.4 tiles
+round it, more the worse it burns, and one that falls chars it wholly. It heals in
+about four and a half minutes, unlike burnt woods.
 
 It is presentation only, like the land: it reads the world and writes
 nothing, nothing is hashed, and it is not part of any replay. It follows the
@@ -106,7 +111,7 @@ adapter's own limit (every desktop GPU we target allows 128 or more).
 
 ## On the Conquest map
 
-The marks are drawn in every match that ticks a world, Conquest included: nothing in `ScarView` or the shader looks at the mode. On a Conquest map the felled tiles of a clearing worker, the scorch of a Concord burning, the tracks and fights of armies and the stumps all show on open ground, and the soaked ground of rain does too. A faction's own land (tilled Clans fields, Brood flesh and so on, [33](33-faction-lands.md)) is drawn over the marks, so ground a faction has made its own is never shown trodden bare or charred. Checked on `--conquest four_teeth` with forced marks on 2026-10-24.
+The marks are drawn in every match that ticks a world, Conquest included: nothing in `ScarView` or the shader looks at the mode. On a Conquest map the felled tiles of a clearing worker, the scorch of a Concord burning, the tracks and fights of armies and the stumps all show on open ground, and the soaked ground of rain does too. A faction's own land (tilled Clans fields, Brood flesh and so on, [33](33-faction-lands.md)) is drawn over the marks. In the realistic look it shows them in its own way: worn tiles as a path of that faction's kind, and scorch as char and ash. In the painted looks ground a faction has made its own is never shown trodden bare or charred. Checked on `--conquest four_teeth` with forced marks on 2026-10-24.
 
 ## Not yet
 

@@ -892,12 +892,27 @@ impl Terrain {
     /// How far the rivers raise the water above the line on the tile at
     /// `p` (0 off them).
     pub fn river_rise(&self, p: FxVec2) -> u16 {
+        if self.river_up() {
+            self.river_level(p).max(0) as u16
+        } else {
+            0
+        }
+    }
+
+    /// Whether the rivers stand anywhere but at the line, up or down.
+    pub fn rivers_moved(&self) -> bool {
+        self.rivers
+            .as_ref()
+            .is_some_and(crate::rivers::RiverWater::moves)
+    }
+
+    /// How far the river on the tile at `p` stands above the line, or,
+    /// negative, below it (0 off the rivers).
+    pub fn river_level(&self, p: FxVec2) -> i32 {
         (self.rivers.as_ref())
-            .filter(|w| w.most() > 0)
-            .map_or(0, |w| {
-                let rise = w.rise_at(p.x.floor_int(), p.y.floor_int());
-                rise.unwrap_or(0).max(0) as u16
-            })
+            .filter(|w| w.moves())
+            .and_then(|w| w.rise_at(p.x.floor_int(), p.y.floor_int()))
+            .unwrap_or(0)
     }
 
     /// Whether `p` is in a river that is up ([`crate::rivers::DEEP_RISE`]
@@ -1153,12 +1168,6 @@ impl Terrain {
     /// line.
     pub fn has_own_levels(&self) -> bool {
         !self.levels.is_empty()
-    }
-
-    /// The water's own levels, one per tile (0 for the map's line), or
-    /// empty: for drawing.
-    pub fn levels(&self) -> &[u16] {
-        &self.levels
     }
 
     /// Whether the tile `(x, y)`'s middle lies under its water's level

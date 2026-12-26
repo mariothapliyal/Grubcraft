@@ -1,0 +1,46 @@
+(
+    models: [
+        (
+            // siege/beacon: lit albedo
+            name: "Beacon Lit",
+            source: "shared:revamp/siege/beacon/beacon_lit_lod0.glb",
+            made_lods: true,
+            height: 3.515,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/siege/beacon/albedo.png", team: Some("shared:revamp/siege/beacon/team.png"), normal: Some("shared:revamp/siege/beacon/normal.png"), orm: Some("shared:revamp/siege/beacon/orm.png"), emissive: Some("shared:revamp/siege/beacon/emissive.png"))),
+        ),
+        (
+            // siege/beacon: whole albedo
+            name: "Beacon",
+            source: "shared:revamp/siege/beacon/beacon_lod0.glb",
+            made_lods: true,
+            height: 3.864,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/siege/beacon/albedo.png", team: Some("shared:revamp/siege/beacon/team.png"), normal: Some("shared:revamp/siege/beacon/normal.png"), orm: Some("shared:revamp/siege/beacon/orm.png"), emissive: Some("shared:revamp/siege/beacon/emissive.png"))),
+        ),
+        (
+            // siege/hidden-way-hut: whole albedo
+            name: "Hidden Way Hut",
+            source: "shared:revamp/siege/hidden-way-hut/hidden-way-hut_lod0.glb",
+            made_lods: true,
+            height: 2.596,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/siege/hidden-way-hut/albedo.png", team: Some("shared:revamp/siege/hidden-way-hut/team.png"), normal: Some("shared:revamp/siege/hidden-way-hut/normal.png"), orm: Some("shared:revamp/siege/hidden-way-hut/orm.png"), emissive: Some("shared:revamp/siege/hidden-way-hut/emissive.png"))),
+        ),
+        (
+            // siege/holding: whole albedo
+            name: "Holding",
+            source: "shared:revamp/siege/holding/holding_lod0.glb",
+            made_lods: true,
+            height: 3.924,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/siege/holding/albedo.png", team: Some("shared:revamp/siege/holding/team.png"), normal: Some("shared:revamp/siege/holding/normal.png"), orm: Some("shared:revamp/siege/holding/orm.png"), emissive: Some("shared:revamp/siege/holding/emissive.png"))),
+        ),
+    ],
+    move_sets: {
+    },
+)

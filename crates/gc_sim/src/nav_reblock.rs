@@ -2793,7 +2793,7 @@ mod tests {
             }
         }
         let regs = Regiments::with_capacity(0);
-        let mut nav = Nav::new(&ground, tiles as u32, 0);
+        let mut nav = Nav::standing(&ground, tiles as u32, 0, core::iter::empty(), Vec::new());
         nav.parties = 0b111;
         // Three walled towns with gates so each side walks its own grid.
         let towns = [
@@ -2912,7 +2912,7 @@ mod tests {
             }
         }
         let regs = Regiments::with_capacity(0);
-        let mut nav = Nav::new(&ground, tiles as u32, 0);
+        let mut nav = Nav::standing(&ground, tiles as u32, 0, core::iter::empty(), Vec::new());
         nav.parties = 0b11;
         // Give side 0 a gate so there are 2 separate grids.
         nav.set_built_all(&[[20, 20, 4, 1]], true, &regs);

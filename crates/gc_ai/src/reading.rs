@@ -213,19 +213,6 @@ impl Reading {
         self.told = Some(guess.persona);
         new
     }
-
-    /// Every temper and how well it fits, best first (for the journal and
-    /// tests).
-    pub fn fits(&self) -> Vec<(&'static str, f32)> {
-        let mut all: Vec<(&'static str, f32)> = self
-            .shadows
-            .iter()
-            .filter(|s| s.looks > 0)
-            .map(|s| (s.mind.personality().name.as_str(), 1.0 - s.miss))
-            .collect();
-        all.sort_by(|a, b| b.1.total_cmp(&a.1));
-        all
-    }
 }
 
 /// How badly a regiment that went from `before` to `now` bears out a

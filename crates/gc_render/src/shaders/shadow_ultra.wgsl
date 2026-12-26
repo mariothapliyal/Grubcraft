@@ -58,15 +58,40 @@ const PENUMBRA_MAX: f32 = 8.0;
 const BLOCKER_REACH: f32 = 24.0;
 const NEAR_BLEND: f32 = 0.1;
 
-// A point of the sunflower spiral over the unit disc, `i` of `n`.
-fn spiral_at(i: u32, n: f32) -> vec2<f32> {
-    let a = f32(i) * 2.3999632;
-    return vec2<f32>(cos(a), sin(a)) * sqrt((f32(i) + 0.5) / n);
-}
+// The sunflower spiral over the unit disc: point `i` of `n` lies
+// sqrt((i + 0.5) / n) from the middle at an angle of 2.3999632 i. (A test in
+// shadow_ultra.rs holds the numbers to that.) The middle, then the points of
+// six:
+const SPIRAL_1_6 = array<vec2<f32>, 7>(
+    vec2<f32>(0.0, 0.0),
+    vec2<f32>(0.288675129, 0.000000000),
+    vec2<f32>(-0.368684409, 0.337745180),
+    vec2<f32>(0.056432946, -0.643025631),
+    vec2<f32>(0.464703149, 0.606122333),
+    vec2<f32>(-0.852786932, -0.150845687),
+    vec2<f32>(0.807834115, -0.513878174),
+);
+const SPIRAL_12 = array<vec2<f32>, 12>(
+    vec2<f32>(0.204124153, 0.000000000),
+    vec2<f32>(-0.260699241, 0.238821903),
+    vec2<f32>(0.039904121, -0.454687806),
+    vec2<f32>(0.328594750, 0.428593214),
+    vec2<f32>(-0.603011455, -0.106664014),
+    vec2<f32>(0.571224963, -0.363366730),
+    vec2<f32>(-0.191062881, 0.710747264),
+    vec2<f32>(-0.364379607, -0.701589280),
+    vec2<f32>(0.790556861, 0.288709458),
+    vec2<f32>(-0.822442331, 0.339492782),
+    vec2<f32>(0.396471284, -0.847237022),
+    vec2<f32>(0.292982697, 0.934074133),
+);
 
-// The same point turned by `rot` (a cosine and a sine).
-fn spiral_turned(i: u32, n: f32, rot: vec2<f32>) -> vec2<f32> {
-    let p = spiral_at(i, n);
+// What makes the spiral of twelve that of eight, and on past its rim:
+// sqrt(12 / 8).
+const SPIRAL_12_TO_8: f32 = 1.224744871;
+
+// The point `p` turned by `rot` (a cosine and a sine).
+fn turned(p: vec2<f32>, rot: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(p.x * rot.x - p.y * rot.y, p.x * rot.y + p.y * rot.x);
 }
 
@@ -90,7 +115,17 @@ fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<
     // The point itself, then the eight around it: a shadow a texel or two
     // across (the spear's) is under the middle tap or between the others.
     var lit = textureSampleCompareLevel(t, shadow_sampler, uv, z);
-    for (var i = 0u; i < 8u; i++) {
+    // The far half of the ring first: where those five agree on full sun or
+    // full shade, and nearly every pixel does, that is the answer.
+    for (var i = 4u; i < 8u; i++) {
+        let o = SHADOW_SPIRAL[i] * reach;
+        lit += textureSampleCompareLevel(t, shadow_sampler, uv + o * unit,
+            z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range);
+    }
+    if REAL && (lit < 0.01 || lit > 4.99) {
+        return lit / 5.0;
+    }
+    for (var i = 0u; i < 4u; i++) {
         let o = SHADOW_SPIRAL[i] * reach;
         lit += textureSampleCompareLevel(t, shadow_sampler, uv + o * unit,
             z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range);
@@ -106,7 +141,7 @@ fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<
     let size = vec2<f32>(textureDimensions(t));
     for (var i = 0u; i < 7u; i++) {
         // (The first is the point itself.)
-        let o = select(spiral_at(i - 1u, 6.0) * reach, vec2<f32>(0.0), i == 0u);
+        let o = SPIRAL_1_6[i] * reach;
         let zt = z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range;
         let at = clamp(vec2<i32>(floor((uv + o * unit) * size)), vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1));
         let d = textureLoad(t, at, 0);
@@ -124,7 +159,7 @@ fn map_light(t: texture_depth_2d, uv: vec2<f32>, z: f32, texel: f32, grad: vec2<
     let rot = select(vec2<f32>(1.0, 0.0), vec2<f32>(cos(turn), sin(turn)), r > 3.0);
     var sum = 0.0;
     for (var i = 0u; i < 12u; i++) {
-        let o = spiral_turned(i, 12.0, rot) * r;
+        let o = turned(SPIRAL_12[i], rot) * r;
         sum += textureSampleCompareLevel(t, shadow_sampler, uv + o * unit,
             z + dot(grad, vec2<f32>(o.x, -o.y) * texel) / range);
     }
@@ -175,7 +210,7 @@ fn sunlight_taps(world: vec3<f32>, n: vec3<f32>, taps: u32) -> f32 {
 
 // ---- the sun's light in the air
 
-const SHAFT_STEPS: u32 = 12u;
+const SHAFT_STEPS: u32 = select(12u, 8u, REAL);
 // The Henyey-Greenstein anisotropy of the air, and the share of a lit column
 // the air's own colour already holds: a column lit more than that adds the
 // sun's light (up to 0.15 of its colour times the strength), one lit less
@@ -201,20 +236,21 @@ fn air_phase(cos_sun: f32) -> f32 {
     return (1.0 - k * k) / pow(d, 1.5) * 0.5;
 }
 
-// How much of the sun's light the air at `p` has, 0 in shadow to 1 (1 outside
-// the maps): one tap of the near map where `p` is inside it, else the far.
+// How much of the sun's light the air at a point has (`cn` and `c`: where
+// it lies in the near and far maps), 0 in shadow to 1 (1 outside
+// the maps): one tap of the near map where it is inside it, else the far.
 // `soft` is how far to spread the tap, in far texels, by how wide the sun
 // looks (the beams widen with a cloud deck over them).
-fn air_light(p: vec3<f32>, off: vec2<f32>) -> f32 {
-    if ns.near.y > 0.5 {
-        let cn = ns.view_proj * vec4<f32>(p, 1.0);
+fn air_light(cn: vec4<f32>, c: vec4<f32>, off: vec2<f32>) -> f32 {
+    // The far map alone is fine enough for beams, and saves the realistic
+    // look the near one's test at every step.
+    if !REAL && ns.near.y > 0.5 {
         if max(abs(cn.x), abs(cn.y)) < 0.95 && cn.z >= 0.0 && cn.z < 1.0 {
             let unit = 1.0 / f32(textureDimensions(shadow_near).x);
             return textureSampleCompareLevel(shadow_near, shadow_sampler,
                 cn.xy * vec2<f32>(0.5, -0.5) + 0.5 + off * (ns.soft.z / ns.near.z) * unit, cn.z);
         }
     }
-    let c = g.sun_view_proj * vec4<f32>(p, 1.0);
     let edge = max(abs(c.x), abs(c.y));
     if edge >= 1.0 || c.z >= 1.0 || c.z < 0.0 {
         return 1.0;
@@ -251,16 +287,40 @@ fn shaft_light(world: vec3<f32>) -> vec3<f32> {
     if strength < 0.004 || reach < 2.0 {
         return shaft_is;
     }
-    let jitter = gradient_noise(floor(vec2<f32>(ray.x, ray.z + ray.y * 0.7) * 1100.0));
+    // A pixel's own start for the march, by where it is on the screen: by the
+    // ray's direction the pattern was cells several pixels long, which drew as
+    // dark dashes over shaded ground.
+    let clip = g.view_proj * vec4<f32>(world, 1.0);
+    let wide = length(vec3<f32>(g.view_proj[0].y, g.view_proj[1].y, g.view_proj[2].y))
+        / length(vec3<f32>(g.view_proj[0].x, g.view_proj[1].x, g.view_proj[2].x));
+    // (Moved on every frame where frames are gathered.)
+    let jitter = fract(ns.shaft.z
+        + gradient_noise(floor(clip.xy / clip.w * vec2<f32>(wide, 1.0) * (360.0 * g.ext.w))));
     // Spread the taps by the sun's width: a cloud deck's beams are broad.
     let spread = clamp(ns.soft.y * 24.0 / ns.soft.z, 0.0, 6.0);
+    // Both maps are drawn without perspective, so a step along the ray is the
+    // same step across them: the matrices are used once, not at each point.
+    let near_eye = ns.view_proj * vec4<f32>(eye, 1.0);
+    let near_ray = ns.view_proj * vec4<f32>(ray, 0.0);
+    let far_eye = g.sun_view_proj * vec4<f32>(eye, 1.0);
+    let far_ray = g.sun_view_proj * vec4<f32>(ray, 0.0);
     var lit = 0.0;
     for (var i = 0u; i < SHAFT_STEPS; i++) {
         let t = (f32(i) + jitter) / f32(SHAFT_STEPS);
         // More taps near the eye, where the air in view is: spaced as t to
         // the one and a half (the last covers an eighth of the reach).
-        let p = eye + ray * (reach * t * sqrt(t));
-        lit += air_light(p, spiral_at(i, 8.0) * spread);
+        let s = reach * t * sqrt(t);
+        // The first and last taps count for the stretch out to their end of
+        // the ray. Counted alike, only the pixels whose last tap comes down
+        // to the ground would see its shadow: dark specks in the air.
+        var share = 1.0;
+        if i == 0u {
+            share = 0.5 + jitter;
+        } else if i == SHAFT_STEPS - 1u {
+            share = 1.5 - jitter;
+        }
+        lit += share
+            * air_light(near_eye + near_ray * s, far_eye + far_ray * s, SPIRAL_12[i] * (SPIRAL_12_TO_8 * spread));
     }
     lit /= f32(SHAFT_STEPS);
     shaft_is = g.sun_color.rgb * (strength * (lit - SHAFT_BASE));

@@ -14,7 +14,7 @@
 //!   the centre line ([`DrawnPath::band`]), so its deck is joined edge to
 //!   edge and soldiers can always walk it.
 //!
-//! Smooth stretches may bend at most [`MAX_BEND_DEGREES`] every two tiles
+//! Smooth stretches may bend at most 15 degrees every two tiles
 //! ([`DrawnPath::bends_gently`]), so a bridge reads like a timber bridge and
 //! never zig-zags; a corner is a sharp bend on purpose (walls only).
 
@@ -29,9 +29,6 @@ pub const MAX_POINTS: usize = 12;
 
 /// Sub-units a tile is cut into when the curve is worked out.
 pub const SUB: i32 = 256;
-
-/// The sharpest a smooth stretch may turn, in degrees, over two tiles.
-pub const MAX_BEND_DEGREES: u32 = 15;
 
 /// `cos` of the bend limit with a degree of slack for rounding, times
 /// 10 000 (cos 16 degrees).
@@ -265,8 +262,8 @@ impl DrawnPath {
         Curve { samples, arc }
     }
 
-    /// Whether every smooth stretch turns at most [`MAX_BEND_DEGREES`] over
-    /// any two tiles (sharp corners left out).
+    /// Whether every smooth stretch turns at most 15 degrees over any
+    /// two tiles (sharp corners left out).
     pub fn bends_gently(&self) -> bool {
         self.curve().bends_gently()
     }

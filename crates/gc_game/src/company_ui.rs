@@ -227,6 +227,7 @@ impl Running {
             .collect();
         let tick = self.world.tick_count();
         Some(ParleyPanel {
+            speaker: None,
             title: kind_name(s.kind).to_string(),
             kind: "Company".to_string(),
             met: true,
@@ -246,6 +247,7 @@ impl Running {
                 ),
                 contract_text(c.duty, tick, |p| self.company_who(p)),
             ],
+            asks: None,
             warning: None,
         })
     }

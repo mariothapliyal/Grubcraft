@@ -78,30 +78,27 @@ run cargo clippy -p gc_game --all-targets --features dev -- -D warnings
 
 if grep -qE '^(assets|assets-src|tools/gc_artbake|tools/gc_scenebake|tools/gc_sfx|crates/gc_assets|crates/gc_audio)/' <<<"$changed"; then
   step "Packs match their manifests"
-  run cargo run -q --release -p gc_artbake -- --check
   run cargo run -q --release -p gc_scenebake -- --check
   run cargo run -q --release -p gc_artbake -- --detail --check
   run cargo run -q --release -p gc_artbake -- --terrain --check
   run cargo run -q --release -p gc_artbake -- --scenery-ultra --check
   run cargo run -q --release -p gc_artbake -- --detail-ultra --check
-  for config in assets-src/buildings/*.ron; do
-    faction=$(basename "$config" .ron)
-    run cargo run -q --release -p gc_artbake -- --config "$config" --out "assets/buildings/$faction.pak" --check
-  done
   run cargo run -q --release -p gc_sfx -- --check
 else
   step "Packs: skipped (no art, sound or bake tool changes)"
 fi
 
-# The portraits are drawn from the model packs and named by the rosters.
-if grep -qE '^(assets|data|tools/gc_artbake|tools/gc_bake|crates/gc_assets)/' <<<"$changed"; then
-  step "Portraits match the models and rosters"
-  run cargo run -q --release -p gc_artbake -- --portraits --check
-fi
+step "Art files (assets/art.list)"
+run python3 scripts/art-files.py fetch
 
 if $quick; then
   crates=$(grep -oE '^(crates|tools)/[^/]+/' <<<"$changed" | cut -d/ -f2 | sort -u \
-    | while read -r c; do [ -f "crates/$c/Cargo.toml" ] || [ -f "tools/$c/Cargo.toml" ] && echo "$c"; done || true)
+    | while read -r c; do
+        # (A tool with a workspace of its own is not one of the game's crates.)
+        for toml in "crates/$c/Cargo.toml" "tools/$c/Cargo.toml"; do
+          if [ -f "$toml" ] && ! grep -q '^\[workspace\]' "$toml"; then echo "$c"; fi
+        done
+      done || true)
   if [ -n "$crates" ]; then
     step "Tests of the changed crates: $(echo $crates)"
     run cargo test $(printf -- '-p %s ' $crates)
@@ -112,7 +109,7 @@ else
   step "Tests (debug, the whole workspace; includes the clearance check)"
   run cargo test --workspace
   step "Data reload tests (dev feature)"
-  run cargo test -p gc_game --features dev
+  run cargo test -p gc_game --bins --features dev sandbox
 fi
 
 step "Determinism in release mode"

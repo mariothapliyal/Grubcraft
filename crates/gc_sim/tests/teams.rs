@@ -1,11 +1,13 @@
 //! Teams: allies don't fight each other and stand together when it comes to
 //! morale (docs/18-ai.md, engine hook 1).
 
+mod common;
+
 use gc_fixed::{Angle, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
-use gc_sim::{
-    Capacities, Command, MatchSetup, MoraleState, PlayerCommand, RegimentHandle, UnitStats, World,
-};
+use gc_sim::{Capacities, Command, MatchSetup, MoraleState, PlayerCommand, UnitStats, World};
+
+use common::{run, spawn};
 
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
@@ -28,29 +30,6 @@ fn world(units: &[UnitStats], teams: &[u8]) -> World {
         // This rule on its own: generals have tests of their own.
         generals: false,
     })
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 #[test]

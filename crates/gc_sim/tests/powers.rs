@@ -3,18 +3,23 @@
 //! or regiments, Phase Shift steps regiments to a Resonator, and both are
 //! paid from Resonance, held to the caster's tier and cooled down after.
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
-use gc_sim::economy::{NodeSetup, Resource, SEEP_GRUB};
+use gc_sim::economy::{NodeSetup, Resource};
 use gc_sim::nav::CELLS_PER_TILE;
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::NORTH;
 use gc_sim::structures::{
     Armour, DROP_OFF_GRUB, DROP_OFF_MARROW, NEEDS_POWER, POWERS_FIELD, Role, SILENCES, TowerAttack,
 };
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MAX_PARTIES, MatchSetup,
     Meter, PlayerCommand, PowerEffect, PowerStats, PowerTarget, Refusal, RegimentHandle,
-    StructureHandle, TICKS_PER_SECOND, TickStats, UnitStats, World,
+    StructureHandle, TICKS_PER_SECOND, TickStats, World,
 };
+
+use common::conquest::{building, count, grub, seep, spawn, tuner_of_node, units};
+use common::{at, position, put_up, run};
 
 const HALL: u16 = 0;
 /// Choir: powers the buildings in its field, so the Choir Hall can work.
@@ -65,16 +70,6 @@ const POWERS: [PowerStats; 3] = [
     },
 ];
 
-fn units() -> [UnitStats; 3] {
-    let worker = UnitStats {
-        models: 1,
-        files: 1,
-        turn_rate: 180 * 65_536 / 360,
-        ..DRILL_UNITS[0]
-    };
-    [worker, worker, DRILL_UNITS[0]]
-}
-
 fn conquest_units() -> [ConquestUnit; 3] {
     let worker = ConquestUnit {
         worker: true,
@@ -95,29 +90,6 @@ fn conquest_units() -> [ConquestUnit; 3] {
             ..ConquestUnit::default()
         },
     ]
-}
-
-fn building(role: Role, armour: Armour, side: u8, hp: u16, flags: u16) -> BuildingStats {
-    BuildingStats {
-        role,
-        tier: 1,
-        upgrades_from: None,
-        cost_grub: 60,
-        cost_marrow: 0,
-        build_ticks: 300,
-        hp,
-        armour,
-        width: side,
-        depth: side,
-        supply: 0,
-        flags,
-        attack: None,
-        field: 0,
-        tunes: None,
-        links: 0,
-        twist: gc_sim::structures::WallTwist::None,
-        trap: gc_sim::structures::Trap::None,
-    }
 }
 
 /// The building table: the Hall, a Housing that powers a field, a
@@ -169,14 +141,6 @@ fn buildings() -> [BuildingStats; 7] {
             ..building(Role::Defence, Armour::Fortified, 2, 900, SILENCES)
         },
     ]
-}
-
-fn seep(x: i32, y: i32) -> NodeSetup {
-    NodeSetup {
-        resource: Resource::Grub,
-        at: FxVec2::from_ints(x, y),
-        amount: SEEP_GRUB,
-    }
 }
 
 /// An open map 64 tiles across, in Conquest at Standard tempo, with the
@@ -237,81 +201,9 @@ fn order(w: &mut World, player: u8, command: Command) -> bool {
     tick_one(w, player, command).commands_applied == 1
 }
 
-fn at(w: &World, x: i32, y: i32) -> Option<StructureHandle> {
-    w.structures()?
-        .iter()
-        .find(|v| v.tile == (x, y))
-        .map(|v| v.handle)
-}
-
-/// Player `player` puts up a finished building with its north-west tile at
-/// `(x, y)`.
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        }
-    ));
-    at(w, i32::from(x), i32::from(y)).unwrap()
-}
-
-/// Player `player` spawns a regiment of type `unit` at `(x, y)`.
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn position(w: &World, h: RegimentHandle) -> FxVec2 {
-    w.regiments.iter().find(|r| r.handle == h).unwrap().position
-}
-
-/// Player 0's regiments of type `unit`.
-fn count(w: &World, unit: u16) -> usize {
-    w.regiments
-        .iter()
-        .filter(|r| r.owner == 0 && r.unit == unit)
-        .count()
-}
-
-fn grub(w: &World) -> u32 {
-    w.bank(0).unwrap().grub
-}
-
 /// Player `p`'s Resonance in points, as of the last tick.
 fn resonance_of(w: &World, p: u8) -> u32 {
     w.bank(p).unwrap().resonance
-}
-
-/// The building tuning node `node`, as of the last tick.
-fn tuner_of_node(w: &World, node: u16) -> Option<StructureHandle> {
-    w.economy()
-        .unwrap()
-        .nodes()
-        .find(|n| n.index == node)
-        .and_then(|n| n.tuner)
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 /// Runs until a point of Resonance comes in, which is the tick the meter

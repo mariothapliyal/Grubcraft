@@ -63,6 +63,15 @@ impl UnitTable {
             .unwrap_or_else(|| self.stats.get(unit).is_some_and(|s| s.morale == 0))
     }
 
+    /// What unit type `unit` shoots, as it is drawn.
+    pub(crate) fn missile(&self, unit: usize) -> crate::missiles::Missile {
+        let breaker = self.breakers.get(unit).copied().unwrap_or_default();
+        (self.factions.get(unit)).map_or_else(Default::default, |&f| {
+            let heavy = matches!(breaker, Breaker::Siege | Breaker::Artillery);
+            crate::missiles::Missile::of(f, heavy, breaker == Breaker::Artillery)
+        })
+    }
+
     /// The name of unit type `u`. A replay brings its own unit types, which
     /// may be more than this build has names for.
     pub(crate) fn name(&self, u: gc_sim::UnitId) -> &str {
@@ -96,7 +105,7 @@ impl UnitTable {
             points: units.iter().map(|u| u32::from(u.points)).collect(),
             models: models.map_or_else(Vec::new, |m| {
                 (units.iter())
-                    .map(|u| m.by_name(creeps::model_name(u.name())))
+                    .map(|u| creeps::model_of(m, u.name()))
                     .collect()
             }),
             roles: Vec::new(),
@@ -230,7 +239,7 @@ impl MatchKind {
 }
 
 /// The table a match from the lobby is played on.
-fn play_of(start: &MatchStart) -> Play {
+pub(crate) fn play_of(start: &MatchStart) -> Play {
     if start.settings.mode.has_buildings() {
         Play::Conquest
     } else {
@@ -335,7 +344,7 @@ impl Running {
             MatchKind::Sandbox { roster: true } => Play::SandboxRoster,
             MatchKind::Sandbox { roster: false } => Play::Field,
         };
-        let networked = matches!(&kind, MatchKind::Battle(start) if start.seed.is_some());
+        let networked = kind.start().is_some_and(|start| start.seed.is_some());
         let table = self.table_of(play);
         // A network match plays with the game data as built (whatever the
         // sandbox tuned stays in the sandbox).
@@ -446,8 +455,8 @@ impl Running {
         // armies.
         self.thread.given = networked.then(Vec::new);
         self.siege_start = siege_start;
-        self.online = match &kind {
-            MatchKind::Battle(start) if networked => Some(online::Online::new(
+        self.online = match kind.start() {
+            Some(start) if networked => Some(online::Online::new(
                 self.menu.net().is_host(),
                 start.clone(),
             )),
@@ -494,6 +503,7 @@ impl Running {
             }
             MatchKind::Sandbox { .. } => self.start_zoom(camera::DEFAULT_DISTANCE),
         }
+        self.hold_art_of_match();
         self.new_chronicle();
         if let Some(past) = past {
             self.take_in(past);
@@ -504,7 +514,7 @@ impl Running {
             self.siege_start_title(hour);
         }
         if let Some(note) = map_note {
-            self.tell(note.into());
+            self.tell(note);
         }
         if let Some(mine) = map_hash {
             self.check_map(mine);
@@ -562,6 +572,8 @@ impl Running {
             alpha,
             said_left_out,
             effects,
+            spells,
+            husks,
             lights,
             haze,
             ambient,
@@ -581,6 +593,7 @@ impl Running {
             dam_layout,
             ramp_rows,
             wall_lines_key,
+            ditches,
             volleys,
             selected,
             idle_from,
@@ -604,6 +617,7 @@ impl Running {
             attack_warn,
             parley,
             parley_cache,
+            folk,
             rob,
             company,
             hired_names,
@@ -620,6 +634,7 @@ impl Running {
             river_watch,
             river_picture,
             land,
+            yards,
             scars,
             tracks,
             known,
@@ -651,6 +666,7 @@ impl Running {
             showroom: _,
             chronicle: _,
             post_game: _,
+            war_scroll: _,
             post_game_targets: _,
             post_game_due: _,
             post_game_auto: _,
@@ -684,6 +700,7 @@ impl Running {
             wall_lines: _,
             wall_anchors: _,
             art: _,
+            art_ahead: _,
             commander: _,
             buildings: _,
             data: _,
@@ -696,6 +713,7 @@ impl Running {
             hidden_check: _,
             resume_at: _,
             frame_due: _,
+            played_at: _,
             fullscreen: _,
             refresh: _,
             overlay: _,
@@ -734,6 +752,9 @@ impl Running {
             sounds: _,
             replay_list: _,
             map_previews: _,
+            viewer_entries: _,
+            // Laid out anew each frame.
+            wakes: _,
         } = self;
         hud.forget_news();
         cinema.reset();
@@ -756,6 +777,8 @@ impl Running {
         *alpha = 0.0;
         *said_left_out = false;
         effects.clear();
+        spells.clear();
+        husks.clear();
         lights.clear();
         haze.clear();
         ambient.felling.reset();
@@ -778,6 +801,7 @@ impl Running {
         *dam_layout = Default::default();
         *ramp_rows = Default::default();
         *wall_lines_key = 0;
+        *ditches = crate::ditch_kit::Ditches::default();
         volleys.fill(Default::default());
         selected.clear();
         *idle_from = None;
@@ -803,6 +827,7 @@ impl Running {
         *attack_warn = None;
         *parley = None;
         *parley_cache = None;
+        *folk = Default::default();
         *rob = None;
         *company = None;
         hired_names.clear();
@@ -819,6 +844,7 @@ impl Running {
         river_watch.reset();
         river_picture.reset();
         land.reset();
+        *yards = Default::default();
         scars.reset();
         tracks.reset();
         known.reset();
@@ -907,7 +933,7 @@ impl Running {
     }
 
     /// The game's own building types, as [`Running::own_units`].
-    fn own_buildings(&self) -> &Arc<buildings::Table> {
+    pub(crate) fn own_buildings(&self) -> &Arc<buildings::Table> {
         (self.own_tables.as_ref()).map_or(&self.buildings, |own| &own.buildings)
     }
 
@@ -953,7 +979,7 @@ impl Running {
     }
 
     /// The regiment types a match of `play` is played with.
-    fn table_of(&self, play: Play) -> &UnitTable {
+    pub(crate) fn table_of(&self, play: Play) -> &UnitTable {
         if play.roster_table() == self.play.roster_table() {
             self.own_units()
         } else {
@@ -996,10 +1022,56 @@ impl Running {
         }
     }
 
+    /// `GC_FIGHT` (a dev knob, for screenshots): `X,Z,GAP` starts a Field
+    /// Battle's two armies GAP tiles apart about that tile, both led by
+    /// computer players: Katana and Yari, or the units `GC_FIGHT_MEN` names
+    /// ("A,B,C"), against Chitin Guards.
+    fn staged_fight(&self, setup: &MatchStart, starts: &mut Vec<Vec2>) -> Option<MatchStart> {
+        // (Never against other people.)
+        if self.online.is_some() {
+            return None;
+        }
+        let v = std::env::var("GC_FIGHT").ok()?;
+        let n: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+        let &[x, z, gap] = &n[..] else { return None };
+        let (centre, half) = (Vec2::new(x, z), Vec2::new(0.0, gap / 2.0));
+        // North-west, north-east, south-west, south-east, north, south.
+        *starts = [-half, -half, half, half, -half, half]
+            .map(|o| centre + o)
+            .to_vec();
+        let mut setup = setup.clone();
+        let sides = [
+            (
+                gc_ui::lobby::Faction::EmberClans,
+                std::env::var("GC_FIGHT_MEN")
+                    .unwrap_or_else(|_| "Katana Samurai,Yari Ashigaru".into()),
+            ),
+            // `GC_FIGHT_FOES` names units to face them instead.
+            match std::env::var("GC_FIGHT_FOES") {
+                Ok(foes) => (gc_ui::lobby::Faction::EmberClans, foes),
+                Err(_) => (gc_ui::lobby::Faction::Brood, "Chitin Guard".into()),
+            },
+        ];
+        for (slot, (faction, men)) in setup.players.iter_mut().zip(sides) {
+            slot.kind = gc_ui::lobby::SlotKind::Ai;
+            let of = |n: &str| self.units.names.iter().position(|u| u == n);
+            let men: Vec<u16> = men.split(',').filter_map(|n| Some(of(n)? as u16)).collect();
+            // The side is the first unit's own, if units were named.
+            slot.faction = (men.first())
+                .and_then(|&u| self.units.factions.get(usize::from(u)))
+                .map_or(faction, |f| *f);
+            slot.army = men.iter().copied().cycle().take(men.len().max(8)).collect();
+        }
+        Some(setup)
+    }
+
     /// Raise and deploy every side's army for a lobby Field Battle, and put
     /// a mind in charge of each AI player. Armies are a fixed mix from the
     /// faction's roster until production arrives (docs/06-game-modes.md).
     fn set_out_battle(&mut self, setup: &MatchStart) {
+        let mut starts = terrain_view::field_starts(&self.heightmap, setup.players.len());
+        let staged = self.staged_fight(setup, &mut starts);
+        let setup = staged.as_ref().unwrap_or(setup);
         let set = tagged_alloc::scope(Tag::Ai, || {
             battle::set_out(
                 setup,
@@ -1007,7 +1079,7 @@ impl Running {
                 &self.units.factions,
                 &self.units.points,
                 &self.units.heroes,
-                &terrain_view::field_starts(&self.heightmap, setup.players.len()),
+                &starts,
                 self.roll(),
                 self.online.as_ref().is_none_or(|o| o.host),
                 &mut self.minds,
@@ -1107,7 +1179,9 @@ impl Running {
 
     /// Take up a match where its recording stopped: this machine's player
     /// has their side again, and the computer players theirs, as they were.
-    /// Whoever else played it over the network, the computer stands in for.
+    /// Whoever else played it over the network, the computer stands in for,
+    /// unless it goes on over the network: then the host's machine waits for
+    /// them (`Running::cover_dropped` if they never come).
     fn take_up(&mut self, c: Unfinished) {
         let start = &c.start;
         let players = &start.players;
@@ -1121,6 +1195,7 @@ impl Running {
                 }
                 let level = match slot.kind {
                     SlotKind::Ai => gc_ai::Difficulty::from_index(usize::from(slot.ai_level)),
+                    _ if self.online.is_some() => continue,
                     _ => gc_match::cover::COVER_LEVEL,
                 };
                 self.minds.add(if self.play == Play::Conquest {
@@ -1139,7 +1214,11 @@ impl Running {
             }
         });
         self.tell_minds();
-        self.start_zoom(80.0);
+        self.start_zoom(if gc_render::Renderer::realistic() {
+            58.0
+        } else {
+            80.0
+        });
         self.cut_to(self.own_place(me));
         self.lay_out(c.desk);
     }
@@ -1213,7 +1292,11 @@ impl Running {
         let focus = start.unwrap_or_else(|| self.own_place(me));
         self.camera.focus = focus;
         self.camera.focus_height = self.heightmap.height_at(focus.x, focus.y);
-        self.start_zoom(80.0);
+        self.start_zoom(if gc_render::Renderer::realistic() {
+            58.0
+        } else {
+            80.0
+        });
     }
 
     /// Seat the sides of a restaged battle as they were named in its

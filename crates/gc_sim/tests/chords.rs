@@ -2,16 +2,20 @@
 //! the Resonators that link, the triangles three of one owner's make, the
 //! seeps a chord sings over, and the meter those triangles charge.
 
+mod common;
+
 use gc_fixed::FxVec2;
 use gc_sim::chords::{MAX_HARMONY, MAX_RESONANCE, MIN_HARMONY, RESONANCE_TICKS};
-use gc_sim::economy::{NodeSetup, Resource, SEEP_GRUB, VEIN_MARROW};
+use gc_sim::economy::{NodeSetup, Resource, VEIN_MARROW};
 use gc_sim::nav::CELLS_PER_TILE;
-use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, DROP_OFF_GRUB, DROP_OFF_MARROW, NEEDS_POWER, POWERS_FIELD, Role};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MAX_PARTIES, MatchSetup,
-    PlayerCommand, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    TICKS_PER_SECOND, World,
 };
+
+use common::conquest::{building, grub, seep, tuner_of_node, units};
+use common::{order, put_up, run};
 
 /// A Resonator: links with its owner's other Resonators 14 tiles off, and
 /// tunes the Grub seeps within 4 tiles of its edge.
@@ -24,16 +28,6 @@ const CHOIR_HALL: u16 = 4;
 
 const SECOND: u32 = TICKS_PER_SECOND;
 const MINUTE: u32 = 60 * SECOND;
-
-fn units() -> [UnitStats; 3] {
-    let worker = UnitStats {
-        models: 1,
-        files: 1,
-        turn_rate: 180 * 65_536 / 360,
-        ..DRILL_UNITS[0]
-    };
-    [worker, worker, DRILL_UNITS[0]]
-}
 
 fn conquest_units() -> [ConquestUnit; 3] {
     let worker = ConquestUnit {
@@ -55,29 +49,6 @@ fn conquest_units() -> [ConquestUnit; 3] {
             ..ConquestUnit::default()
         },
     ]
-}
-
-fn building(role: Role, armour: Armour, side: u8, hp: u16, flags: u16) -> BuildingStats {
-    BuildingStats {
-        role,
-        tier: 1,
-        upgrades_from: None,
-        cost_grub: 60,
-        cost_marrow: 0,
-        build_ticks: 300,
-        hp,
-        armour,
-        width: side,
-        depth: side,
-        supply: 0,
-        flags,
-        attack: None,
-        field: 0,
-        tunes: None,
-        links: 0,
-        twist: gc_sim::structures::WallTwist::None,
-        trap: gc_sim::structures::Trap::None,
-    }
 }
 
 /// The building table: the Hall, a Spire, a Resonator, a Siphon and a
@@ -113,14 +84,6 @@ fn buildings() -> [BuildingStats; 5] {
         },
         building(Role::Production, Armour::Structure, 3, 1500, NEEDS_POWER),
     ]
-}
-
-fn seep(x: i32, y: i32) -> NodeSetup {
-    NodeSetup {
-        resource: Resource::Grub,
-        at: FxVec2::from_ints(x, y),
-        amount: SEEP_GRUB,
-    }
 }
 
 fn vein(x: i32, y: i32) -> NodeSetup {
@@ -162,38 +125,6 @@ fn conquest(nodes: &[NodeSetup]) -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn at(w: &World, x: i32, y: i32) -> Option<StructureHandle> {
-    w.structures()?
-        .iter()
-        .find(|v| v.tile == (x, y))
-        .map(|v| v.handle)
-}
-
-/// Player `player` puts up a finished building with its north-west tile at
-/// `(x, y)`.
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        }
-    ));
-    at(w, i32::from(x), i32::from(y)).unwrap()
-}
-
-fn grub(w: &World) -> u32 {
-    w.bank(0).unwrap().grub
-}
-
 fn marrow(w: &World) -> u32 {
     w.bank(0).unwrap().marrow
 }
@@ -206,15 +137,6 @@ fn chords_of(w: &World, p: u8) -> u32 {
 /// Player `p`'s Resonance in points, as of the last tick.
 fn resonance_of(w: &World, p: u8) -> u32 {
     w.bank(p).unwrap().resonance
-}
-
-/// The building tuning node `node`, as of the last tick.
-fn tuner_of_node(w: &World, node: u16) -> Option<StructureHandle> {
-    w.economy()
-        .unwrap()
-        .nodes()
-        .find(|n| n.index == node)
-        .and_then(|n| n.tuner)
 }
 
 /// How many percent more node `node` yields under its tuner's chord, as of
@@ -242,12 +164,6 @@ fn gained(w: &mut World, ticks: u32) -> u32 {
     let before = resonance_of(w, 0);
     run(w, ticks);
     resonance_of(w, 0) - before
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 /// Whether a harmony is within the bounds a chord can give.

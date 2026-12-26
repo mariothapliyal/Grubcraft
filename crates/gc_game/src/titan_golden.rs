@@ -80,6 +80,7 @@ pub fn record() -> Replay {
     let land = LandOptions {
         titan: true,
         gut_fog: GutFogLevel::Light,
+        omen: None,
     };
     let plan = game.plan_with(Tempo::Swift, Victories::BOTH, land);
     let mut world = game.world(&plan);

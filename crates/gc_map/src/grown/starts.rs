@@ -417,7 +417,8 @@ pub(super) fn settle(
     let count = from.len();
     let field = |p: Pos| super::ways::walk(standable, n, super::tile_index(n, p), &[]);
     let mut at = from.to_vec();
-    let mut fields: Vec<Vec<u32>> = at.iter().map(|&p| field(p)).collect();
+    let tiles: Vec<usize> = at.iter().map(|&p| super::tile_index(n, p)).collect();
+    let mut fields = super::ways::walks(standable, n, &tiles, &[]);
     // The walk to a start from a tile next to it, as starts stand on
     // their clearing's middle.
     let to = |f: &[u32], p: Pos| super::walk_to(f, n, p).map_or(u32::MAX, |(d, _)| d);

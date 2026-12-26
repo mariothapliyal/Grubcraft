@@ -62,7 +62,9 @@ mod mercenaries;
 mod moat;
 mod mountain;
 mod new_orders;
+mod omens;
 mod orders;
+pub(crate) mod pleas;
 mod possessed;
 mod prisoners;
 mod rally;
@@ -175,6 +177,8 @@ const SCENARIOS: &[Scenario] = &[
     frontier::SCENARIO,
     company_turns::SCENARIO,
     titan::SCENARIO,
+    omens::SCENARIO,
+    pleas::SCENARIO,
     after_battle::SCENARIO,
     launch_maps::SCENARIO,
     siege_beats::SCENARIO,

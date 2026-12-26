@@ -354,7 +354,7 @@ pub fn catch_up_lines(c: &CatchUpBanner) -> [String; 2] {
     if c.rejoining {
         [
             format!("Rejoining: catching up, {percent}%"),
-            "The computer plays your side until you have caught up.".into(),
+            "Your side is yours again as soon as you have caught up.".into(),
         ]
     } else {
         [
@@ -573,9 +573,9 @@ fn ping_marker(draw: &mut DrawList, field: Rect, p: &PingMark, at: [f32; 2], now
         }
     }
     // The foot, the pole and the flag.
-    draw.rect(Rect::new(cx - 3, cy - 2, 7, 5), faded(theme::INK, solid));
+    draw.rect(Rect::new(cx - 3, cy - 2, 7, 5), faded(theme::EDGE, solid));
     draw.rect(Rect::new(cx - 2, cy - 1, 5, 3), faded(color, solid));
-    draw.rect(Rect::new(cx - 1, cy - 34, 3, 33), faded(theme::INK, solid));
+    draw.rect(Rect::new(cx - 1, cy - 34, 3, 33), faded(theme::EDGE, solid));
     for row in 0..10 {
         let w = 14 - row;
         draw.rect(Rect::new(cx + 2, cy - 34 + row, w, 1), faded(color, solid));
@@ -609,7 +609,7 @@ pub(crate) fn map_mark(draw: &mut DrawList, map: Rect, map_tiles: f32, p: &PingM
     let solid = ((PING_LIFE_MS - p.age_ms) as f32 / PING_FADE_MS as f32).min(1.0);
     let beat = (now_ms % 900) as f32 / 900.0;
     crate::hud::map_ring(draw, map, (x, y), beat, faded(p.choice.color(), solid));
-    draw.rect(Rect::new(x - 2, y - 2, 5, 5), faded(theme::INK, solid));
+    draw.rect(Rect::new(x - 2, y - 2, 5, 5), faded(theme::EDGE, solid));
     draw.rect(
         Rect::new(x - 1, y - 1, 3, 3),
         faded(p.choice.color(), solid),
@@ -690,7 +690,11 @@ fn chat_box(draw: &mut DrawList, field: Rect, b: &ChatBox, now_ms: u64) {
     let r = chat_box_rect(field);
     draw.boxed(r, theme::FIELD_CLOTH, 2);
     let who = if b.team() { "[Team] " } else { "[All] " };
-    let who_color = if b.team() { theme::WOAD } else { theme::MADDER };
+    let who_color = if b.team() {
+        theme::WOAD_INK
+    } else {
+        theme::MADDER_INK
+    };
     draw.text_bold(r.x + 8, r.y + (r.h - LINE_H) / 2, 1, who_color, who);
     let hint = "Enter send  Tab team/all  Esc cancel";
     let hint_w = text_width(hint, 1) + 12;
@@ -726,7 +730,7 @@ fn chat_box(draw: &mut DrawList, field: Rect, b: &ChatBox, now_ms: u64) {
     draw.text(x0, y, 1, theme::INK, shown);
     if (now_ms / 500).is_multiple_of(2) {
         let cx = x0 + text_width(shown, 1);
-        draw.rect(Rect::new(cx, y + 1, 2, LINE_H - 2), theme::INK);
+        draw.rect(Rect::new(cx, y + 1, 2, LINE_H - 2), theme::WELD_HI);
     }
 }
 
@@ -743,7 +747,7 @@ fn vote_banner(
 ) -> Option<KitTip> {
     let (panel, yes, no) = vote_rects(field);
     draw.shadow(panel, 3);
-    draw.boxed(panel, theme::LINEN, 2);
+    draw.boxed(panel, theme::GROUND, 2);
     draw.border(panel.inset(3), 1, theme::MADDER);
     over.push(panel);
     let text = vote_text(v);
@@ -777,9 +781,9 @@ fn vote_banner(
         if clicked {
             events.push(HudEvent::SurrenderVote(vote));
         }
-        let (mut back, _, ink) = slot_colors(SlotState::Ready, hot);
+        let (mut back, ink) = slot_colors(SlotState::Ready, hot);
         if down {
-            back = mix(back, theme::INK, 0.15);
+            back = mix(back, theme::EDGE, 0.35);
         }
         draw.boxed(r, back, 2);
         draw.text_centered(r, 1, ink, label);
@@ -819,16 +823,16 @@ fn catch_up_banner(draw: &mut DrawList, field: Rect, c: &CatchUpBanner) {
         h,
     );
     draw.shadow(r, 4);
-    draw.boxed(r, theme::LINEN, 2);
+    draw.boxed(r, theme::GROUND, 2);
     draw.border(r.inset(3), 1, theme::WELD);
     let row = |i: i32| Rect::new(r.x, r.y + 12 + i * ROW, r.w, ROW);
-    draw.text_centered(row(0), 1, theme::MADDER, &lines[0]);
+    draw.text_centered(row(0), 1, theme::MADDER_INK, &lines[0]);
     draw.text_centered(row(1), 1, theme::INK, &lines[1]);
     let bar = Rect::new(r.x + 24, r.y + 12 + 2 * ROW + 2, r.w - 48, 10);
     draw.rect(bar, theme::FIELD_CLOTH);
     let filled = bar.w * c.percent() as i32 / 100;
     draw.rect(Rect::new(bar.x, bar.y, filled, bar.h), theme::WOAD);
-    draw.border(bar, 1, theme::INK);
+    draw.border(bar, 1, theme::EDGE);
 }
 
 /// "Paused by Ana: 47 s" in the middle of the field.
@@ -844,16 +848,16 @@ fn pause_banner(draw: &mut DrawList, field: Rect, p: &PauseBanner) {
         h,
     );
     draw.shadow(r, 4);
-    draw.boxed(r, theme::LINEN, 2);
+    draw.boxed(r, theme::GROUND, 2);
     draw.border(r.inset(3), 1, theme::WELD);
     for (i, l) in lines.iter().enumerate() {
         let row = Rect::new(r.x, r.y + 12 + i as i32 * ROW, r.w, ROW);
         if i == 0 {
-            draw.text_centered(row, 1, theme::MADDER, l);
+            draw.text_centered(row, 1, theme::MADDER_INK, l);
             draw.text_centered(
                 Rect::new(row.x + 1, row.y, row.w, row.h),
                 1,
-                theme::MADDER,
+                theme::MADDER_INK,
                 l,
             );
         } else {
@@ -887,10 +891,11 @@ fn wheel(draw: &mut DrawList, w: &Wheel) {
         let pw = text_width(label, 1) + 16;
         let r = Rect::new(cx + dx - pw / 2, cy + dy - 12, pw, 24);
         let lit = choice == pick;
-        let fill = if lit { choice.color() } else { theme::LINEN };
+        let fill = if lit { choice.color() } else { theme::CLOTH };
         draw.shadow(r, 2);
         draw.boxed(r, fill, 2);
-        draw.text_centered(r, 1, theme::INK, label);
+        let ink = if lit { theme::EDGE } else { theme::INK };
+        draw.text_centered(r, 1, ink, label);
     }
 }
 
@@ -1281,13 +1286,13 @@ mod tests {
             r.draw
                 .quads
                 .iter()
-                .any(|q| q.glyph == SOLID && q.color == lit)
+                .any(|q| q.ch().is_none() && q.color == lit)
         );
         assert!(
             !r.draw
                 .quads
                 .iter()
-                .any(|q| q.glyph == SOLID && q.color == PingKind::Danger.color())
+                .any(|q| q.ch().is_none() && q.color == PingKind::Danger.color())
         );
     }
 

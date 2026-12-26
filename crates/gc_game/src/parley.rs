@@ -25,13 +25,15 @@
 use std::time::Instant;
 
 use gc_sim::hamlets::{
-    Hire, HireQuote, LOT_GRUB, Quote, RUMOUR_REACH, RUMOUR_TILES, Refused, TRADE_TILES, item_price,
+    HamletKind, Hire, HireQuote, LOT_GRUB, Quote, RUMOUR_REACH, RUMOUR_TILES, Refused, TRADE_TILES,
+    item_price,
 };
 use gc_sim::{Command, PlayerCommand, PlayerId, RegimentHandle};
 use gc_ui::hud::{GRID_SLOTS, Mercenary, SlotState};
 use gc_ui::icons::Icon;
 use gc_ui::parley::ParleyPanel;
 
+use crate::folk::talk::Cue;
 use crate::hamlet_marks::{self, ATTACK_WARNING, CONFIRM_SECS};
 use crate::hud::Armed;
 use crate::{Running, buildings, from_fx_vec, fx_vec};
@@ -50,6 +52,12 @@ pub const SLOT_SHOP: usize = 9;
 /// How many of a shop's items have a button (the Bazaar stocks four).
 pub const SHOP_BUTTONS: usize = GRID_SLOTS - SLOT_SHOP;
 
+/// Where a `kind` of hamlet has its Talk button: the last slot, unless the
+/// shop fills it.
+fn talk_slot(kind: HamletKind) -> Option<usize> {
+    (kind.shop().0 < SHOP_BUTTONS).then_some(GRID_SLOTS - 1)
+}
+
 /// How brightly the ring of a rumour's reach, and the circle it would show,
 /// glow while one is being aimed.
 const REACH_GLOW: u8 = 70;
@@ -64,6 +72,8 @@ const BIG_GIFT_LOTS: u8 = 5;
 pub struct Parley {
     pub hamlet: usize,
     selection: Vec<RegimentHandle>,
+    /// Who you are talking to; nobody while the market shows.
+    pub chat: Option<crate::folk::scene::Conversation>,
 }
 
 /// What one of the four buttons shows, as owned text the grid borrows.
@@ -102,6 +112,7 @@ pub struct ParleyCache {
     hamlet: usize,
     warned: bool,
     selection: Vec<RegimentHandle>,
+    chat: Option<crate::folk::scene::Conversation>,
     pub panel: Option<ParleyPanel>,
     pub answers: [Answer; GRID_SLOTS],
 }
@@ -129,6 +140,7 @@ impl Running {
         self.parley = Some(Parley {
             hamlet: k,
             selection: self.selected.regiments().to_vec(),
+            chat: None,
         });
     }
 
@@ -145,7 +157,7 @@ impl Running {
     }
 
     /// The name and kind of hamlet `k`.
-    fn hamlet_called(&self, k: usize) -> Option<(&'static str, gc_sim::hamlets::HamletKind)> {
+    pub(crate) fn hamlet_called(&self, k: usize) -> Option<(&'static str, HamletKind)> {
         let kind = self.world.hamlets().nth(k)?.kind;
         Some((hamlet_marks::hamlet_name(k, kind), kind))
     }
@@ -236,7 +248,7 @@ impl Running {
     /// rebuilding them only when what they are built from has changed (and
     /// dropping them with the panel).
     pub fn refresh_parley(&mut self) {
-        let Some(k) = self.parley.as_ref().map(|p| p.hamlet) else {
+        let Some((k, chat)) = self.parley.as_ref().map(|p| (p.hamlet, &p.chat)) else {
             self.parley_cache = None;
             return;
         };
@@ -244,6 +256,7 @@ impl Running {
         let fresh = self.parley_cache.as_ref().is_some_and(|c| {
             (c.tick, c.hamlet, c.warned) == (tick, k, warned)
                 && c.selection == self.selected.regiments()
+                && c.chat == *chat
         });
         if !fresh {
             self.parley_cache = Some(ParleyCache {
@@ -252,7 +265,11 @@ impl Running {
                 warned,
                 selection: self.selected.regiments().to_vec(),
                 panel: self.parley_panel(),
-                answers: self.parley_answers(k),
+                answers: match chat {
+                    Some(_) => self.talk_answers(k),
+                    None => self.parley_answers(k),
+                },
+                chat: chat.clone(),
             });
         }
     }
@@ -273,6 +290,11 @@ impl Running {
         all[SLOT_RUMOUR] = self.rumour_answer(k, name, kind);
         for slot in 0..kind.shop().0.min(SHOP_BUTTONS) {
             all[SLOT_SHOP + slot] = self.shop_answer(k, name, slot);
+        }
+        // Talk goes in the last slot left over; where none is (the Bazaar),
+        // clicking anybody there talks to them.
+        if let Some(slot) = talk_slot(kind) {
+            all[slot] = Running::talk_button();
         }
         all
     }
@@ -389,7 +411,15 @@ impl Running {
         if self.watching.is_some() {
             return false;
         }
+        if self.parley.as_ref().is_some_and(|p| p.chat.is_some()) {
+            return self.talk_press(k, slot);
+        }
         if slot > SLOT_GIFT_BIG {
+            let talk = (self.hamlet_called(k)).and_then(|(_, kind)| talk_slot(kind));
+            if talk == Some(slot) {
+                self.talk_to(k, 0);
+                return true;
+            }
             return self.service_press(k, slot);
         }
         let side = self.sandbox.side;
@@ -427,6 +457,14 @@ impl Running {
             player: side,
             command,
         });
+        self.hamlet_moment(
+            k,
+            if slot > SLOT_SELL {
+                Cue::Gift
+            } else {
+                Cue::Traded
+            },
+        );
         self.ui_sound(crate::sounds::UiSound::Select);
         true
     }
@@ -502,7 +540,7 @@ impl Running {
     /// The Rumour button: its price and what it shows, or the wait until the
     /// next, or why not. Asked at the hamlet's own middle, which is always
     /// in its reach.
-    fn rumour_answer(&self, k: usize, name: &str, kind: gc_sim::hamlets::HamletKind) -> Answer {
+    fn rumour_answer(&self, k: usize, name: &str, kind: HamletKind) -> Answer {
         let (label, icon) = ("Rumour", Icon::Book);
         let Some(middle) = self.world.hamlets().nth(k).map(|h| h.at) else {
             return Answer::default();
@@ -836,10 +874,14 @@ impl Running {
             kind: hamlet_marks::kind_word(kind).to_string(),
             met: mark.met,
             warning: self.warning_for(k).map(str::to_string),
+            asks: self.asks_of_you(k),
             ..ParleyPanel::default()
         };
         if !mark.met {
             return Some(panel);
+        }
+        if let Some(chat) = self.parley.as_ref().and_then(|p| p.chat.as_ref()) {
+            self.talk_panel(k, chat, &mut panel);
         }
         let side = self.sandbox.side;
         let opinion = self.world.hamlet_opinion(k, side)?;

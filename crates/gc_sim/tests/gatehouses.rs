@@ -2,15 +2,19 @@
 //! its faction's gatehouse, whose top is a walkway joined to the raised
 //! wall beside it, which foot and archers man like the wall.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::structures::{Armour, GATE, LINE, Refusal, Role, WallTwist};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Cover, Ground, Growth,
-    MatchSetup, PlayerCommand, RegimentHandle, RegimentView, StructureHandle, TICKS_PER_SECOND,
-    World,
+    MatchSetup, RegimentHandle, RegimentView, TICKS_PER_SECOND, World,
 };
+
+use common::walls::tile;
+use common::{order, spawn_structure};
 
 const FOOT: u16 = 0;
 const HALL: u16 = 1;
@@ -124,43 +128,8 @@ fn world(gatehouse: bool) -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn spawn_structure(w: &mut World, player: u8, building: u16, tile: (i16, i16)) {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile,
-            turn: 0,
-        }
-    ));
-}
-
 fn spawn(w: &mut World, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        0,
-        Command::SpawnRegiment {
-            unit: FOOT,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn tile(w: &World, at: (i32, i32)) -> StructureHandle {
-    let s = w.structures().unwrap();
-    s.iter().find(|v| v.tile == at).unwrap().handle
+    common::spawn(w, 0, FOOT, x, y, NORTH)
 }
 
 fn view(w: &World, h: RegimentHandle) -> RegimentView {

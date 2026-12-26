@@ -6,20 +6,11 @@
 // world.wgsl's `vs_soldier_textured`.
 //
 // The pack (`assets/detail-ultra.pak`) holds the fifteen classes at 512 px, in
-// the Standard pack's two layers (albedo and cavity, relief), and a class map a
-// soldier material, one byte a texel of its atlas.
-
-// The class of every texel of each soldier material's atlas (256 px, no mips):
-// the class in the low four bits and how strongly in the high four.
-@group(1) @binding(17) var unit_classes: texture_2d_array<u32>;
+// the Standard pack's two layers (albedo and cavity, relief).
 
 // The detail fades out between half this many repeats under one pixel (32 of
 // the 512 texels, as the Standard pack's 32 of its 256) and all of it.
 const UD_FOOTPRINT: f32 = 32.0 / 512.0;
-// (`UD_UNIT_MIN_TILES`, written with the class table: how often the least
-// repeated class of a unit repeats across its atlas. The footprint fade made
-// with it before the class map is read is the widest any class can have, so
-// the read is never skipped for a class that would still show.)
 // The relief's reach: its pixel footprint (repeats a pixel covers, at 720
 // lines) it is full below and gone above, and the eye's distance in tiles.
 const UD_RELIEF_PIXEL: vec2<f32> = vec2<f32>(0.004, 0.012);
@@ -97,9 +88,13 @@ fn ud_rnm(base: vec3<f32>, detail: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
-    let a = textureSample(materials_srgb, material_sampler, in.uv, in.layer);
-    let b = textureSample(materials_linear, material_sampler, in.uv, in.layer + 1);
-    let e = textureSample(materials_srgb, material_sampler, in.uv, in.layer + 2);
+    // Derivatives of the atlas coordinate, in uniform flow.
+    let uv_dx = dpdx(in.uv) * finer();
+    let uv_dy = dpdy(in.uv) * finer();
+    let maps = model_maps(in.uv, uv_dx, uv_dy);
+    let a = maps.a;
+    let b = maps.b;
+    let e = maps.e;
     let grey = dot(a.rgb, vec3<f32>(0.3, 0.59, 0.11));
     let beacon = max(in.tone - BEACON_TONE, 0.0);
     let tone = select(in.tone, 0.0, in.tone >= BEACON_TONE);
@@ -108,6 +103,12 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
         in.team_color * min(grey * 1.25, 1.2) * tone_mul(tone / 3.0),
         a.a,
     );
+    var shine = e.rgb;
+    if REAL {
+        let worn = side_worn(albedo, shine, in.team_color, tone, e.a, a.a);
+        albedo = worn.albedo;
+        shine = worn.shine;
+    }
     var nxy = b.xy * 2.0 - 1.0;
     var rough = b.w;
     var ao = b.z;
@@ -115,43 +116,21 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     let t = normalize(in.tangent.xyz - n0 * dot(n0, in.tangent.xyz) + vec3<f32>(1e-5, 0.0, 0.0));
     let bt = cross(n0, t) * select(-1.0, 1.0, in.tangent.w >= 0.0);
 
-    // Derivatives of the atlas coordinate and the place, in uniform flow.
-    let uv_dx = dpdx(in.uv);
-    let uv_dy = dpdy(in.uv);
+    // Derivatives of the place, in uniform flow.
     let wp_dx = dpdx(in.world);
     let wp_dy = dpdy(in.world);
 
-    // What the face wears: its vertices' classes where they name any
-    // (buildings), else the class map of its material (units).
-    var class_a = in.detail & 15u;
-    var class_b = (in.detail >> 4u) & 15u;
-    var share_b = f32((in.detail >> 8u) & 15u) / 15.0;
+    // What the face wears: its vertices' classes, where they name any.
+    let class_a = in.detail & 15u;
+    let class_b = (in.detail >> 4u) & 15u;
+    let share_b = f32((in.detail >> 8u) & 15u) / 15.0;
     let repeat = (in.detail >> 12u) & 15u;
-    let tagged = class_a != 0u && repeat != 0u;
     // A repeat of the Ultra pack covers a tile: half as often as the Standard
     // one at twice the texels, the same texel density.
-    var tiles = select(UD_UNIT_MIN_TILES, 0.5 * DETAIL_TILES[max(repeat, 1u) - 1u], tagged);
-    var strength = 1.0;
-    var fp = sqrt(max(dot(uv_dx, uv_dx), dot(uv_dy, uv_dy))) * tiles;
-    var fade = 1.0 - smoothstep(0.5 * UD_FOOTPRINT, UD_FOOTPRINT, fp);
-    if !tagged {
-        class_a = 0u;
-        class_b = 0u;
-        share_b = 0.0;
-        let material = u32(in.layer / 3);
-        if fade > 0.0 && material < textureNumLayers(unit_classes) {
-            let side = vec2<i32>(textureDimensions(unit_classes));
-            let at = clamp(vec2<i32>(floor(in.uv * vec2<f32>(side))), vec2<i32>(0), side - vec2<i32>(1));
-            let c = textureLoad(unit_classes, at, i32(material), 0).x;
-            class_a = c & 15u;
-            strength = f32(c >> 4u) / 15.0;
-            tiles = ud_unit_tiles(class_a);
-            fp = sqrt(max(dot(uv_dx, uv_dx), dot(uv_dy, uv_dy))) * tiles;
-            fade = 1.0 - smoothstep(0.5 * UD_FOOTPRINT, UD_FOOTPRINT, fp);
-        }
-    }
-    fade = fade * strength;
-    if class_a != 0u && tiles > 0.0 && fade > 0.0 {
+    let tiles = 0.5 * DETAIL_TILES[max(repeat, 1u) - 1u];
+    let fp = sqrt(max(dot(uv_dx, uv_dx), dot(uv_dy, uv_dy))) * tiles;
+    let fade = 1.0 - smoothstep(0.5 * UD_FOOTPRINT, UD_FOOTPRINT, fp);
+    if class_a != 0u && repeat != 0u && fade > 0.0 {
         let ddx = uv_dx * tiles;
         let ddy = uv_dy * tiles;
         // The detail's uv before the courses' shift and the relief's move.
@@ -254,13 +233,13 @@ fn fs_soldier_textured_ultra(in: TexturedOut) -> @location(0) vec4<f32> {
     albedo = hem.rgb;
     rough = hem.a;
     let dry = albedo;
-    let soaked = drench(n) * (1.0 - e.a);
-    albedo = albedo * (1.0 - WET_DARK * soaked * (1.0 - 0.5 * a.a));
-    rough = mix(rough, min(rough, 0.3), soaked * 0.7);
+    let soaked = soak_model(albedo, rough, drench(n) * (1.0 - e.a), a.a);
+    albedo = soaked.rgb;
+    rough = soaked.a;
     let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - e.a) * (1.0 - 0.75 * a.a);
     albedo = mix(albedo, SNOW_ALBEDO, dust);
     rough = mix(rough, 0.9, dust);
-    let emitted = e.rgb + beacon_light(in.team_color, beacon) * a.a;
+    let emitted = shine + beacon_light(in.team_color, beacon) * a.a;
     let c = shade_material(albedo, n, in.world, rough, e.a, ao, emitted, kernel) + albedo * rim(n, in.world);
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }

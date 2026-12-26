@@ -95,6 +95,9 @@ const SNOW_FULL: f32 = 0.97;
 /// on the peaks, never a sheet that hides the rock and heather.
 const SNOW_MOST: f32 = 11.0;
 
+/// The most tiles from a trail's edge to its middle.
+const TRAIL_HALF_WIDTH: usize = 3;
+
 /// A tile's look with nothing on it.
 const PLAIN: [u8; 4] = [128, 128, 128, 0];
 
@@ -106,7 +109,7 @@ fn snow_caps(map: &Map) -> Vec<u8> {
     if map.heights.len() != tiles {
         return Vec::new();
     }
-    let highland: Vec<bool> = (0..tiles)
+    let mut highland: Vec<bool> = (0..tiles)
         .map(|i| {
             let land = map
                 .land_at(i)
@@ -114,6 +117,19 @@ fn snow_caps(map: &Map) -> Vec<u8> {
             land == Some(Land::Highland) && map.heights[i] > map.level_of(i)
         })
         .collect();
+    // A trail is of no land of its own: snow lies on it as beside it.
+    let trail = |i: usize| map.habitat.get(i) == Some(&(Habitat::Trail as u8));
+    let side = map.tiles as usize;
+    for _ in 0..TRAIL_HALF_WIDTH {
+        let was = highland.clone();
+        for i in (0..tiles).filter(|&i| !was[i] && trail(i)) {
+            let (x, y) = (i % side, i / side);
+            highland[i] = (x > 0 && was[i - 1])
+                || (x + 1 < side && was[i + 1])
+                || (y > 0 && was[i - side])
+                || (y + 1 < side && was[i + side]);
+        }
+    }
     let mut high: Vec<u16> = (0..tiles)
         .filter(|&i| highland[i])
         .map(|i| map.heights[i])
@@ -182,6 +198,26 @@ mod tests {
         assert_eq!(look_of(Habitat::AlderCarr)[3], GROUND_MUD);
         // Sedge stays firm and plain: it must not read as wet as the soft ground.
         assert_eq!(look_of(Habitat::SedgeTussock)[3], 0);
+    }
+
+    #[test]
+    fn snow_lies_on_a_trail_as_beside_it() {
+        let mut map = Map::generate(1, 64);
+        let side = 64;
+        map.levels.clear();
+        map.heights = (0..side * side)
+            .map(|i| 2000 + (i / side) as u16 * 20)
+            .collect();
+        map.habitat = vec![Habitat::BareRock as u8; side * side];
+        for y in 0..side {
+            for x in 30..33 {
+                map.habitat[y * side + x] = Habitat::Trail as u8;
+            }
+        }
+        let caps = snow_caps(&map);
+        let top = 60 * side;
+        assert!(caps[top + 10] > 0);
+        assert_eq!(caps[top + 31], caps[top + 10]);
     }
 
     #[test]

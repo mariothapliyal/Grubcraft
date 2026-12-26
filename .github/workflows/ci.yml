@@ -65,11 +65,10 @@ jobs:
   packs:
     # The committed art and sound packs are binaries, so this fails when one
     # no longer matches the manifest beside it. The sound bank is re-made
-    # from its recipes and compared byte for byte. The model pack cannot be
-    # re-baked here (most sources live outside the repository), so its
-    # manifest is compared with models.ron, the pack and the sources the repo
-    # holds; the check says how many shared sources it could not look at.
-    # Each faction's building pack is checked the same way.
+    # from its recipes and compared byte for byte. The rest cannot be
+    # re-baked here (most sources live outside the repository), so their
+    # manifests are compared with the packs and the sources the repo holds;
+    # the check says how many shared sources it could not look at.
     name: Packs match their manifests
     runs-on: ubuntu-latest
     steps:
@@ -77,10 +76,7 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           alsa: 'true'
-      - run: cargo run --release -p gc_artbake -- --check
       - run: cargo run --release -p gc_scenebake -- --check
-      - name: Portraits of units and buildings
-        run: cargo run --release -p gc_artbake -- --portraits --check
       - name: Surface detail textures
         run: cargo run --release -p gc_artbake -- --detail --check
       - name: Ultra ground textures
@@ -89,56 +85,61 @@ jobs:
         run: cargo run --release -p gc_artbake -- --scenery-ultra --check
       - name: Ultra building and unit detail
         run: cargo run --release -p gc_artbake -- --detail-ultra --check
-      - name: Building packs (one per faction)
-        shell: bash
-        run: |
-          for config in assets-src/buildings/*.ron; do
-            faction=$(basename "$config" .ron)
-            cargo run --release -p gc_artbake -- --config "$config" --out "assets/buildings/$faction.pak" --check
-          done
       - run: cargo run --release -p gc_sfx -- --check
 
   test:
     # The determinism tests must produce identical hashes on every platform:
     # this is what lets Mac and Windows players share a lockstep match.
+    # Linux and Windows run the debug tests and the release checks side by
+    # side, which saves the slowest systems 6 to 13 minutes. Mac machines are
+    # few and quick, so one runs both.
     name: Test (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS arm64, os: macos-15 }
-          - { name: Windows x64, os: windows-latest }
-          - { name: Linux x64, os: ubuntu-latest }
+          - { name: macOS arm64, os: macos-15, debug: true, release: true }
+          - { name: Windows x64, os: windows-latest, debug: true }
+          - { name: Windows x64 release, os: windows-latest, release: true }
+          - { name: Linux x64, os: ubuntu-latest, debug: true }
+          - { name: Linux x64 release, os: ubuntu-latest, release: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/rust
         with:
           alsa: 'true'
+          cache-key: ${{ matrix.name }}
+      - uses: ./.github/actions/art
       - run: cargo test --workspace
+        if: matrix.debug
+      # Only the tests of the code the feature adds; the rest have just run.
       - name: Data reload tests (dev feature)
-        if: runner.os == 'Linux'
-        run: cargo test -p gc_game --features dev
+        if: matrix.debug && runner.os == 'Linux'
+        run: cargo test -p gc_game --bins --features dev sandbox
       - name: Determinism in release mode
+        if: matrix.release
         run: cargo test --release -p gc_sim --test determinism
       - name: Golden replays in release mode
+        if: matrix.release
         run: cargo run --release -p gc_replay -- verify replays
       # Each golden whole, with the match on its own thread as the game plays
       # it. The debug run above plays only the start of each.
       - name: Golden replays through a twin
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_match twin
       - name: Maps are valid and fair
+        if: matrix.release
         run: cargo run --release -p gc_mapcheck -- check
       # One Warlord battle played twice must match. The 72-battle Warlord
       # against General contest is a balance run and runs in batch.yml.
       - name: Warlord determinism in release mode
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_ai --test versus a_warlord_battle_plays_out_the_same_every_time
       # Whole AI-only Conquest games, which take minutes in a debug build:
       # the "AI uses it" checks (docs/40-real-play-checks.md).
       - name: Conquest AI games in release mode
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_game ai_only -- --ignored
       # The real-play stress scenarios (docs/40-real-play-checks.md): a
       # gate, a bridge under fire, a retreat through woods and a computer
@@ -147,10 +148,10 @@ jobs:
       # real-match screenshots, which take an hour or more, run once per
       # batch of merges in batch.yml.
       - name: Stress scenarios in release mode
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_game stress_suite -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux' && !cancelled()
+        if: matrix.release && runner.os == 'Linux' && !cancelled()
         with:
           name: stress-report
           path: target/stress/report.txt
@@ -164,26 +165,28 @@ jobs:
       # instruction counts below (Linux) are the real guard against
       # slowdowns. Memory and hashes are held on every system.
       - name: Simulation benchmark and budgets
+        if: matrix.release
         shell: bash
         run: bash scripts/bench-retry.sh ${{ runner.os != 'Linux' && '--warn-on-time' || '' }}
       - name: Big-map benchmark and budgets (six-player Conquest, 768 tiles)
+        if: matrix.release
         shell: bash
         run: bash scripts/bench-retry.sh --scenario conquest-6p ${{ runner.os != 'Linux' && '--warn-on-time' || '' }}
       # An hour of six-player Conquest on a 640-tile map, held to the
       # 6 GB budget and the simulation's big-map heap budget (seconds in
       # release).
       - name: Conquest soak
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: cargo test --release -p gc_game conquest_soak -- --ignored --nocapture
       # Counts instructions under valgrind, which a busy runner cannot skew,
       # and compares them with tools/gc_bench/baseline.json.
       - name: Benchmark instruction counts
-        if: runner.os == 'Linux'
+        if: matrix.release && runner.os == 'Linux'
         run: |
           sudo apt-get install -y valgrind
           python3 scripts/bench-gate.py
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Linux' && !cancelled()
+        if: matrix.release && runner.os == 'Linux' && !cancelled()
         with:
           name: bench-instructions
           path: target/bench/instructions.json
@@ -203,6 +206,7 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           alsa: 'true'
+      - uses: ./.github/actions/art
       - name: Virtual screen and software Vulkan
         run: sudo apt-get install -y xvfb mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0
       - run: cargo build --release -p gc_game
@@ -233,11 +237,15 @@ jobs:
       - uses: ./.github/actions/rust
         with:
           targets: aarch64-apple-darwin x86_64-apple-darwin
+      - uses: ./.github/actions/art
       - run: ./scripts/bundle-macos.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Grubcraft-macOS
-          path: target/Grubcraft-macOS.zip
+          # And the one without its art, when it has any ("Updates").
+          path: |
+            target/Grubcraft-macOS.zip
+            target/Grubcraft-macOS-without-art.zip
           retention-days: 14
       # After the upload, as on Windows. The runner's GPU is Apple's
       # paravirtual Metal device, so this catches shaders and pipelines that
@@ -258,6 +266,14 @@ jobs:
           test -d "$dir/.Grubcraft-old.app"
           test ! -e "$dir/.Grubcraft-update"
           codesign --verify --deep --strict "$dir/Grubcraft.app"
+          # The zip without art takes this copy's own, and the signature,
+          # which covers them, still holds.
+          small="$PWD/target/Grubcraft-macOS-without-art.zip"
+          if [ -f "$small" ]; then
+            rm -rf "$dir/.Grubcraft-old.app"
+            "$dir/Grubcraft.app/Contents/MacOS/grubcraft" --apply-update "$small"
+            codesign --verify --deep --strict "$dir/Grubcraft.app"
+          fi
           python3 scripts/smoke-run.py "$dir/Grubcraft.app/Contents/MacOS/grubcraft" 60 menu
 
   windows-exe:
@@ -266,12 +282,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/rust
+      - uses: ./.github/actions/art
       - run: ./scripts/bundle-windows.ps1
         shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
           name: Grubcraft-Windows
-          path: target/Grubcraft-Windows.zip
+          # And the one without its art, when it has any ("Updates").
+          path: |
+            target/Grubcraft-Windows.zip
+            target/Grubcraft-Windows-without-art.zip
           retention-days: 14
       # After the upload, so a failing smoke run still leaves the zip to download.
       # The zip as friends get it, on Windows' software adapter (WARP). WARP
@@ -279,12 +299,14 @@ jobs:
       # 120 frames, not 300, to stay inside the 15-minute limit. The runner
       # has no Vulkan, so this is Direct3D 12, and it must have used the DXC
       # beside the exe, and draw its first frame in time (with FXC the window
-      # stayed black for two minutes: docs/10-architecture.md, Windows).
+      # stayed black for two minutes: docs/10-architecture.md, Windows). It
+      # takes 148 s with the art of the new look, 115 of them waiting for
+      # WARP to copy the models. (An M4 Mac starts a match in 6 s.)
       - name: Smoke run of the zip (Direct3D 12, WARP)
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Direct3D 12 (DXC)
-          SMOKE_FIRST_FRAME_S: '100'
+          SMOKE_FIRST_FRAME_S: '200'
         run: |
           Expand-Archive target/Grubcraft-Windows.zip -DestinationPath target/smoke
           python scripts/smoke-run.py target/smoke/Grubcraft/grubcraft.exe 120
@@ -300,10 +322,20 @@ jobs:
           foreach ($f in 'grubcraft.exe.old', 'dxcompiler.dll.old', 'dxil.dll.old', '.update-old.txt') {
             if (-not (Test-Path "target/smoke/Grubcraft/$f")) { throw "$f is missing after the update" }
           }
+          # The zip without art leaves the folder's own where they are.
+          $small = 'target/Grubcraft-Windows-without-art.zip'
+          if (Test-Path $small) {
+            $before = (Get-ChildItem target/smoke/Grubcraft/art -Filter *.pak.zst).Name
+            $small = (Resolve-Path $small).Path
+            $p = Start-Process target/smoke/Grubcraft/grubcraft.exe -ArgumentList '--apply-update', "`"$small`"" -Wait -PassThru -NoNewWindow
+            if ($p.ExitCode -ne 0) { throw "the update without art failed ($($p.ExitCode))" }
+            $after = (Get-ChildItem target/smoke/Grubcraft/art -Filter *.pak.zst).Name
+            if (Compare-Object $before $after) { throw 'the art files changed' }
+          }
           if (Test-Path target/smoke/Grubcraft/.update) { throw 'the unpacked update was left behind' }
       # Then as a player with a Vulkan driver starts it, from the main menu:
       # the game takes Vulkan first on Windows. Mesa's lavapipe stands in for
-      # the GPU; it reached the first frame in 11 s on this runner.
+      # the GPU. (On Linux its first frame came after 33 s here.)
       - name: Vulkan runtime and lavapipe
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
@@ -315,7 +347,7 @@ jobs:
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Vulkan
-          SMOKE_FIRST_FRAME_S: '45'
+          SMOKE_FIRST_FRAME_S: '90'
           SMOKE_HIDDEN_FRAMES: '0'
         run: |
           # A player's GPU driver puts the Vulkan loader in System32.

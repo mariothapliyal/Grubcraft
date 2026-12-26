@@ -271,15 +271,6 @@ impl Side {
     pub fn from_u8(v: u8) -> Option<Side> {
         Side::ALL.get(v as usize).copied()
     }
-
-    /// The side seen in a mirror.
-    pub fn mirrored(self) -> Side {
-        match self {
-            Side::Left => Side::Right,
-            Side::Right => Side::Left,
-            s => s,
-        }
-    }
 }
 
 /// The weapon a move is made for (`Any` for the body's own moves: walking,
@@ -327,9 +318,6 @@ pub const LOOPS: u8 = 1;
 /// [`MoveRecord::flags`]: the move is stored as a change from its first
 /// frame and played on top of another.
 pub const ADDITIVE: u8 = 2;
-/// [`MoveRecord::flags`]: the move may be played mirrored (its skeleton is
-/// symmetric).
-pub const MIRRORS: u8 = 4;
 
 /// No plain clip kind: [`MoveRecord::kind`] of a move that stands in for
 /// none.
@@ -350,7 +338,7 @@ pub struct MoveRecord {
     pub weapon: u8,
     pub side: u8,
     pub mask: u8,
-    /// [`LOOPS`], [`ADDITIVE`], [`MIRRORS`].
+    /// [`LOOPS`], [`ADDITIVE`].
     pub flags: u8,
     /// The row of its first frame in its skeleton's block.
     pub first_row: u32,
@@ -702,6 +690,34 @@ pub fn depths(joints: &[JointRecord]) -> Option<Vec<u8>> {
         .collect()
 }
 
+/// The halves of the kills a pack holds paired, for one baked before it said
+/// (its kills are called by their killer's move, `K_` and `_Kill` aside).
+fn halves_of(a: &Anim<'_>) -> Vec<HalfRecord> {
+    let mut halves: Vec<HalfRecord> = Vec::new();
+    for p in a.pairs {
+        let name = a.moves[p.kill as usize].name();
+        let name = name.strip_prefix("K_").unwrap_or(name);
+        let kill = HalfRecord {
+            pair: HalfRecord::pair_id(name.strip_suffix("_Kill").unwrap_or(name)),
+            index: p.kill,
+            reach: p.reach,
+            contact: p.contact,
+            victim_size: p.victim_size,
+        };
+        let killed = HalfRecord {
+            index: p.killed,
+            reach: 0.0,
+            ..kill
+        };
+        for h in [kill, killed] {
+            if !halves.iter().any(|had| had.index == h.index) {
+                halves.push(h);
+            }
+        }
+    }
+    halves
+}
+
 /// Everything the anim tables hold, for writing them (or joining packs).
 #[derive(Default)]
 pub struct AnimTables {
@@ -716,6 +732,20 @@ pub struct AnimTables {
 }
 
 impl AnimTables {
+    /// The tables as a pack of them would be read.
+    pub fn as_anim(&self) -> Anim<'_> {
+        Anim {
+            skeletons: &self.skeletons,
+            joints: &self.joints,
+            moves: &self.moves,
+            frames: &self.frames,
+            fits: &self.fits,
+            fixes: &self.fixes,
+            pairs: &self.pairs,
+            halves: &self.halves,
+        }
+    }
+
     /// Add `a`, whose fits name models counted from `first_model` here. The
     /// halves of a kill that are in both must play as long and land together.
     pub fn append(&mut self, a: &Anim<'_>, first_model: u32) -> Result<(), AnimError> {
@@ -753,7 +783,12 @@ impl AnimTables {
         // Kills whose two men came in different packs, held to what the baker
         // asks of those in one.
         let had = self.halves.len();
-        self.halves.extend(a.halves.iter().map(|h| HalfRecord {
+        let made = if a.halves.is_empty() {
+            halves_of(a)
+        } else {
+            a.halves.to_vec()
+        };
+        self.halves.extend(made.iter().map(|h| HalfRecord {
             index: h.index + moves,
             ..*h
         }));

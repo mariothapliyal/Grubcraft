@@ -2,6 +2,46 @@
 
 Before and after numbers from each milestone's performance pass ([12 · Performance](12-performance.md#the-loop)). Newest first.
 
+## Only the art a match shows, and a quicker launch (2026-12-26)
+
+Every match held the art of all four factions, 2.2 GB on the GPU, unpacked twice at launch. The picture is the same as before: `four_teeth` on Ultra differs from the old build in as many pixels as two runs of the old build do from each other (0 or 1), but for the last row of the second table.
+
+M4 at 2560x1520, `four_teeth`, four players, seed 7, Ultra, 600 frames, `--no-governor --gpu-times`; before is 0.2.0, after is commit b2bd0e38 (three runs, the governor's timer already mended in it):
+
+| | Before | After |
+|---|---|---|
+| First picture after the start | 5.0 s | 2.0 s |
+| Memory at the first picture | 3,045 MB | 842 to 860 MB |
+| Memory at the end | 3,422 MB | 2,467 to 2,503 MB |
+| Most memory at any time | 3,649 MB | 2,506 to 2,547 MB |
+| A frame, mean | 17.1 ms | 15.0, 15.1, 15.9 ms |
+
+What did it:
+
+| Change | What it saves |
+|---|---|
+| Each family of models is read when a match first has a use for it, by two threads, asked for ahead of when it is drawn (`gc_game/src/art_ahead.rs`) | about 1 GB, and most of the launch |
+| The first map is made and the art read while the renderer is made | the rest of the launch |
+| Art goes to the GPU 4 MB a frame | the worst frame, 27 ms with families copied whole, is 16 to 17 |
+| Each family has a buffer of its own. One buffer for all was made anew nine times in a match, up to 456 MB beside the 363 before it, and the frame waited for the GPU to clear it | frames of 42 and 48 ms, and 170 to 480 MB at the peak |
+| wgpu's counters are left out of the loops in the game's shaders, which all end (`shader.rs`) | about 1 ms of a frame on Ultra |
+| Where fog, marks and habitat are the same for tiles around, the ground leaves out the noise that moves their edges (`calm.rs`) | a little of the ground, and 78 pixels of a frame differ by 1 step of 255 |
+
+**Tried and dropped:** unpacking only the parts of the art files a launch needs. It took 4.2 s here against 3.7 for whole files: the tables lie spread over the files, so three quarters of each had to be unpacked all the same. It is worth another try only if the packs are baked with their maps last.
+
+## The GPU's time on a Mac (2026-12-26)
+
+The game added up its passes' times to know how long the GPU takes for a frame. Apple's GPUs begin a pass long before the one ahead of it is done, so on an M4 the sum came to about three times the frame, and what goes by it (the governor on High and Ultra, the automatic resolution on Balanced and Battery) eased looks off a machine with time to spare. 0.2.0 does this. A frame's time is now the time any of its passes was at work (`busy` in `gc_render/src/timing.rs`), and the log says when the governor eases looks off or brings them back.
+
+Played as a player does, at the 60 frame limit, on an M4 at 2560x1520 (`four_teeth`, four players, seed 7, 900 frames):
+
+| Setting | GPU ms a frame, as read before | What it did | Read now | What it does now |
+|---|---|---|---|---|
+| Ultra | 34 | 6 looks off by frame 600, 9 by frame 890 | 12.8 to 13.5 | nothing off |
+| Balanced | over its budget | drew the world at 75% | 7.7 | 100% |
+
+The frames were 16.7 to 16.8 ms long in every run, before and after. Of the picture, 0.6% differs clearly, mostly thin and soft shadows.
+
 ## What stands still (2026-12-23)
 
 The settled dead and the buildings at rest are posed once and drawn instanced from kept meshes (`gc_render/src/still.rs`; [the renderer's map](codebase/render.md#what-stands-still)). Measured with a temporary headless harness on a flat part of one map, camera still at 110 tiles, 1280x760, Balanced, 4x MSAA, lavapipe in a cloud container with other builds running; "off" is `set_still_cache(0)`, the skinned path. The counts hold on any card. The times are 12 frames (a) or 5 frames (b, c).

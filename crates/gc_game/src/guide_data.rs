@@ -34,8 +34,8 @@ pub const MAX_TIP: usize = 100;
 #[cfg_attr(not(test), allow(dead_code))]
 pub const MAX_BLURB: usize = 120;
 
-/// Hiring a hero (docs/43-heroes.md): the baker's price for every hero.
-const HERO_RULES: &str = "200 Grub and 50 Marrow, 40 s, 5 supply; one hero a tier";
+/// Hiring a hero (docs/43-heroes.md), after its price.
+const HERO_RULES: &str = "40 s, 5 supply; one hero a tier";
 /// How a hero grows, leads and comes back (docs/43-heroes.md).
 const HERO_LEVELS: &str = "Levels 1 to 10 from enemies dying within 24 tiles";
 const HERO_LEADS: &str =
@@ -52,7 +52,7 @@ const HERO_ABILITIES: &str = "Two, on keys {Slot5} and {Slot6}: the first ranks 
 /// Taking command of a hero from its own eye (docs/46-first-person-hero.md).
 /// Each line is one row of the hero's Overview card; the numbers are the
 /// simulation's (a test pins them).
-const FP_ENTER: &str = "Turn on Hero view (F6) in Settings. Select the hero, press F6. WASD walk, the mouse looks, Shift sprints, Space sidesteps";
+const FP_ENTER: &str = "Select the hero, press F6 (or its Hero view button). V swaps first and third person, the wheel sets how far back, F6 returns to the map. WASD walk, Shift sprints, Space sidesteps";
 const FP_BLOWS: &str = "Left button: tap for a light blow, hold 0.6 s and let go for a heavy one. Right button holds the guard up (pace halves)";
 const FP_STAMINA: &str = "100 points: a sprint drains 15 a second, a sidestep costs 30 and then waits 2 s, a winded hero under 20 walks. Resting refills it";
 const FP_ARMY: &str = "Hold Q for the wheel: Advance to my sight, Charge, Skirmish, Brace, Fall back, Run to me, Follow me, Hold here. E calls the army to you. Tab gives the mouse back";
@@ -274,6 +274,7 @@ enum Piece {
 struct RHero {
     role: String,
     hired_at: String,
+    cost: Cost,
     per_level: Growth,
     abilities: Vec<Ability>,
     stats: Stats,
@@ -605,6 +606,10 @@ fn thousands(v: u32) -> String {
         out.push(c);
     }
     out
+}
+
+fn hire_text(h: &RHero) -> String {
+    format!("{}, {HERO_RULES}", cost_text(h.cost))
 }
 
 fn cost_text(c: Cost) -> String {
@@ -1358,7 +1363,7 @@ impl Ctx<'_> {
             "Hit points",
             thousands(u32::from(h.stats.hp_per_model)),
         );
-        fact(&mut facts, "Hire", HERO_RULES);
+        fact(&mut facts, "Hire", hire_text(h));
         GuideUpgrade {
             name: h.stats.name.clone(),
             tag: "Hires, hero".into(),
@@ -1471,7 +1476,7 @@ impl Ctx<'_> {
         let mut facts = Facts::new();
         fact(&mut facts, "Role", h.role.clone());
         fact(&mut facts, "Hired at", h.hired_at.clone());
-        fact(&mut facts, "Hire", HERO_RULES);
+        fact(&mut facts, "Hire", hire_text(h));
         stat_facts(&mut facts, &h.stats, true);
         let g = &h.per_level;
         let mut per = format!("+{} hp, +{} melee damage", g.hp, g.melee_damage);
@@ -1794,7 +1799,6 @@ mod tests {
     /// reaches its last line.
     #[test]
     fn every_mechanics_entry_fits_the_guide_and_scrolls_to_its_end() {
-        use gc_ui::draw::SOLID;
         use gc_ui::guide::{Guide, GuideTab};
         use gc_ui::{Ui, UiInput};
 
@@ -1812,7 +1816,7 @@ mod tests {
                     ui.begin_frame(UiInput::default(), screen);
                     g.frame(&mut ui);
                     ui.end_frame();
-                    for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
+                    for q in ui.draw.quads.iter().filter(|q| q.ch().is_some()) {
                         assert!(
                             i32::from(q.pos[0]) + i32::from(q.size[0]) <= screen.0
                                 && i32::from(q.pos[1]) + 16 <= screen.1,
@@ -1821,7 +1825,7 @@ mod tests {
                         );
                     }
                     let mut glyphs: Vec<_> =
-                        ui.draw.quads.iter().filter(|q| q.glyph != SOLID).collect();
+                        ui.draw.quads.iter().filter(|q| q.ch().is_some()).collect();
                     glyphs.sort_by_key(|q| (q.pos[1], q.pos[0]));
                     text = glyphs.iter().filter_map(|q| q.ch()).collect();
                     let before = g.scroll();

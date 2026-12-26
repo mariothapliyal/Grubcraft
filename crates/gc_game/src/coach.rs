@@ -224,7 +224,7 @@ const STEPS: [Step; 9] = [
     },
     Step {
         title: "Hold the Heart",
-        text: "March your army onto the Titan's Heart. From minute 20, 3 minutes of holding in all wins. Enemies on it make the count wait; left empty, it runs back.",
+        text: "March your army onto the Titan's Heart. From minute 20, 3 minutes of holding in all wins, and less from minute 30. Enemies on it make the count wait; left empty, it runs back.",
         aim: Aim::Heart,
         done: |s| s.on_heart,
     },
@@ -482,12 +482,12 @@ pub fn draw_card(draw: &mut DrawList, card: &Card) -> Rect {
     let h = 12 + LINE_H + 6 + lines.len() as i32 * LINE_H + 8 + 10 + 16 + 6;
     let panel = Rect::new(x, y, w, h);
     draw.shadow(panel, 3);
-    draw.boxed(panel, theme::LINEN, 2);
+    draw.boxed(panel, theme::GROUND, 2);
     draw.text_bold(
         x + 12,
         y + 8,
         1,
-        theme::MADDER,
+        theme::MADDER_INK,
         &fit(&card.heading, 1, w - 24),
     );
     for (k, line) in lines.iter().enumerate() {
@@ -502,7 +502,7 @@ pub fn draw_card(draw: &mut DrawList, card: &Card) -> Rect {
     // The progress bar, and the skip keys.
     let bar_y = panel.bottom() - 6 - 16 - 10;
     let bar = Rect::new(x + 12, bar_y, w - 24, 6);
-    draw.rect(bar, theme::LINEN_DK);
+    draw.rect(bar, theme::LINE);
     let filled = bar.w * card.done as i32 / card.of.max(1) as i32;
     draw.rect(Rect::new(bar.x, bar.y, filled, bar.h), theme::MADDER);
     draw.text(
@@ -559,9 +559,9 @@ fn pulse(ms: u64) -> i32 {
 fn draw_arrow(draw: &mut DrawList, x: i32, y: i32) {
     for i in 0..8 {
         let w = 2 + 2 * i;
-        draw.rect(Rect::new(x - w / 2 - 1, y - i - 1, w + 2, 2), theme::INK);
+        draw.rect(Rect::new(x - w / 2 - 1, y - i - 1, w + 2, 2), theme::EDGE);
     }
-    draw.rect(Rect::new(x - 4, y - 19, 8, 12), theme::INK);
+    draw.rect(Rect::new(x - 4, y - 19, 8, 12), theme::EDGE);
     for i in 0..7 {
         let w = 2 * i + 2;
         draw.rect(Rect::new(x - w / 2, y - i - 2, w, 1), theme::WELD_HI);
@@ -569,18 +569,18 @@ fn draw_arrow(draw: &mut DrawList, x: i32, y: i32) {
     draw.rect(Rect::new(x - 2, y - 17, 4, 9), theme::WELD_HI);
 }
 
-/// A pulsing ring of stitches of radius `r` round `(x, y)`, with an arrow
+/// A pulsing dotted ring of radius `r` round `(x, y)`, with an arrow
 /// over it.
 fn draw_ring(draw: &mut DrawList, x: i32, y: i32, r: i32, ms: u64) {
     let r = r + pulse(ms);
-    const STITCHES: i32 = 32;
-    for k in 0..STITCHES {
-        let a = k as f32 / STITCHES as f32 * std::f32::consts::TAU;
+    const DOTS: i32 = 32;
+    for k in 0..DOTS {
+        let a = k as f32 / DOTS as f32 * std::f32::consts::TAU;
         let (px, py) = (
             x + (a.cos() * r as f32).round() as i32,
             y + (a.sin() * r as f32).round() as i32,
         );
-        draw.rect(Rect::new(px - 3, py - 3, 6, 6), theme::INK);
+        draw.rect(Rect::new(px - 3, py - 3, 6, 6), theme::EDGE);
         draw.rect(Rect::new(px - 2, py - 2, 4, 4), theme::WELD_HI);
     }
     draw_arrow(draw, x, y - r - 4);
@@ -631,7 +631,7 @@ pub(crate) fn draw_marks(
             Mark::Button(i) => {
                 if let Some(cell) = grid_cell(layout.grid, i) {
                     let out = cell.inset(-3 - pulse(ms) / 2);
-                    draw.border(out.inset(-1), 5, theme::INK);
+                    draw.border(out.inset(-1), 5, theme::EDGE);
                     draw.border(out, 3, theme::WELD_HI);
                     draw_arrow(draw, cell.x + cell.w / 2, out.y - 3);
                 }

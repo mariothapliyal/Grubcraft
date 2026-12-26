@@ -1,4 +1,5 @@
-//! The art and sound built into the executable.
+//! The art and sound built into the executable, and the art files that lie
+//! beside it ([`files`]).
 //!
 //! The assembler puts the files there and the compiler only hears where they
 //! are. Handed to the compiler as constants (`include_bytes!`), their 400 MB
@@ -6,6 +7,8 @@
 //! and most of its time.
 
 use std::arch::global_asm;
+
+pub mod files;
 
 /// What the assembler writes before a file's bytes: how many they are. 16
 /// bytes, so that the file starts as aligned as this is, which is how a pack
@@ -68,7 +71,7 @@ macro_rules! place {
 /// A function that gives the file at `$path`, which the build script watches
 /// and whose folders it writes with `/`, so that Windows' `\` is no escape.
 macro_rules! embed {
-    ($(#[$doc:meta])* $name:ident, $symbol:literal, $path:expr) => {
+    ($(#[$doc:meta])* $vis:vis $name:ident, $symbol:literal, $path:expr) => {
         global_asm!(
             place!($symbol),
             ".quad 3f - 2f",
@@ -81,7 +84,7 @@ macro_rules! embed {
         );
 
         $(#[$doc])*
-        pub fn $name() -> &'static [u8] {
+        $vis fn $name() -> &'static [u8] {
             unsafe extern "C" {
                 #[link_name = $symbol]
                 static HEAD: Head;
@@ -93,37 +96,39 @@ macro_rules! embed {
 }
 
 embed!(
-    /// The soldiers and buildings, joined by the build script.
-    models, "grubcraft_models", concat!(env!("JOINED"), "/models.pak")
-);
-embed!(
     /// The surface detail layered over the models' own.
-    detail, "grubcraft_detail", concat!(env!("ASSETS"), "/detail.pak")
+    pub detail, "grubcraft_detail", concat!(env!("ASSETS"), "/detail.pak")
 );
 embed!(
     /// The same for the Ultra preset.
-    detail_ultra, "grubcraft_detail_ultra", concat!(env!("ASSETS"), "/detail-ultra.pak")
+    pub detail_ultra, "grubcraft_detail_ultra", concat!(env!("ASSETS"), "/detail-ultra.pak")
 );
 embed!(
     /// The Ultra ground textures.
-    terrain_ultra, "grubcraft_terrain_ultra", concat!(env!("ASSETS"), "/terrain-ultra.pak")
+    pub terrain_ultra, "grubcraft_terrain_ultra", concat!(env!("ASSETS"), "/terrain-ultra.pak")
 );
 embed!(
     /// The Ultra rock and bark.
-    scenery_ultra, "grubcraft_scenery_ultra", concat!(env!("ASSETS"), "/scenery-ultra.pak")
+    pub scenery_ultra, "grubcraft_scenery_ultra", concat!(env!("ASSETS"), "/scenery-ultra.pak")
 );
 embed!(
     /// The trees, rocks and what lies about.
-    scenery, "grubcraft_scenery", concat!(env!("ASSETS"), "/scenery.pak")
+    pub scenery, "grubcraft_scenery", concat!(env!("ASSETS"), "/scenery.pak")
 );
 embed!(
     /// The sound bank written by `cargo run -p gc_sfx`.
-    sounds, "grubcraft_sounds", concat!(env!("ASSETS"), "/audio/sounds.gcsnd")
+    pub sounds, "grubcraft_sounds", concat!(env!("ASSETS"), "/audio/sounds.gcsnd")
 );
 
 embed!(
-    /// The atlas of unit and building portraits (`gc_artbake --portraits`).
-    portraits, "grubcraft_portraits", concat!(env!("ASSETS"), "/portraits.png")
+    /// The real recordings laid over it, packed by `gc_sfx --recorded`.
+    pub recorded_sounds, "grubcraft_recorded_sounds",
+    concat!(env!("ASSETS"), "/audio/recorded.gcsnd")
+);
+
+embed!(
+    /// The atlas of unit and building portraits (`assets-src/portraits`).
+    pub portraits, "grubcraft_portraits", concat!(env!("ASSETS"), "/portraits.png")
 );
 
 #[cfg(test)]
@@ -140,12 +145,12 @@ mod tests {
             ("scenery-ultra.pak", scenery_ultra()),
             ("scenery.pak", scenery()),
             ("audio/sounds.gcsnd", sounds()),
+            ("audio/recorded.gcsnd", recorded_sounds()),
             ("portraits.png", portraits()),
         ] {
             let disk = std::fs::read(concat!(env!("ASSETS"), "/").to_owned() + file).unwrap();
             assert!(embedded == disk, "{file}");
             assert_eq!(embedded.as_ptr().align_offset(16), 0, "{file}");
         }
-        assert_eq!(models().as_ptr().align_offset(16), 0);
     }
 }

@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -24,6 +24,7 @@ use gc_ui::Network;
 use gc_ui::draw::MapPicture;
 use gc_ui::loading::{Along, Card, Seat};
 use gc_ui::lobby::{GameMode, MatchStart, SlotKind};
+use gc_ui::omens::{Omen, OmenSetting};
 use glam::Vec2;
 
 use crate::ambient::{Caravans, Hamlets};
@@ -77,8 +78,9 @@ pub(crate) struct Made {
     pub(crate) land: Option<Land>,
     /// The map's fingerprint, for a network match to compare.
     pub(crate) map_hash: Option<u64>,
-    /// What to tell a replay's viewer about the map.
-    pub(crate) map_note: Option<&'static str>,
+    /// What to tell the player as it begins: about a replay's map, or the
+    /// match's Omen.
+    pub(crate) map_note: Option<String>,
     pub(crate) world: World,
     pub(crate) recording: Option<Recording>,
     pub(crate) minds: Minds,
@@ -157,6 +159,8 @@ pub(crate) struct News {
     /// Set to have it stop.
     stop: AtomicBool,
     picture: Mutex<Option<MapPicture>>,
+    /// The Omen's name and what it does.
+    omen: OnceLock<(&'static str, &'static str)>,
 }
 
 impl News {
@@ -215,6 +219,11 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
     }
     let minimap = MapGround::new(&map);
     news.show(&minimap.still);
+    let omen = (kind.start()).and_then(|s| crate::omens::of(&s.settings, &map, brief.seed));
+    let omen_told = (kind.start()).and_then(|s| crate::omens::told(&s.settings, omen));
+    if let Some(told) = omen_told {
+        let _ = news.omen.set(told);
+    }
     let land_took = started.elapsed();
 
     news.at(Stage::World);
@@ -224,6 +233,7 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
         networked: brief.networked,
         units: &brief.units,
         seed: brief.seed,
+        omen,
         map: &map,
         nav: &nav,
         capacities: brief.capacities,
@@ -271,7 +281,8 @@ pub(crate) fn make(brief: Brief, news: &News) -> Result<Made, String> {
         map_key,
         land,
         map_hash,
-        map_note,
+        map_note: (map_note.map(String::from))
+            .or_else(|| omen_told.map(|(name, tells)| format!("{name}. {tells}"))),
         world: played.world,
         recording: played.recording,
         minds: tagged_alloc::scope(Tag::Ai, || Minds::new(ground).live()),
@@ -302,6 +313,8 @@ struct Setting<'a> {
     networked: bool,
     units: &'a [UnitStats],
     seed: u64,
+    /// The Omen the match is played under.
+    omen: Option<Omen>,
     map: &'a Map,
     nav: &'a [u8],
     capacities: Capacities,
@@ -326,9 +339,12 @@ impl Setting<'_> {
             MatchKind::Continue(c) => {
                 news.at(Stage::Playing);
                 let me = c.start.local_player as PlayerId;
-                let (world, past) = play_to(&c.replay, c.replay.ticks, me, news)
+                let (world, past) = play_to(&c.replay, c.replay.ticks, me, false, news)
                     .map_err(|why| format!("That match can't be continued: {why}"))?;
-                let recorder = gc_replay::Recorder::resume((*c.replay).clone());
+                let mut recorder = gc_replay::Recorder::resume((*c.replay).clone());
+                if self.networked {
+                    recorder = for_a_network_match(recorder);
+                }
                 Ok(Played {
                     recording: Some(Recording::into_file(recorder, c.path.clone())),
                     past: Some(past),
@@ -342,7 +358,7 @@ impl Setting<'_> {
                 };
                 news.at(Stage::Playing);
                 let side = replay.header.recorded_by.unwrap_or(0);
-                let (world, past) = play_to(replay, tick, side, news)
+                let (world, past) = play_to(replay, tick, side, true, news)
                     .map_err(|why| format!("The replay can't be opened there: {why}"))?;
                 Ok(Played {
                     past: Some(past),
@@ -420,7 +436,7 @@ impl Setting<'_> {
     fn battle(&self, start: &MatchStart) -> Played {
         let settings = &start.settings;
         let teams: Vec<u8> = start.players.iter().map(|s| s.team).collect();
-        let sky = battle::sky_of(settings, self.seed, self.map);
+        let sky = crate::omens::sky(settings, self.seed, self.map, self.omen);
         let setup = MatchSetup {
             champions: battle::champions_allowed(start),
             sky: sky.sky(),
@@ -447,12 +463,8 @@ impl Setting<'_> {
         if let Some(plan) = plan {
             recorder = recorder.conquest(plan);
         }
-        // A network match hashes as often as the machines compare, and
-        // keeps each system's hashes for a desync report.
         if self.networked {
-            recorder = recorder
-                .checkpoint_every(gc_net::HASH_EVERY)
-                .with_system_trail();
+            recorder = for_a_network_match(recorder);
         }
         Played::fresh(world, Some(Recording::new(recorder, self.replays, mode)))
     }
@@ -470,10 +482,13 @@ impl Setting<'_> {
             settings.tempo,
             conquest::victories(settings.victory),
             self.seed,
-            conquest::LandOptions::of(settings),
+            conquest::LandOptions::of(settings, self.omen),
         );
         if siege {
             plan = siege_plan::conquest_plan(plan, start.players.len());
+        }
+        if !self.networked {
+            crate::dev_views::stage_plan(&mut plan);
         }
         tagged_alloc::scope(Tag::Sim, || {
             let done = world.conquest(&plan.setup());
@@ -506,11 +521,19 @@ impl Played {
     }
 }
 
-/// The world of `replay` at tick `to`, and what `side` had seen by then.
-fn play_to(replay: &Replay, to: u32, side: PlayerId, news: &News) -> Result<(World, Past), String> {
+/// The world of `replay` at tick `to`, and what `side` had seen by then:
+/// `all` there was to see, for one who watches the replay.
+fn play_to(
+    replay: &Replay,
+    to: u32,
+    side: PlayerId,
+    all: bool,
+    news: &News,
+) -> Result<(World, Past), String> {
     let to = to.min(replay.ticks);
     tagged_alloc::scope(Tag::Sim, || {
         let mut past = Past::new(replay.teams.len(), replay.map_tiles, side);
+        past.reveal_all = all;
         let world = replay
             .verify_on(replay.new_world(), to, |world| {
                 past.note(world);
@@ -556,6 +579,7 @@ impl Loading {
             doing,
             done,
             picture: self.picture.as_ref(),
+            omen: self.news.omen.get().copied(),
         };
         gc_ui::loading::screen(ui, &self.card, &along)
     }
@@ -577,6 +601,7 @@ impl Running {
 
     /// [`Running::start_match`], and then do `then`.
     pub(crate) fn start_match_then(&mut self, kind: MatchKind, then: fn(&mut Running)) {
+        self.read_art_of(&kind);
         let brief = self.brief(kind);
         // The match on screen stands still from here. It is put away once
         // the next one is there, or gone on with if this comes to nothing.
@@ -615,6 +640,7 @@ impl Running {
     /// Begin the match `kind` at once, with nothing drawn until it is made:
     /// for a game started straight into one.
     pub(crate) fn start_match_now(&mut self, kind: MatchKind) {
+        self.read_art_of(&kind);
         let brief = self.brief(kind);
         match make(brief, &News::default()) {
             Ok(made) => self.begin(made),
@@ -725,12 +751,14 @@ fn card(kind: &MatchKind, colorblind: bool) -> Card {
             })
             .collect()
     };
+    let has_omen = |start: &MatchStart| start.settings.omen_in_play() != OmenSetting::None;
     match kind {
         MatchKind::Battle(start) => Card {
             title: start.settings.mode.name().to_uppercase(),
             place: start.settings.map_name().into(),
             seats: seats(start),
             cancel: start.seed.is_none(),
+            omen: has_omen(start),
             ..Card::default()
         },
         MatchKind::Continue(c) => Card {
@@ -743,6 +771,7 @@ fn card(kind: &MatchKind, colorblind: bool) -> Card {
             ),
             seats: seats(&c.start),
             cancel: true,
+            omen: has_omen(&c.start),
             ..Card::default()
         },
         MatchKind::Replay { replay, .. } => Card {
@@ -771,6 +800,14 @@ fn card(kind: &MatchKind, colorblind: bool) -> Card {
     }
 }
 
+/// A network match hashes as often as the machines compare, and keeps each
+/// system's hashes for a desync report.
+fn for_a_network_match(recorder: gc_replay::Recorder) -> gc_replay::Recorder {
+    recorder
+        .checkpoint_every(gc_net::HASH_EVERY)
+        .with_system_trail()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -795,6 +832,7 @@ mod tests {
             players: vec![slot(0), slot(1)],
             local_player: 0,
             seed: None,
+            id: 0,
         }
     }
 

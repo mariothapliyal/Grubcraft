@@ -1,2 +1,4 @@
 # Shell scripts keep LF line endings on Windows checkouts (bash fails on CRLF).
 *.sh text eol=lf
+# Hashed as the key of a cache every system shares.
+assets/art.list text eol=lf

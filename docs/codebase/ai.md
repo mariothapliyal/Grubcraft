@@ -79,13 +79,13 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - `conquest/opening.rs`: opening build orders, from `data/ai/openings.ron`. `conquest/kit.rs`: the faction's menu.
 
 **Conquest army**
-- `conquest/marshal.rs`: goals (`Gather`, `Attack`, `Aid`, `Defend`, `Heart`, `Seep`, `Withdraw`), the one battle under way, the guard that meets a raid, wall storming, siege approach, refilling.
+- `conquest/marshal.rs`: goals (`Gather`, `Attack`, `Aid`, `Defend`, `Heart`, `Seep`, `Withdraw`), the one battle under way, the guard that meets a raid. `marshal/`: `aims.rs` (what to attack and with what odds), `siege.rs`, `wall_men.rs`, `heart.rs`, `threat.rs`, `mending.rs` (refilling), `answer.rs` (allies' calls).
 - `conquest/calls.rs` and `conquest/marshal/answer.rs`: an ally's pings (`Minds::hear`), weighed and answered, and what it tells its allies (`Minds::words`).
 - `conquest/withdraw.rs`: when a fight is lost, and who is told what on the way home.
 - Parties the Marshal lends out, each its own file: `scout.rs` (one fast regiment looks at starts), `raider.rs` (two fast regiments hunt workers, Warlord only), `creeper.rs` (clears creep camps or sacks a hamlet), `pilgrim.rs` (takes Shrines, pays hermits), `saboteurs.rs` (two fast regiments break a dam or fill in the head of a moat). `fordwatch.rs` holds a march short of a ford a flood will reach; `loads.rs` takes out of a wave what a high ford or thick ice won't bear; `crossings.rs` moves the rally point behind a crossing a dam or the frost has opened; `moats.rs` gets an attack over a moat; `floodland.rs` reads which land a flood would reach past the walls and banks.
 
 **Conquest economy**
-- `conquest/steward.rs`: workers, caravans, buildings, tiers, training; `steward/study.rs` picks what to research. `conquest/placing.rs`: where a building goes.
+- `conquest/steward.rs` and `steward/`: `workers.rs`, `caravans.rs`, `building.rs`, `growing.rs` (expanding, tiers), `training.rs`; `steward/study.rs` picks what to research. `conquest/placing.rs`: where a building goes.
 - `steward/engineer.rs`: stakes, barricades, traps, the town wall, bridges and thicket paths. `ringwork.rs` finds the cheapest wall ring as a minimum cut.
 - `storm.rs` says who climbs an enemy wall, who waits and who knocks where; `wallwatch.rs` holds its own: posts behind holes, retaking a stretch, falling back; `walls.rs` is what both read (pieces, holes, what can be reached). `steward/wallwork.rs` mends walls and bars holes.
 - `steward/damwork.rs`, `riverwork.rs`, `bridgework.rs`: dams and spillways; rafts and felled wood sent at enemy bridges, bracing its own; clearing jams and mending decks. `damsites.rs` picks where to dam and mends a broken dam, `dikework.rs` raises walls and banks against floods, `moatwork.rs` digs the moat before the gate.

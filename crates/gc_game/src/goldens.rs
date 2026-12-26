@@ -140,18 +140,31 @@ fn charge_with(world: &World, out: &mut Vec<PlayerCommand>, charging: fn(PlayerI
             );
             dx * dx + dy * dy
         };
-        let nearest = world
-            .regiments
-            .iter()
+        // The nearest it can see; with none in sight it marches at the
+        // nearest there is (hills and woods hide armies).
+        let nearest = (world.regiments.iter())
             .filter(|e| world.hostile(r.owner, e.owner) && !e.morale.broken())
-            .min_by_key(distance);
-        if let Some(e) = nearest {
-            out.push(PlayerCommand {
-                player: world.stances().commander(r.owner),
-                command: Command::Attack {
+            .map(|e| (!world.sees(r.owner, e.handle), distance(&e), e))
+            .min_by_key(|&(unseen, far, _)| (unseen, far));
+        if let Some((unseen, _, e)) = nearest {
+            let command = if unseen {
+                Command::AttackMove {
+                    regiment: r.handle,
+                    target: e.position,
+                    facing: None,
+                    files: 0,
+                    pace: Fx::ZERO,
+                    brigade: 0,
+                }
+            } else {
+                Command::Attack {
                     regiment: r.handle,
                     target: e.handle,
-                },
+                }
+            };
+            out.push(PlayerCommand {
+                player: world.stances().commander(r.owner),
+                command,
             });
         }
     }
@@ -637,6 +650,7 @@ const GOLDENS: &[Golden] = &[
                 },
             }],
             year_ticks: 0,
+            year_from: 0,
         },
         full_rosters: false,
     },
@@ -943,7 +957,7 @@ const RIVER_STORM: &[gc_sim::Spell] = &[
 /// The names of a recording's `units` unit types, as the game's own
 /// recordings keep them, so that the game can still show it once its table
 /// has grown: the Field types, or the roster's and then the creeps'.
-fn unit_names(data: &gc_data::GameData, units: usize) -> Vec<String> {
+pub(crate) fn unit_names(data: &gc_data::GameData, units: usize) -> Vec<String> {
     let name = |u: &gc_data::UnitRecord| u.name().to_string();
     let names: Vec<String> = if units == data.units.len() {
         data.units.iter().map(name).collect()
@@ -1031,6 +1045,11 @@ fn record_golden_replays() {
         let replay = crate::frontier_golden::record();
         println!("{}", replay.note);
         write(crate::frontier_golden::NAME, replay);
+    }
+    if wanted(crate::pleas_golden::NAME) {
+        let replay = crate::pleas_golden::record();
+        println!("{}", replay.note);
+        write(crate::pleas_golden::NAME, replay);
     }
     if wanted(crate::titan_golden::NAME) {
         let replay = crate::titan_golden::record();

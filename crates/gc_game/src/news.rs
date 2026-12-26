@@ -15,6 +15,7 @@ impl Running {
         let side = self.sandbox.side;
         let tick = self.world.tick_count();
         let mut lines = Vec::new();
+        let mut cleared = Vec::new();
         for &e in self.world.events() {
             match e {
                 gc_sim::events::Event::CampCleared { camp, by, at } => {
@@ -25,6 +26,7 @@ impl Running {
                         self.hud.note(AlertKind::Camp, at, tick);
                         let line = camp_marks::cleared_line(true, "", grub, marrow);
                         lines.push(News::new(AlertKind::Camp, line).at(at));
+                        cleared.push((usize::from(camp), at));
                     } else if let Some(by) = by
                         && (self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)))
                     {
@@ -46,6 +48,9 @@ impl Running {
                 }
                 _ => {}
             }
+        }
+        for (camp, at) in cleared {
+            lines.extend(self.thank_for_camp(camp, at));
         }
         lines
     }
@@ -128,10 +133,12 @@ impl Running {
                 } => {
                     let at = from_fx_vec(at);
                     if by == side {
+                        self.folk.sacked = Some((k, None));
                         let line = hamlet_marks::sacked_line(true, "", name, grub, marrow);
                         lines.push(told(line));
                     } else if self.reveal_all || self.fog.sees_tile((at.x as i32, at.y as i32)) {
                         let who = party_name(&self.parties, by);
+                        self.folk.sacked = Some((k, Some(who.clone())));
                         let line = hamlet_marks::sacked_line(false, &who, name, grub, marrow);
                         lines.push(told(line));
                     }

@@ -3,14 +3,16 @@
 //!
 //! `cargo run --release -p gc_audio --example battle_wav -- assets/audio/sounds.gcsnd OUTDIR`
 
+mod wav;
+
 use gc_audio::mixer::Mixer;
 use gc_audio::queue::{Command, Producer, channel};
 use gc_audio::scape::{self, Layers, Tally, weight};
 use gc_audio::{Bank, Bus, Meter, SoundId};
 use std::sync::Arc;
 use std::time::Instant;
+use wav::{RATE, write_wav};
 
-const RATE: u32 = 48_000;
 const TICKS: u32 = 20;
 
 fn byte(v: f32) -> u8 {
@@ -163,27 +165,6 @@ fn render(
         out.extend_from_slice(&chunk);
     }
     out
-}
-
-fn write_wav(path: &str, samples: &[f32]) {
-    let data_len = (samples.len() * 2) as u32;
-    let mut b = Vec::with_capacity(44 + samples.len() * 2);
-    b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(36 + data_len).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    b.extend_from_slice(&16u32.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&2u16.to_le_bytes());
-    b.extend_from_slice(&RATE.to_le_bytes());
-    b.extend_from_slice(&(RATE * 4).to_le_bytes());
-    b.extend_from_slice(&4u16.to_le_bytes());
-    b.extend_from_slice(&16u16.to_le_bytes());
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&data_len.to_le_bytes());
-    for s in samples {
-        b.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
-    }
-    std::fs::write(path, b).expect("write wav");
 }
 
 /// The time to mix a block of 1024 frames with every bed up, music and all
