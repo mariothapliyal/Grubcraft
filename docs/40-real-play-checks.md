@@ -142,13 +142,13 @@ What runs where (2026-11-01, updated 2026-12-26). Run
 `scripts/pre-pr-check.sh --quick` before opening a pull request and before
 each push to one (with `STRESS=name` for a new scenario); CI runs the rest of
 the per-PR checks below. The Mac test and app jobs are not per PR: they run on
-main after merges (the newest commit when several land together) and on every
-release tag.
+main after merges (the newest commit when several land together).
 
 | Runs | Checks |
 |---|---|
 | Every pull request (`ci.yml`) | formatting, clippy, rules numbers, `cargo test --workspace` (with the clearance check), golden replays, map check, the stress scenarios and the Conquest soak (seconds in release), one Warlord determinism test, Conquest AI-only games, benchmarks and instruction counts, pack manifests, the Windows app build, Windows and Linux smoke runs, the oldest Rust |
-| Main after merges, and every release tag (`latest.yml`, `release.yml`) | all of the above again, plus the Mac tests and the Mac app build and smoke run |
+| Main after merges (`latest.yml`) | all of the above again, plus the Mac tests and the Mac app build and smoke run |
+| A release tag (`release.yml`) | both zips built; the Linux and Windows checks only if the commit had not passed them; no Mac tests |
 | Once per batch of merges (`batch.yml`: every six hours when main has moved, or by hand from the Actions tab) | the balance runs: the 72-battle Warlord contest, the Field Battle and full-roster tables and Conquest balance (`balance-report`); the full map sweeps (`SWEEP=1 cargo test -p gc_mapcheck --test recipes`: every grown map at four seeds and every lobby map at every big size, where a PR checks a quarter); screenshots of a real battle against a General (`match-screenshots`) |
 
 A failure in a batch gets fixed before the next batch merges.

@@ -1,13 +1,12 @@
 name: CI
 
 # Pull requests run the Linux and Windows jobs only: GitHub's Macs are few and
-# often busy, and pull requests waited on them (2026-12-26). The two Mac jobs
-# (test-mac and mac-app) run whenever this workflow is called: after merges
-# to main (latest.yml; only the newest when several land together) and on
-# every version tag (release.yml). Both publish
-# only when every job passes, so a Mac failure leaves a red run on main,
-# holds back the "latest" build and stops a release. To run them on a branch
-# first: Actions, Release, Run workflow, pick the branch (publishes nothing).
+# often busy (2026-12-26). The Mac jobs (test-mac and mac-app) run after merges
+# to main (latest.yml; only the newest when several land together). A release
+# (release.yml on a version tag) does not wait for Mac tests either: it builds
+# the Mac zip but runs no Mac test or smoke run, and skips the other tests when
+# they already passed on the tagged commit. To run everything on a branch,
+# Mac tests included: Actions, Release, Run workflow (publishes nothing).
 on:
   # Docs-only PRs skip CI (a PR that also changes code still runs it).
   pull_request:
@@ -18,6 +17,15 @@ on:
   # this workflow takes 2, so doubled and outdated runs kept the release
   # build waiting for a Mac.
   workflow_call:
+    inputs:
+      release:
+        description: Building a release, so no Mac tests or Mac smoke runs
+        type: boolean
+        default: false
+      skip-tests:
+        description: Only build the zips; this commit already passed the tests
+        type: boolean
+        default: false
 
 # A new push to a PR cancels that PR's older run. Runs called from
 # latest.yml or release.yml get a group of their own and are never cancelled.
@@ -35,6 +43,7 @@ env:
 jobs:
   lint:
     name: Format and lint
+    if: ${{ !inputs.skip-tests }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,6 +87,7 @@ jobs:
     # manifests are compared with the packs and the sources the repo holds;
     # the check says how many shared sources it could not look at.
     name: Packs match their manifests
+    if: ${{ !inputs.skip-tests }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -102,6 +112,7 @@ jobs:
     # side, which saves the slowest systems 6 to 13 minutes. Mac machines are
     # few and quick, so one runs both (test-mac below, not on pull requests).
     name: Test (${{ matrix.name }})
+    if: ${{ !inputs.skip-tests }}
     strategy:
       fail-fast: false
       matrix:
@@ -203,7 +214,7 @@ jobs:
     # Not on pull requests (see the top of this file). The same steps as
     # `test`, so the two can't drift apart.
     name: Test (${{ matrix.name }})
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.release
     strategy:
       matrix:
         include:
@@ -216,6 +227,7 @@ jobs:
     # virtual screen, drawing a battle; nothing else in CI ever creates a
     # GPU device. See scripts/smoke-run.py for what fails it.
     name: Smoke run (Linux, software GPU)
+    if: ${{ !inputs.skip-tests }}
     # Pinned: on ubuntu-latest's move to 26.04 (November 2026) its Mesa 26
     # lavapipe drew a battle frame in about 12 s instead of 1, so the run
     # timed out. Move on when a newer image draws as fast again.
@@ -238,6 +250,7 @@ jobs:
     # `rust-version` in Cargo.toml is a promise that the game still builds
     # on that Rust; this keeps it true. Keep the version here in step with it.
     name: Oldest supported Rust
+    if: ${{ !inputs.skip-tests }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -272,6 +285,7 @@ jobs:
       # paravirtual Metal device, so this catches shaders and pipelines that
       # Metal rejects but Vulkan accepts (they leave the Mac window black).
       - name: Smoke run of the app (Metal)
+        if: ${{ !inputs.release }}
         run: |
           python3 scripts/smoke-run.py target/Grubcraft.app/Contents/MacOS/grubcraft 60 menu
           python3 scripts/smoke-run.py target/Grubcraft.app/Contents/MacOS/grubcraft 120
@@ -279,6 +293,7 @@ jobs:
       # copy of itself with the zip it was built into: the running bundle is
       # set aside and the zip's takes its place, still signed, and starts.
       - name: Update a copy of the app from the zip
+        if: ${{ !inputs.release }}
         run: |
           dir="$RUNNER_TEMP/update-test"
           rm -rf "$dir" && mkdir -p "$dir"
@@ -324,6 +339,7 @@ jobs:
       # takes 148 s with the art of the new look, 115 of them waiting for
       # WARP to copy the models. (An M4 Mac starts a match in 6 s.)
       - name: Smoke run of the zip (Direct3D 12, WARP)
+        if: ${{ !inputs.skip-tests }}
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Direct3D 12 (DXC)
@@ -335,6 +351,7 @@ jobs:
       # renames itself and its DLLs aside and moves the zip's files in. The
       # Vulkan run below then starts the swapped-in folder.
       - name: Update the folder from the zip
+        if: ${{ !inputs.skip-tests }}
         shell: pwsh
         run: |
           $zip = (Resolve-Path target/Grubcraft-Windows.zip).Path
@@ -358,6 +375,7 @@ jobs:
       # the game takes Vulkan first on Windows. Mesa's lavapipe stands in for
       # the GPU. (On Linux its first frame came after 33 s here.)
       - name: Vulkan runtime and lavapipe
+        if: ${{ !inputs.skip-tests }}
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
           install_runtime_only: true
@@ -365,6 +383,7 @@ jobs:
           cache: true
           github_token: ${{ github.token }}
       - name: Smoke run of the zip (Vulkan, lavapipe, main menu)
+        if: ${{ !inputs.skip-tests }}
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Vulkan
