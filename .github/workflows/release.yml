@@ -3,8 +3,8 @@ name: Release
 # Push a tag like v0.2.0 to publish a GitHub Release for it. The tag must
 # match `version` in the root Cargo.toml. The release holds the zips this run
 # builds from the tagged commit. It waits for no Mac tests (they run on main,
-# mac-tests.yml), and runs the Linux and Windows tests only if the commit has not
-# already passed them there.
+# mac-tests.yml), and runs the Linux and Windows tests only if the commit has
+# not already passed them on main (latest.yml).
 # What's new comes from docs/releases/TAG.md.
 # Run it by hand from the Actions tab (no tag) to rehearse: all of CI runs,
 # Mac tests included, and nothing is published.

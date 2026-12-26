@@ -12,8 +12,8 @@
 # It stops at the first failure and prints the command to run again. What
 # --quick leaves out, CI runs on the pull request: the other crates' tests, the
 # stress scenarios, the Conquest soak and AI games, the benchmarks, the Windows
-# jobs, the Linux smoke run and the oldest-Rust build. The Mac jobs run once
-# the change is on main (.github/workflows/ci.yml). The slow runs (balance
+# jobs, the Linux smoke run and the oldest-Rust build. The Mac tests and
+# app run once the change is on main (mac-tests.yml, latest.yml). The slow runs (balance
 # runs, match screenshots) run in batches: see .github/workflows/batch.yml.
 #
 # It does not set RUSTFLAGS=-D warnings as CI does (that would rebuild
