@@ -914,7 +914,9 @@ impl Renderer {
                 }
             };
             // Nothing under the interface's opaque parts is shaded.
-            draw_calls += self.mask.draw(&mut pass);
+            if std::env::var_os("DIAG_NO_MASK").is_none() {
+                draw_calls += self.mask.draw(&mut pass);
+            }
             pass.set_bind_group(0, &terrain.bind_group, &[]);
             // Everything opaque that stands on the ground first, the ground
             // after: its costly pixels behind trees, soldiers and buildings
@@ -1036,7 +1038,9 @@ impl Renderer {
                 // Nor is the world composed under them.
                 let size = (self.config.width, self.config.height);
                 let (mut hidden, mut shown) = (Vec::new(), Vec::new());
-                covered::hidden(covered, size, &mut hidden);
+                if std::env::var_os("DIAG_WHOLE").is_none() {
+                    covered::hidden(covered, size, &mut hidden);
+                }
                 covered::shown(&hidden, size, &mut shown);
                 pass.set_pipeline(&self.post.composite);
                 pass.set_bind_group(0, self.post_targets.composite_group(), &[]);

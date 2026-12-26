@@ -4,10 +4,6 @@ on:
     branches: [claude/project-thread-o4bz9d]
 jobs:
   look:
-    strategy:
-      fail-fast: false
-      matrix:
-        turn: [1, 2]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -16,7 +12,17 @@ jobs:
           cache-key: macOS arm64
       - uses: ./.github/actions/art
       - run: cargo test -p gc_game --bin grubcraft --no-run
-      - name: With the glow
-        run: for i in 1 2 3; do DIAG=1 cargo test -p gc_game --bin grubcraft the_world_beside -- --nocapture; done
-      - name: Without
-        run: for i in 1 2; do DIAG=1 DIAG_NO_GLOW=1 cargo test -p gc_game --bin grubcraft the_world_beside -- --nocapture; done
+      - name: As it is
+        run: DIAG=1 DIAG_NO_GLOW=1 cargo test -p gc_game --bin grubcraft the_world_beside -- --nocapture
+      - name: Without the mask
+        run: DIAG=1 DIAG_NO_GLOW=1 DIAG_NO_MASK=1 cargo test -p gc_game --bin grubcraft the_world_beside -- --nocapture
+      - name: Composed whole
+        run: DIAG=1 DIAG_NO_GLOW=1 DIAG_WHOLE=1 cargo test -p gc_game --bin grubcraft the_world_beside -- --nocapture
+      - name: Before the clean-up (6f2eed0c), same case
+        run: |
+          cp mac-old-still.txt /tmp/old.rs
+          git fetch --depth 1 origin 6f2eed0c2bfcfd80e03909df57467d474205b77f
+          git checkout -f FETCH_HEAD
+          cp /tmp/old.rs crates/gc_game/src/still_pictures.rs
+          python3 scripts/art-files.py fetch
+          DIAG=1 cargo test -p gc_game --bin grubcraft the_world_beside -- --nocapture

@@ -366,7 +366,7 @@ fn the_world_beside_opaque_interface_looks_the_same() {
                     let up = p.iter().zip(q).map(|(&a, &b)| b as i32 - a as i32).max().unwrap();
                     let down = p.iter().zip(q).map(|(&a, &b)| a as i32 - b as i32).max().unwrap();
                     far[down.max(0) as usize] += 1;
-                    if up > 3 || down > 3 {
+                    if up > 1 || down > 1 {
                         eprintln!("  at {x},{y}: {p:?} to {q:?}");
                     }
                 }
@@ -382,7 +382,7 @@ fn the_world_beside_opaque_interface_looks_the_same() {
             );
             if std::env::var_os("DIAG").is_none() { assert_eq!(beside, 0, "{tier:?}: pixels beside the interface changed"); }
             assert!(
-                hidden > 5000,
+                std::env::var_os("DIAG").is_some() || hidden > 5000,
                 "{tier:?}: only {hidden} pixels were left out"
             );
         }
