@@ -27,6 +27,8 @@ pub enum Missile {
     Arrow,
     /// A tower's great bolt.
     Bolt,
+    /// The Brood's, a barbed spine.
+    Harpoon,
     Rocket,
     FirePot,
     Stone,
@@ -39,9 +41,10 @@ pub enum Missile {
 }
 
 impl Missile {
-    pub const ALL: [Missile; 10] = [
+    pub const ALL: [Missile; 11] = [
         Missile::Arrow,
         Missile::Bolt,
+        Missile::Harpoon,
         Missile::Rocket,
         Missile::FirePot,
         Missile::Stone,
@@ -74,6 +77,7 @@ impl Missile {
             (TowerShot::Bolt, Faction::Choir) | (TowerShot::Blast, Faction::Choir) => {
                 Missile::Glass
             }
+            (TowerShot::Bolt, Faction::Brood) => Missile::Harpoon,
             (TowerShot::Bolt, _) => Missile::Bolt,
             (TowerShot::Blast, Faction::EmberClans) => Missile::FirePot,
             (TowerShot::Blast, _) => Missile::of(faction, true, true),
@@ -85,6 +89,7 @@ impl Missile {
         match self {
             Missile::Arrow => "Shots",
             Missile::Bolt => "Shots Ballista Bolt",
+            Missile::Harpoon => "Shots Harpoon",
             Missile::Rocket => "Shots Rocket",
             Missile::FirePot => "Shots Fire Pot",
             Missile::Stone => "Shots Stone",
@@ -98,7 +103,7 @@ impl Missile {
     /// seen from as high as its target is.
     pub fn scale(self) -> f32 {
         match self {
-            Missile::Arrow | Missile::Bolt => 1.0,
+            Missile::Arrow | Missile::Bolt | Missile::Harpoon => 1.0,
             Missile::Rocket => 1.7,
             Missile::FirePot | Missile::Stone | Missile::Bone => 1.4,
             Missile::Acid | Missile::Glass => 1.8,
@@ -125,7 +130,7 @@ impl Missile {
     /// How many of a war machine's `shots` are drawn.
     pub fn drawn(self, shots: u16) -> usize {
         match self {
-            Missile::Bolt | Missile::FirePot => 1,
+            Missile::Bolt | Missile::Harpoon | Missile::FirePot => 1,
             Missile::Rocket => usize::from(shots).clamp(1, 6),
             _ => usize::from(shots).clamp(1, 3),
         }
@@ -160,7 +165,7 @@ impl Missile {
             Missile::Bone => (Band::Wisp, 0.36, (GHOST, [186, 255, 214]), 0.42, 0.9),
             Missile::Acid => (Band::Wisp, 0.4, (ACID, [206, 255, 96]), 0.34, 0.95),
             Missile::Glass => (Band::Beam, 0.24, (ICE, GLASS), 0.3, 0.95),
-            Missile::Bolt => (
+            Missile::Bolt | Missile::Harpoon => (
                 Band::Wisp,
                 0.12,
                 ([200, 196, 188], [230, 228, 220]),
@@ -326,7 +331,7 @@ impl Missile {
             }
             Missile::Spit => fx.spray(at, Vec3::Y, gc_render::ICHOR, 6.0 * size),
             Missile::Splinter => fx.shards(at, Vec3::Y, 4.0 * size),
-            Missile::Arrow | Missile::Bolt => {}
+            Missile::Arrow | Missile::Bolt | Missile::Harpoon => {}
         }
     }
 }

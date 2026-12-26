@@ -570,7 +570,7 @@ impl Running {
                 // A war machine's fly high; those of one salvo a breath
                 // after each other.
                 let kind = match missile {
-                    Missile::Bolt => TowerShot::Bolt,
+                    Missile::Bolt | Missile::Harpoon => TowerShot::Bolt,
                     Missile::Rocket => TowerShot::Arrows,
                     _ => TowerShot::Blast,
                 };

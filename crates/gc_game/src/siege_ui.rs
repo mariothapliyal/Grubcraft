@@ -4,6 +4,7 @@
 //! changing hands. The clock and the keep's count are on the banners
 //! (`objectives`). All of it is read from the world; none of it changes play.
 
+use gc_data::Faction;
 use gc_render::BoxInstance;
 use gc_sim::events::Event;
 use gc_sim::siege::{Holding, HoldingKind, TAKE_SECS, TAKE_TILES};
@@ -14,7 +15,7 @@ use gc_ui::icons::{Icon, icon};
 use gc_ui::news::News;
 use gc_ui::skin::Fade;
 use gc_ui::ui::theme;
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 use crate::camp_marks::push_dashed_ring;
 use crate::siege_names::{holding_names, mid};
@@ -26,6 +27,11 @@ pub use crate::titan_ui::NEUTRAL;
 /// The dashes of a holding's outer ring; the inner one that fills as it
 /// is taken has a Shrine's (holdings are taken as Shrines are).
 const RING_DASHES: usize = 16;
+/// How high a beacon's basket of coals is, its fire's colour, and how far
+/// its light reaches (tiles).
+const BEACON_COALS: f32 = 3.0;
+const BEACON_FIRE: [u8; 3] = [255, 150, 60];
+const BEACON_LIGHT: f32 = 16.0;
 /// How much taller a holding's standard is than the post it stands in for.
 const STANDARD_TALLER: f32 = 1.6;
 use crate::props::{self, Prop};
@@ -576,11 +582,64 @@ impl Running {
         Some(panel)
     }
 
+    /// The model that stands at holding `n`, and how big it is drawn: a
+    /// beacon, a hut, or on other ground its holder's own standard (the
+    /// banner and drum where nobody or the Clans hold it, whose cloth it is).
+    fn holding_model(&self, n: usize, h: &Holding, height: f32) -> Option<(usize, f32)> {
+        let props = &self.art.as_ref()?.props;
+        let faction = h.holder.map(|p| self.faction_of(p));
+        let own = match h.kind {
+            HoldingKind::Beacon => {
+                let lit = (self.world.siege_beacons().iter())
+                    .any(|b| usize::from(b.setup.holding) == n && b.lit.is_some());
+                props.beacons[usize::from(lit)]
+            }
+            HoldingKind::Hut { .. } => props.hut,
+            HoldingKind::Ground | HoldingKind::Dam { .. } => {
+                (props.holding).filter(|_| faction.is_none_or(|f| f == Faction::EmberClans))
+            }
+        };
+        own.map(|model| (model, 1.0)).or_else(|| {
+            let model = props.standards[faction?.index()]?;
+            Some((model, height * STANDARD_TALLER / props::STANDARD_POLE))
+        })
+    }
+
+    /// The fires of the lit beacons on screen, for `dt` seconds: high while
+    /// the relief army is on its way, and embers once it has come.
+    pub(crate) fn tend_beacons(&mut self, dt: f32, cull: &gc_render::Cull) {
+        if dt <= 0.0 {
+            return;
+        }
+        for b in self.world.siege_beacons() {
+            let holding = self.world.holdings().get(usize::from(b.setup.holding));
+            let (Some(h), true) = (holding, b.lit.is_some()) else {
+                continue;
+            };
+            let at = from_fx_vec(h.at);
+            let coals = Vec3::new(
+                at.x,
+                self.heightmap.drawn_height(at.x, at.y) + BEACON_COALS,
+                at.y,
+            );
+            if !cull.in_view(coals, 8.0) {
+                continue;
+            }
+            let fx = &mut self.effects;
+            if b.came.is_none() {
+                fx.blaze(coals, 1.2, dt);
+                fx.regiment_light(coals + Vec3::Y, BEACON_FIRE, BEACON_LIGHT, 1.5, 0);
+            } else {
+                fx.cinders(coals, 0.3, 2.0 * dt);
+                fx.hearth(coals, 0.4, dt);
+            }
+        }
+    }
+
     /// A ring on the ground at each holding in its holder's colour (grey
     /// while nobody holds it), with an inner ring that fills as it is taken.
     pub fn push_siege_marks(&mut self) {
-        let out = &mut self.instances;
-        for h in self.world.holdings() {
+        for (n, h) in self.world.holdings().iter().enumerate() {
             let at = from_fx_vec(h.at);
             let color = h.holder.map_or(NEUTRAL, |p| color_of(&self.parties, p));
             // A beacon's ring is thin and tall; a hut's is small and has few
@@ -590,16 +649,13 @@ impl Running {
                 HoldingKind::Hut { .. } => (8, [0.6, 0.06, 0.2], 0.8),
                 _ => (RING_DASHES, [0.6, 0.06, 0.2], 1.4),
             };
-            push_dashed_ring(out, at, TAKE_TILES as f32, dashes, dash, color);
             let height = if h.last { 2.4 } else { tall };
-            // Its holder's own standard stands there, where there is a model.
-            let model = h.holder.and_then(|p| {
-                let faction = self.parties.get(usize::from(p))?.faction?;
-                self.art.as_ref()?.props.standards[faction.index()]
-            });
-            let planted = (self.art.as_mut().zip(model)).is_some_and(|(art, model)| {
+            let model = self.holding_model(n, h, height);
+            let out = &mut self.instances;
+            push_dashed_ring(out, at, TAKE_TILES as f32, dashes, dash, color);
+            let planted = (self.art.as_mut().zip(model)).is_some_and(|(art, (model, scale))| {
                 let prop = Prop {
-                    scale: height * STANDARD_TALLER / props::STANDARD_POLE,
+                    scale,
                     color,
                     still: true,
                     ..Prop::at(at)

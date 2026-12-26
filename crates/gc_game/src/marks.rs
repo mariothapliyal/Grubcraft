@@ -355,7 +355,9 @@ impl Running {
                     {
                         let at = buildings::centre_of(sprung.tile, 1, 1);
                         let y = self.heightmap.drawn_height(at.x, at.y);
-                        self.siege.sprung(sprung.structure, at, y, sprung.trap);
+                        let color = color_of(&self.parties, sprung.owner);
+                        self.siege
+                            .sprung(sprung.structure, at, y, sprung.trap, color);
                     } else if !self.unaware_of(sprung.structure) {
                         self.siege.forget(sprung.structure);
                     }

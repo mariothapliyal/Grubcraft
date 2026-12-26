@@ -1,6 +1,6 @@
 # Grubcraft: what the game is today
 
-Written 2026-12-21 against main at 4827c14 (SIM_VERSION 126). It describes what is built, not what the docs plan.
+Written 2026-12-21 against main at 4827c14 (SIM_VERSION 126); what is and is not built was checked again on 2026-12-26 (version 0.2.0). It describes what is built, not what the docs plan.
 Where the docs and the code disagree, this page follows the code. Numbers are the shipped ones.
 
 ## 1. In one paragraph
@@ -26,7 +26,7 @@ Notes on the modes:
 - Field Battle armies come from a points budget of 2,000, 4,000 or 8,000 and the units in `data/units.ron` and the rosters. There are 90 s to deploy. There is no clock and no objective.
 - Siege has five story maps (The Gullet, Deepwall, Crown Mesa, Marrowmere, Ribwall) and can put a fortress (Outpost, Castle, Citadel) on any Conquest map. Attackers get a war chest and 130% supply. "Play both sides" swaps the roles for a second round and compares times.
 - Restage takes one battle out of a finished Conquest match and lets you fight it again on your own machine only.
-- There is no campaign, no save game, no profile, no unlocks and no spectator seat.
+- A match left before its end can be gone on with (Continue, Saved matches), alone or with the friends who were in it. There is no campaign, no profile, no unlocks and no spectator seat.
 
 ## 3. A Conquest match, minute by minute (Standard tempo)
 
@@ -70,10 +70,11 @@ Faction code is spread by rule: `honor.rs`, `larvae.rs`, `evolve.rs`, `chords.rs
 
 Every roster has the same skeleton: a cheap tier 1 line, a tier 1 shooter (the Brood evolves its own at tier 2), a tier 2 heavy, a tier 2 rider or fast unit, artillery, a tier 3 monster, a "flyer", a ram, a tower, a siege engine and three heroes.
 
-**The simulation knows numbers, not classes.** `gc_sim::UnitStats` holds speed, turn rate, soldiers, hit points, files, spacing, melee attack, defence and damage, charge bonus, range, missile damage, reload, accuracy, morale, mass, reach, swing room, shield and discipline. There is no class, no flying, no per-unit sight and no per-unit ability. The class counters of docs/05 (Spear v Cavalry x1.5 and so on) are planned; the Guide no longer shows them. Class matters in three places only: rams and artillery do more to buildings (`Breaker`), which regiments man walls, and what computer players pick.
+**The simulation knows numbers, not classes.** `gc_sim::UnitStats` holds speed, turn rate, soldiers, hit points, files, spacing, melee attack, defence and damage, charge bonus, range, missile damage, reload, accuracy, morale, mass, reach, swing room, shield and discipline. There is no flying yet. The kind a regiment counts as (Spears, Swarm, Swords, Shooters, Horse, Monster, Engine) is read from those numbers (`UnitStats::kind` in `tricks.rs`), and it does 150% to the kinds it beats; the Guide's "Who beats whom" lists them. What a unit does beyond its numbers (fear, acid, healing and the like) is its tricks, also in `tricks.rs`.
 
 What does decide a fight:
 - **To hit:** 50 + attack - defence, kept between 10 and 90 per cent.
+- **Kind:** 150% to a kind it is meant to beat.
 - **Angle:** a blow in the flank does 1.4 times the damage, in the rear 1.8 times, and both cost morale.
 - **Touch:** only soldiers who touch an enemy strike, so width beats depth until the line breaks. Long weapons strike from the second rank; big swings need room.
 - **Charge:** weight times speed at contact. It needs a run-up. Braced points at the front of a spear block stop it. Mud, uphill ground, woods and stakes spoil it.
@@ -121,7 +122,7 @@ The defender starts with a finished fortress, the attacker with a war chest and 
 - **Parts:** the Captain fights one battle (`captain/`), the Steward runs the economy (`conquest/steward.rs` and `steward/`), the Marshal picks targets, the Spymaster remembers enemies, the Sovereign sets the plan, the Envoy talks to hamlets, the Pilgrim collects items, plus a scout, raider, creeper, engineer (walls, stakes, traps), bridge, river and dam work.
 - Eight personalities (`data/ai/personalities.ron`) and four openings (`data/ai/openings.ron`). A Warlord tries its plan in a copy of the battle first (`rehearsal.rs`, `gc_sim::fork`).
 - `gc_match::cover` lets a computer play for somebody who dropped out.
-- What they do not do: answer pings in a Field Battle, use Support units.
+- What they do not do: answer pings in a Field Battle.
 
 ## 11. How the systems meet
 
@@ -131,7 +132,7 @@ The defender starts with a finished fortress, the attacker with a war chest and 
 - **World and politics:** gifts, trades, rescued caravans and sacks move a hamlet's liking, which sets its prices, its mercenaries and whether its garrison attacks you.
 - **After the match:** `gc_match::chronicle` samples income and army value and groups deaths into battles; the post-game screen shows them, plays them back and restages them.
 
-Weak links, for whoever plans next: Shrines and the Heart meet only at the end; most roster abilities of ordinary troops are planned, not built (the Guide and Unit viewer say so; `built: Some(Rule)` in the rosters marks the rest); the class counters of docs/05 are not in the battle.
+Weak links, for whoever plans next: Shrines and the Heart meet only at the end; nine abilities of ordinary troops are planned, not built (the Guide and Unit viewer say so; `built: Some(Rule)` in the rosters marks the rest).
 
 ## 12. Rules that must stay true
 

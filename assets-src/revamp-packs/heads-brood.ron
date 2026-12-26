@@ -1,0 +1,56 @@
+(
+    models: [
+        (
+            // brood/bridge-heads: apron albedo
+            name: "Chitin Span Apron",
+            source: "shared:revamp/brood/bridge-heads/bridge-heads_apron_lod0.glb",
+            made_lods: true,
+            height: 0.655,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/brood/bridge-heads/albedo.png", team: Some("shared:revamp/brood/bridge-heads/team.png"), normal: Some("shared:revamp/brood/bridge-heads/normal.png"), orm: Some("shared:revamp/brood/bridge-heads/orm.png"), emissive: Some("shared:revamp/brood/bridge-heads/emissive.png"))),
+        ),
+        (
+            // brood/bridge-heads: arch albedo
+            name: "Chitin Span Arch",
+            source: "shared:revamp/brood/bridge-heads/bridge-heads_arch_lod0.glb",
+            made_lods: true,
+            height: 1.135,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/brood/bridge-heads/albedo.png", team: Some("shared:revamp/brood/bridge-heads/team.png"), normal: Some("shared:revamp/brood/bridge-heads/normal.png"), orm: Some("shared:revamp/brood/bridge-heads/orm.png"), emissive: Some("shared:revamp/brood/bridge-heads/emissive.png"))),
+        ),
+        (
+            // brood/bridge-heads: crown albedo
+            name: "Chitin Span Crown",
+            source: "shared:revamp/brood/bridge-heads/bridge-heads_crown_lod0.glb",
+            made_lods: true,
+            height: 2.315,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/brood/bridge-heads/albedo.png", team: Some("shared:revamp/brood/bridge-heads/team.png"), normal: Some("shared:revamp/brood/bridge-heads/normal.png"), orm: Some("shared:revamp/brood/bridge-heads/orm.png"), emissive: Some("shared:revamp/brood/bridge-heads/emissive.png"))),
+        ),
+        (
+            // brood/bridge-heads: head-post albedo
+            name: "Chitin Span Head Post",
+            source: "shared:revamp/brood/bridge-heads/bridge-heads_head-post_lod0.glb",
+            made_lods: true,
+            height: 3.276,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/brood/bridge-heads/albedo.png", team: Some("shared:revamp/brood/bridge-heads/team.png"), normal: Some("shared:revamp/brood/bridge-heads/normal.png"), orm: Some("shared:revamp/brood/bridge-heads/orm.png"), emissive: Some("shared:revamp/brood/bridge-heads/emissive.png"))),
+        ),
+        (
+            // brood/bridge-heads: head-tower albedo
+            name: "Chitin Span Head Tower",
+            source: "shared:revamp/brood/bridge-heads/bridge-heads_head-tower_lod0.glb",
+            made_lods: true,
+            height: 4.530,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/brood/bridge-heads/albedo.png", team: Some("shared:revamp/brood/bridge-heads/team.png"), normal: Some("shared:revamp/brood/bridge-heads/normal.png"), orm: Some("shared:revamp/brood/bridge-heads/orm.png"), emissive: Some("shared:revamp/brood/bridge-heads/emissive.png"))),
+        ),
+    ],
+    move_sets: {
+    },
+)

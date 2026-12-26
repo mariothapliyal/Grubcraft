@@ -58,6 +58,10 @@ fn radius(model: Model) -> f32 {
     }
 }
 
+/// The radius of the ground the Titan's Heart takes, with room to walk round
+/// it, in tiles.
+const HEART_ROOM: f32 = 3.5;
+
 /// Whether `model` is a house, hut or barn: a building with a door and a
 /// roof.
 fn dwelling(model: Model) -> bool {
@@ -288,6 +292,15 @@ fn lay(map: &Map, centre: Vec2, site: (i32, i32), size: Size) -> Vec<Extra> {
         placed: Vec::new(),
         out: Vec::new(),
     };
+    // The Titan's Heart, where the Bazaar is beside it, keeps its ground.
+    h.placed.extend(
+        (map.objects.iter().filter(|o| o.kind == Kind::Heart)).map(|o| {
+            (
+                Vec2::new(o.at.0 as f32 + 0.5, o.at.1 as f32 + 0.5),
+                HEART_ROOM,
+            )
+        }),
+    );
     let start = h.rng.unit() * std::f32::consts::TAU;
     // The well, or the market's well, in the middle.
     h.put(GrubfolkWell, centre, Vec2::Y);
@@ -759,6 +772,26 @@ pub(super) mod tests {
     fn site(h: &Hamlets, at: (i32, i32)) -> &[Extra] {
         let centre = Vec2::new(at.0 as f32 + 0.5, at.1 as f32 + 0.5);
         &h.sites.iter().find(|(c, _)| *c == centre).unwrap().1
+    }
+
+    #[test]
+    fn a_bazaar_keeps_off_the_heart_beside_it() {
+        let mut beside = 0;
+        for map in maps() {
+            let hearts = map.objects.iter().filter(|o| o.kind == Kind::Heart);
+            for o in hearts {
+                let heart = Vec2::new(o.at.0 as f32 + 0.5, o.at.1 as f32 + 0.5);
+                for (centre, extras) in &Hamlets::new(&map).sites {
+                    beside += u32::from(centre.distance(heart) < SPREAD + HEART_ROOM);
+                    for e in extras {
+                        let gap = Vec2::new(e.at.x, e.at.z).distance(heart);
+                        let near = radius(e.model) * e.scale + HEART_ROOM - TOUCH;
+                        assert!(gap >= near, "{:?} is {gap} from the Heart", e.model);
+                    }
+                }
+            }
+        }
+        assert!(beside > 0, "no map has a hamlet beside its Heart");
     }
 
     #[test]

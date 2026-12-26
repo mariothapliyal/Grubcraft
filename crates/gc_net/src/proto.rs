@@ -718,7 +718,9 @@ impl Msg {
                 seconds: r.var_as()?,
                 yours: r.u8()?,
             },
-            23 => Msg::Reopen { slot: r.u8()? },
+            23 => Msg::Reopen {
+                slot: r.u8().filter(|&s| usize::from(s) < MAX_PLAYERS)?,
+            },
             _ => return None,
         };
         r.is_empty().then_some(msg)
@@ -834,6 +836,9 @@ mod tests {
         // send a joiner indexing past the lobby's lists.
         let refused = [
             Msg::Welcome {
+                slot: MAX_PLAYERS as u8,
+            },
+            Msg::Reopen {
                 slot: MAX_PLAYERS as u8,
             },
             Msg::Start {

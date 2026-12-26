@@ -8,6 +8,7 @@ use glam::{Vec2, Vec3};
 use crate::convert::{from_fx_vec, fx_vec};
 use crate::heart;
 use crate::models::Action;
+use crate::props::{self, Prop};
 use crate::{
     RELIQUARY_RING_GLOW, Running, bridge_kit, bridge_span, buildings, color_of, dam_kit, ditch_kit,
     known, models, ramp_kit, scenery, siege, swing, wall_kit, wall_lines,
@@ -96,6 +97,26 @@ impl Running {
             |at| hm.drawn_height(at.x, at.y),
             &mut self.instances,
         );
+    }
+
+    /// The traps that have gone off, lying open a while.
+    pub(crate) fn push_sprung(&mut self) {
+        let Some(art) = &mut self.art else {
+            return;
+        };
+        for (pit, sunk) in self.siege.pits() {
+            let Some(model) = art.props.sprung(pit.trap) else {
+                continue;
+            };
+            let prop = Prop {
+                color: pit.color,
+                lift: -sunk * art.sizes[model].height,
+                still: sunk == 0.0,
+                ..Prop::at(pit.at)
+            };
+            let ground = self.heightmap.drawn_height(pit.at.x, pit.at.y);
+            props::put(art, model, prop, ground);
+        }
     }
 
     /// The building being placed as its finished model would stand there,

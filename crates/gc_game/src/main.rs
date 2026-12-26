@@ -2059,6 +2059,7 @@ impl Running {
             self.push_building_models();
             self.push_landmarks();
             self.push_graves();
+            self.push_sprung();
             self.push_crows();
             self.push_creatures();
         }
@@ -3083,6 +3084,7 @@ impl Running {
         );
         if live && !viewing && !self.commander {
             self.tend_spills(dt.as_secs_f32() * fx_speed, &cull);
+            self.tend_beacons(dt.as_secs_f32() * fx_speed, &cull);
         }
         // Blows behind the menu, in Commander View (where the soldiers are
         // blocks) and under the unit viewer show nothing, and don't pile up.

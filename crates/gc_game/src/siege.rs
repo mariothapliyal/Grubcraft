@@ -574,6 +574,22 @@ struct Jolt {
     at: f32,
 }
 
+/// What a sprung trap leaves lying open.
+#[derive(Clone, Copy, Debug)]
+pub struct Pit {
+    pub trap: gc_sim::structures::Trap,
+    pub at: Vec2,
+    /// Its owner's colour.
+    pub color: [u8; 3],
+    since: f32,
+}
+
+/// Seconds a sprung trap lies open, those at the end in which it sinks into
+/// the ground, and how many do at once.
+const PIT_LIFE: f32 = 90.0;
+const PIT_SINKS: f32 = 6.0;
+const MAX_PITS: usize = 64;
+
 /// Every siege on the field, as drawn.
 pub struct Siege {
     time: f32,
@@ -584,6 +600,7 @@ pub struct Siege {
     jolts: Vec<Jolt>,
     chips: Vec<Chip>,
     stuck: Vec<Stuck>,
+    pits: Vec<Pit>,
     shots: Vec<Shot>,
     falls: Vec<Fall>,
     /// What fallen bridges come down as.
@@ -619,6 +636,7 @@ impl Siege {
             jolts: Vec::new(),
             chips: Vec::with_capacity(MAX_CHIPS),
             stuck: Vec::with_capacity(MAX_STUCK),
+            pits: Vec::new(),
             shots: Vec::with_capacity(MAX_SHOTS),
             falls: Vec::with_capacity(MAX_FALLS),
             spans: Default::default(),
@@ -1114,9 +1132,19 @@ impl Siege {
         at: Vec2,
         y: f32,
         trap: gc_sim::structures::Trap,
+        color: [u8; 3],
     ) {
         use gc_sim::structures::Trap;
         self.forget(structure);
+        if self.pits.len() == MAX_PITS {
+            self.pits.remove(0);
+        }
+        self.pits.push(Pit {
+            trap,
+            at,
+            color,
+            since: self.time,
+        });
         let p = up(at, y + 0.1);
         match trap {
             Trap::Mine => {
@@ -1139,6 +1167,15 @@ impl Siege {
                 self.noise(Sound::Sprung, at);
             }
         }
+    }
+
+    /// The sprung traps still lying open, and how far each has sunk into the
+    /// ground, 0 to 1.
+    pub fn pits(&self) -> impl Iterator<Item = (&Pit, f32)> {
+        self.pits.iter().map(|p| {
+            let left = p.since + PIT_LIFE - self.time;
+            (p, 1.0 - (left / PIT_SINKS).clamp(0.0, 1.0))
+        })
     }
 
     /// A drawn wall's run faces `facing`, as its line joins it up.
@@ -1397,6 +1434,7 @@ impl Siege {
         self.time += dt;
         self.dt = dt.min(MAX_DT);
         let now = self.time;
+        self.pits.retain(|p| now - p.since < PIT_LIFE);
         self.chips.retain_mut(|c| {
             if let Some(rest) = c.rest {
                 return now - rest < CHIP_LIFE;
