@@ -24,8 +24,10 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | File | What it is for |
 |---|---|
 | `lib.rs` | `Renderer` (owner of everything), `Globals` uniform, `Cull`, `RenderOptions`, `RenderStats`, terrain chunks and their levels, render targets, the kept shadow map, the order of the passes |
-| `soldiers.rs` | `SoldiersGpu` and `ModelGpu`: model upload (`level_vertices`), the per-frame plan (`prepare`), jobs, the pose and skin dispatches, soldier pipelines, contact patches, vertex and bone budgets |
-| `soldiers_ultra.rs` | Ultra's 512 px detail classes, per-unit class maps, its own textured pipeline |
+| `soldiers.rs` | `SoldiersGpu` and `ModelGpu`: what each model draws (`level_vertices`), the per-frame plan (`prepare`), jobs, the pose and skin dispatches, soldier pipelines, contact patches, vertex and bone budgets |
+| `soldiers_ultra.rs` | Ultra's 512 px detail classes and its own textured pipeline |
+| `families.rs`, `plant_maps.rs` | The models a match shows and no others: each family read by threads when it is first wanted, its maps and its own vertex buffer, copied a few MB a frame; and the maps of the scenery, all at once (docs/52, "How it works") |
+| `shader.rs` | Makes every shader module, without wgpu's counters in the loops: a loop in the shaders must end by itself |
 | `scenery.rs` | Instanced trees, rocks and grass. `Part` picks which batches a pass draws |
 | `scenery_ultra.rs` | Ultra bark, leaf and stone kits, spliced into `scenery.wgsl` |
 | `ground_ultra.rs` | Ultra ground and cliff texture arrays, spliced over `ground_material` |
