@@ -1,0 +1,32 @@
+# Not for main: downloads a release as a player does and starts it.
+name: Fresh download check
+on:
+  push:
+    branches: ['claude/project-thread-r32q40-dlcheck']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      TAG: latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and check the sum
+        shell: bash
+        run: |
+          mkdir got && cd got
+          url=https://github.com/${{ github.repository }}/releases/download/$TAG
+          curl -fsSLO --retry 3 $url/Grubcraft-Windows.zip
+          curl -fsSLO --retry 3 $url/SHA256SUMS
+          grep ' Grubcraft-Windows.zip$' SHA256SUMS | sha256sum -c
+      - name: Unzip and start it
+        shell: pwsh
+        env:
+          SMOKE_LOG_SAYS: using Direct3D 12 (DXC)
+          SMOKE_FIRST_FRAME_S: '200'
+        run: |
+          Expand-Archive got/Grubcraft-Windows.zip -DestinationPath got/play
+          Get-ChildItem got/play/Grubcraft | Format-Table Name, Length
+          python scripts/smoke-run.py got/play/Grubcraft/grubcraft.exe 120
