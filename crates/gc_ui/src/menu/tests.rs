@@ -909,6 +909,30 @@ fn a_joiner_sees_which_conquest_victories_count_as_text() {
 }
 
 #[test]
+fn out_of_bounds_local_slot_returns_to_play_without_panicking() {
+    let mut local = LocalNetwork::new();
+    let settings = LobbySettings {
+        mode: GameMode::FieldBattle,
+        ..Default::default()
+    };
+    let host = Menu::new(LocalNetwork::new(), Settings::default(), None, "0.1.0").profile();
+    local.host(&host, settings, "").unwrap();
+    let mut lobby = local.lobby().unwrap().clone();
+    lobby.is_host = false;
+    lobby.local_slot = MAX_PLAYERS;
+
+    for screen in [Screen::Lobby, Screen::Army] {
+        let mut menu = Menu::new(Guest(lobby.clone()), Settings::default(), None, "0.1.0");
+        let mut ui = Ui::new();
+        menu.show(screen);
+        ui.begin_frame(UiInput::default(), (1280, 760));
+        menu.frame(&mut ui);
+        ui.end_frame();
+        assert_eq!(menu.screen(), Screen::Play, "{screen:?}");
+    }
+}
+
+#[test]
 fn a_new_lobby_starts_the_army_screen_from_its_own_army() {
     let mut h = Harness::new();
     h.menu.set_roster(vec![RosterUnit {

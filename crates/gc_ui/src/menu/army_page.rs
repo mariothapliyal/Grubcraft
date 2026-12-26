@@ -39,7 +39,10 @@ impl<N: Network> Menu<N> {
             self.go(ui, Screen::Lobby);
             return MenuAction::None;
         }
-        let me = &lobby.slots[lobby.local_slot];
+        let Some(me) = lobby.slots.get(lobby.local_slot) else {
+            self.go(ui, Screen::Play);
+            return MenuAction::None;
+        };
         let budget = lobby.settings.budget.points();
         // Edits go from the army as this screen last left it, not as the
         // lobby shows it: a joiner's lobby only catches up when the host
