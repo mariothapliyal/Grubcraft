@@ -18,7 +18,6 @@ use super::{Dials, WATER_LINE};
 use crate::conquest::{SHARE, SharePiece, TOADS};
 use crate::def::{Kind, Pos};
 use crate::map::Placed;
-use crate::stamp::dist2;
 use crate::wilds::Wildness;
 
 /// The launch maps' presets of grown Conquest land (docs/47, stage 7):
@@ -139,12 +138,11 @@ impl Preset {
 /// Carve Hollow Lung's bowl into the land `h`: returns the tiles that stay
 /// dry (inside the rim), where no rain falls.
 ///
-/// The bowl is round the middle of the map's turned copy (so the south
-/// half stays the north's turned copy): a flat floor, a rim a smooth rise
-/// away, and a slope outside the rim down to the land. No ring in nature is
-/// a circle: the whole of it is bent by noise, a tile and its turned copy
-/// opposite ways. Only its four corners stay true, where the Shrines stand
-/// on the crest ([`rim_shrines`]).
+/// The bowl is round the middle of the map: a flat floor, a rim a smooth
+/// rise away, and a slope outside the rim down to the land. No ring in
+/// nature is a circle: the whole of it is bent by noise. Only its four
+/// corners stay true, where the Shrines stand on the crest
+/// ([`rim_places`]).
 fn bowl(h: &mut Grid, seed: u32) -> Vec<bool> {
     let n = h.n;
     let rim = i64::from(rim_radius(n));
@@ -167,7 +165,7 @@ fn bowl(h: &mut Grid, seed: u32) -> Vec<bool> {
                 (2 * i64::from(dx.abs()) * i64::from(dy.abs()) / r2) as i32
             };
             let loose = mul(far, smoothstep(ONE, ONE * 55 / 100, sin2(dx, dy).min(ONE)));
-            let bend = |k: usize| mul(loose, bent[k].v[i] - bent[k].v[n * n - 1 - i]);
+            let bend = |k: usize| mul(loose, 2 * bent[k].v[i] - ONE);
             let (dx, dy) = (dx + bend(0), dy + bend(1));
             let r = i64::from(hypot(dx, dy));
             if r >= outer * i64::from(ONE) {
@@ -259,24 +257,21 @@ impl Preset {
     }
 }
 
-/// Hollow Lung's rim Shrines in the north half: on the rim's crest at its
-/// north-west and north-east, or the nearest place with room (`fits`).
-pub(crate) fn rim_shrines(n: usize, fits: &dyn Fn(Pos) -> bool) -> Option<Vec<Pos>> {
+/// Where Hollow Lung's rim Shrines can stand: near the rim's crest at
+/// each of its four corners, wherever there is room (`fits`).
+pub(super) fn rim_places(n: usize, fits: &dyn Fn(Pos) -> bool) -> [Vec<Pos>; 4] {
     // The rim at 45 degrees: the radius over the root of two.
-    let d = i64::from(rim_radius(n)) * 7071 / 10_000;
-    let c = (n as i64 - 1) / 2;
-    [-1i64, 1]
-        .into_iter()
-        .map(|side| {
-            let want = ((c + side * d) as i32, (c - d) as i32);
-            (-12..=12i32)
-                .flat_map(|dy| (-12..=12i32).map(move |dx| (dx, dy)))
-                .filter(|&(dx, dy)| dx * dx + dy * dy <= 144)
-                .map(|(dx, dy)| (want.0 + dx, want.1 + dy))
-                .filter(|&p| fits(p))
-                .min_by_key(|&p| (dist2(p, want), p.1, p.0))
-        })
-        .collect()
+    let d = rim_radius(n) * 7071 / 10_000;
+    let c = (n as i32 - 1) / 2;
+    [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(east, south)| {
+        let want = (c + east * d, c + south * d);
+        (-12..=12i32)
+            .flat_map(|dy| (-12..=12i32).map(move |dx| (dx, dy)))
+            .filter(|&(dx, dy)| dx * dx + dy * dy <= 144)
+            .map(|(dx, dy)| (want.0 + dx, want.1 + dy))
+            .filter(|&p| fits(p))
+            .collect()
+    })
 }
 
 /// The widest formation [`Formations`] tells of: a radius of eight
