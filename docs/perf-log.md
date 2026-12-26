@@ -2,33 +2,15 @@
 
 Before and after numbers from each milestone's performance pass ([12 · Performance](12-performance.md#the-loop)). Newest first.
 
-## A river in flood without a hitch (2026-12-26)
+## The ground's noise from a table (2026-12-26)
 
-**Why:** the longest ticks of a match in the living world are the ones in which a river floods or thaws. Some 700 boxes of ground change in ten groups, and each side's grid worked out the clearance, the areas, the portals and the links again after every group.
+The ground works its colours out from some two dozen noises a pixel, and each hashes four corners. With all noise taken out, a frame of `four_teeth` on Ultra was 2.7 ms shorter of 14.1 on GitHub's Mac (`scripts/shader-trials.py`, `noise-off`), about as much of it as on an M4.
 
-**Change, with the same grid to the last number:**
+The corners are now drawn once at the start into a table of 4096 x 4096 floats (64 MB, `noise.rs`), by the function that worked them out, and read four at a time (`read_noise`). `scripts/shader-trials.py --only noise-worked-out` puts the old sums back to time the two.
 
-- The portals and links are made once, after the last group.
-- Clearance and areas round a change are worked out by rows and by runs of cells, not cell by cell.
-- Only the sectors whose cost, or clearance as far as a link looks at it, came out different are searched again, and where every portal kept its number the links are written in place.
-- A side's grid that stands as the first one does takes its cells from it.
-
-`match_speed`, 20 minutes, `MATCH_LIVING=1`, cloud build container, the simulation's three longest ticks, ms:
-
-| Players | Before | After |
-|---|---|---|
-| 2 | 48.7, 55.1, 47.5 | 20.0, 23.0, 20.6 |
-| 6 | longest 136 | 20.5, 23.3, 34.2 |
-
-With six players the 99th percentile of a simulation tick fell from 1.68 to 1.15 ms. A test plays changes on a grid that follows another and on one that works them out alone, and compares every number.
-
-## Tried and left out: the ground worked out once a pixel (2026-12-26)
-
-**Idea:** the ground is about half of every frame, and a pixel on a triangle's edge pays for it more than once. So draw only its depth and place first, then work out the material once for each pixel.
-
-**Why not:** on lavapipe it saved 28% of a frame. On an M4 (`four_teeth`, Ultra, 2560x1520, three pairs of runs in turns) the GPU took 12.98, 13.46 and 13.66 ms the old way and 13.13, 12.51 and 13.08 the new: 4% at best, within what two runs of one build differ by. Apple's GPUs already skip what will be covered. Nor is it the same picture to the last bit: up to 91 of 3.9 million pixels came out more than 5 of 255 apart, along cliff edges.
-
-**Learnt:** look for savings in the ground with timings from a Mac, not from lavapipe. In that pass's fragment shader `pack2x16snorm` came out as 0 on GitHub's Mac, where packing by hand did not. The branch is `claude/project-thread-59po8j`.
+- **The picture:** the same to the bit but for PIXELS of the 35 million in 36 pictures (six lands, in rain, snow and fog, at night and at dusk, on Ultra, High and Battery), none over 2 steps of 255; two runs of the same build differ in 48. With half floats (32 MB) 2% of the pixels were a step out, and 18 of them more than 2.
+- **What keeps to the sums:** noise finer than 3 times a tile (the land drawn past the map would run off the table and show another pattern), noise turned about, and what is not the ground's.
+- **Tried and dropped:** the table with the sums behind it, for places outside it. The branch alone cost all of the gain (+0.1 ms against -1.5).
 
 ## Only the art a match shows, and a quicker launch (2026-12-26)
 
