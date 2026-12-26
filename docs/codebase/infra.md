@@ -223,15 +223,15 @@ All are used by CI, docs or the build. None is dead.
 ## Scripts and CI
 
 - `scripts/pre-pr-check.sh`: `--quick` is the check before a PR (tests only changed crates); without it, all the Linux checks a PR gets.
-- `scripts/bench-gate.py`: instruction counts against `baseline.json`, 5% allowed. `bench-retry.sh`: wall-clock budgets, best of three.
+- `scripts/bench-gate.py`: instruction counts against `baseline.json`, 5% allowed. `bench-retry.sh`: wall-clock budgets, best of three, and only a time a quarter over fails.
 - `scripts/rules-bump.py`: take the next `SIM_VERSION`, `FORMAT` or `PROTOCOL`. It edits those lines by exact pattern.
 - `scripts/bundle-macos.sh`, `bundle-windows.ps1`: the zips. `smoke-run.py`: runs the real game and reads its memory report.
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | PR, and called by the next two | lint, tests, goldens, benchmarks, map check, stress, app builds, smoke runs; the Mac jobs only when called, not on a PR |
+| `ci.yml` | PR, and called by the next two | lint, tests, goldens, benchmarks, map check, stress, app builds, smoke runs; the Mac jobs only when called, not on a PR; Mac tests not for a release |
 | `latest.yml` | push to main | the whole of `ci.yml`, then replaces the `latest` release |
-| `release.yml` | `v*` tag | the same on a versioned release |
+| `release.yml` | `v*` tag | builds the zips and publishes; tests only what the commit hasn't passed, never the Mac ones |
 | `batch.yml` | every six hours if main moved | balance runs, full map sweeps, real-match screenshots |
 | `balance-gate.yml` | PRs touching `scripts/balance-paths` | the balance tournament |
 | `deps.yml` | dependency changes, weekly | `cargo deny` |

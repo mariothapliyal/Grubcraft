@@ -1,11 +1,13 @@
 name: Release
 
 # Push a tag like v0.2.0 to publish a GitHub Release for it. The tag must
-# match `version` in the root Cargo.toml. The whole of CI runs on the tagged
-# commit first, and the release holds the very zips that CI built and tested.
+# match `version` in the root Cargo.toml. The release holds the zips this run
+# builds from the tagged commit. It waits for no Mac tests (they run on main,
+# latest.yml), and runs the Linux and Windows tests only if the commit has not
+# already passed them there.
 # What's new comes from docs/releases/TAG.md.
-# Run it by hand from the Actions tab (no tag) to rehearse: everything runs
-# except publishing.
+# Run it by hand from the Actions tab (no tag) to rehearse: all of CI runs,
+# Mac tests included, and nothing is published.
 on:
   push:
     tags: ['v*']
@@ -35,9 +37,40 @@ jobs:
             exit 1
           fi
 
+  tested:
+    # Whether this commit's Latest run already passed every job but the Mac
+    # ones. A run still going, cancelled or missing counts as not passed.
+    name: Already tested?
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
+    steps:
+      - id: check
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A failed API call counts as not passed, so the tests run.
+          passed=false
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/latest.yml/runs?head_sha=$GITHUB_SHA" --jq '.workflow_runs[].id') || runs=
+          for run in $runs; do
+            ok=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '
+              [.jobs[] | select((.name | startswith("CI / ")) and (.name | test("macOS|Rules numbers") | not))]
+              | length > 0 and all(.conclusion == "success")') || ok=false
+            if [ "$ok" = true ]; then passed=true; fi
+          done
+          echo "Passed already: $passed"
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
   ci:
     name: CI
+    needs: [tested]
     uses: ./.github/workflows/ci.yml
+    with:
+      release: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      skip-tests: ${{ needs.tested.outputs.passed == 'true' }}
 
   publish:
     name: GitHub Release
