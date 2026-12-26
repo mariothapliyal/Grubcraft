@@ -336,6 +336,9 @@ pub struct Trade {
 pub struct Hero {
     pub role: String,
     pub hired_at: String,
+    /// What a hire costs, where it isn't what most heroes cost.
+    #[serde(default = "hire_cost")]
+    pub cost: Cost,
     pub per_level: Growth,
     #[serde(default)]
     pub flags: Vec<Flag>,
@@ -357,6 +360,16 @@ pub struct Growth {
 pub struct Cost {
     pub grub: u16,
     pub marrow: u16,
+}
+
+/// What a hero costs to hire unless its roster says otherwise
+/// (docs/17-unit-rosters.md, Heroes). The Guide has the same
+/// (`gc_game::guide_data`).
+fn hire_cost() -> Cost {
+    Cost {
+        grub: 200,
+        marrow: 50,
+    }
 }
 
 #[derive(Deserialize)]

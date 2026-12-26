@@ -49,7 +49,7 @@ Summoned units use no supply.
 Since 2026-12-25 (approved by Mario) numbers follow five plain rules, not win rates:
 
 1. **You get what you pay for.** Equal money makes an even fight. One Marrow counts as two Grub.
-2. **Same job, same price, in every faction.** Swarms are the one exception: cheaper and weaker.
+2. **Same job, same price, in every faction.** The exceptions: swarms are cheaper and weaker, and the Clans' two best fighting heroes cost more, because each beats equal money of foot.
 3. **Every fighter has something it beats**, by 50% more damage ([05 · Combat](05-combat.md#counters-soft-rock-paper-scissors)).
 4. **Siege weapons are for walls and buildings**: hard to kill and poor against troops.
 5. **No hidden prices.** Field Battles use Conquest's prices.
@@ -77,7 +77,7 @@ Between Veterans no pairing is worse than 71 to 29. Between Generals the Clans l
 
 ## Shared rules
 
-- **Heroes** never rout. They cost 200 Grub and 50 Marrow, take 40 s to hire at the faction's hero building, and use 5 supply. Each has two abilities (since H2, 2026-11-22; the others were dropped, [44 · Hero abilities](44-hero-abilities.md)): a basic one with three ranks (written 1/2/3 below; ranks at levels 1, 4 and 7) and an ultimate from level 6. Hero stats grow every level by the amounts listed.
+- **Heroes** never rout. They cost 200 Grub and 50 Marrow (the Daimyo and The Ronin 300 and 75, since 2026-12-26), take 40 s to hire at the faction's hero building, and use 5 supply. Each has two abilities (since H2, 2026-11-22; the others were dropped, [44 · Hero abilities](44-hero-abilities.md)): a basic one with three ranks (written 1/2/3 below; ranks at levels 1, 4 and 7) and an ultimate from level 6. Hero stats grow every level by the amounts listed.
 - **Hero leadership** (decided 2026-11-22, [43 · Heroes](43-heroes.md)): a hero leads its player's regiments within 16 tiles as the Field Battle general does (1 morale a second, breaking point 5 lower, undead strike 10% harder); its fall costs those within 16 tiles 10 morale.
 - **Field Battle prices** (2026-11-29, #452): a hero's price at level 1 in a Field Battle army is 600 points, except the Usurer and the Ronin (900) and the Queen-in-Waiting and the Refractor (450). Each level adds 15% of the level-1 price. The numbers are in [43 · Heroes](43-heroes.md#field-battle-balance-with-heroes).
 - **Workers** and Support units are not counted as regiments for the "6 to 8 regiment types" rule in 03.
@@ -686,4 +686,4 @@ The in-game Guide ([08 · UI/UX](08-ui-ux.md#guide)) shows the numbers of this f
 - **Built or planned.** A unit or hero ability the simulation does carries `built: Some(Rule)` in its roster; the Guide tags the rest "Planned" and the Unit viewer says "Planned, not in the game yet". A partly built one is marked built and its `effect` says what is planned. A `guide_data` test fails a built ability with no rule behind it, and one fails a hero summary that names an ability its hero lacks. The baked data does not carry the mark, so the data hash is unchanged.
 - **How it fights.** A regiment's card sums up its own numbers (reach, range, charge, buildings), then "Strong against" and "Weak against", worked out from the simulation's own rule.
 - **Rules, checked by `guide_data` tests.** Every building, unit and hero in the rosters has exactly one entry, and every entry names something in the roster. Summaries are at most 350 characters, taglines at most 80, text is printable ASCII (the font draws nothing else) with no stray spaces. Every tier upgrade has a note, and no note names something that does not exist. Adding a roster entry without prose fails `cargo test -p gc_game guide_data`.
-- **Hero hire cost.** Rosters have no field for it (the baker gives every hero the same price), so the Guide prints that price (200 Grub and 50 Marrow, 40 s, 5 supply) and the level, leadership and revive rules from [43 · Heroes](43-heroes.md). The abilities listed above have worked since H2 (2026-11-28).
+- **Hero hire cost.** A hero's `cost` in its roster; without one it is 200 Grub and 50 Marrow (`hire_cost` in the baker and the Guide). The Guide prints it with the time and supply (40 s, 5) and the level, leadership and revive rules from [43 · Heroes](43-heroes.md). The abilities listed above have worked since H2 (2026-11-28).

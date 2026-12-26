@@ -30,7 +30,7 @@ All four factions share:
 - One **faction meter** shown next to the resources. It is the only extra thing on the HUD.
 - Six to eight regiment types plus workers, siege and one tier-3 monster.
 
-*Built (2026-11-22 and 2026-11-29, [43](43-heroes.md)): heroes are in Conquest, hired at each faction's hero building for 200 Grub and 50 Marrow, and in Field Battles, bought at a level. Each hero has two abilities ([44](44-hero-abilities.md)).*
+*Built (2026-11-22 and 2026-11-29, [43](43-heroes.md)): heroes are in Conquest, hired at each faction's hero building for 200 Grub and 50 Marrow (two of the Clans' for 300 and 75), and in Field Battles, bought at a level. Each hero has two abilities ([44](44-hero-abilities.md)).*
 
 What differs is *how you get Grub*, *what the meter does*, and *the signature rule* each faction bends.
 

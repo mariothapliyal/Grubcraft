@@ -351,9 +351,8 @@ fn power_record(
     })
 }
 
-/// What a hire costs, how long it takes and the supply a hero takes
+/// How long a hire takes and the supply a hero takes
 /// (docs/17-unit-rosters.md, Heroes): the same for every hero.
-pub(crate) const HERO_COST: (u16, u16) = (200, 50);
 const HERO_HIRE_SECONDS: f64 = 40.0;
 const HERO_SUPPLY: u8 = 5;
 
@@ -375,7 +374,7 @@ fn hero_record(
     let trained_at = *building_at
         .get(h.hired_at.as_str())
         .ok_or_else(|| bad(format!("hired at unknown building {}", h.hired_at)))?;
-    let (grub, marrow) = HERO_COST;
+    let rosters::Cost { grub, marrow } = h.cost;
     let stats = unit_record(file, &h.stats, grub + 2 * marrow)?;
     Ok(ConquestUnitRecord {
         stats,
