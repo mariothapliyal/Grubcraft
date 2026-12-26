@@ -479,7 +479,7 @@ mod tests {
         let old = dir.join("wild.old");
         std::fs::rename(&path, &old).unwrap();
         std::fs::remove_file(&old).unwrap();
-        let first = open.part(&file, &[0..9]).unwrap();
+        let first = open.part(&file, std::slice::from_ref(&(0..9))).unwrap();
         assert!(first.bytes()[..FRAME] == pack[..FRAME], "the first frame");
         assert!(open.whole(&file).unwrap().bytes() == pack, "all of it");
         assert_eq!(why(&file).as_deref(), Some("missing"));
