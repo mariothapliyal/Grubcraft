@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use gc_assets::model::LODS;
-use gc_render::{Budgeted, Cull, LookPreset, SoldierInstance, measure_budget};
+use gc_render::{Budgeted, Cull, LookPreset, SoldierInstance, budget_meter};
 use glam::{Vec2, Vec3};
 
 use super::*;
@@ -59,6 +59,7 @@ fn play(distance: f32) -> Run {
     camera.set_distance(distance);
     camera.aspect = 16.0 / 9.0;
     let sun = LookPreset::GoldenHour.look().sun_dir();
+    let budget_of = budget_meter(&models);
     let mut run = Run::default();
     let dt = 1.0 / 60.0;
     while world.tick_count() < FROM_TICK + TICKS {
@@ -84,7 +85,7 @@ fn play(distance: f32) -> Run {
         }
         drop(puppets.drain_impacts());
         drop(puppets.drain_lodged());
-        let budget = measure_budget(&models, &art.batches);
+        let budget = budget_of(&art.batches);
         if budget.asked > run.budget.asked {
             run.budget = budget;
         }
