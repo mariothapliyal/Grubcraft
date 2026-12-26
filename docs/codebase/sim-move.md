@@ -21,10 +21,14 @@ near a fight by `bodies.rs`. A regiment is a rectangle: centre, facing, files wi
 
 | File | What it is for |
 |---|---|
-| `nav.rs` | The walking grid (`Grid`), searches (`Search`), routes per regiment (`Nav`), smoothing |
-| `nav_cells.rs` | `Cells<T>`: a grid layer in runs of 4,096 cells shared by `Arc` until written |
-| `nav_reblock.rs` | Changing the grid in a match: buildings, gates, floods, bridges, frost, burnt woods |
-| `nav_sector.rs` | The costs between a sector's portals (`SectorSearch`), which the links are made of: straight off over plain ground, else a search with a ring of buckets |
+| `nav.rs` | Routes per regiment (`Nav`): asking, queueing, lending, following, and what ground costs (`price`) |
+| `nav/grid.rs` | The walking grid (`Grid`): costs, clearance, sight lines, portals |
+| `nav/search.rs` | Searches over the portals and inside a sector (`Search`), and `find`, a whole route |
+| `nav/smoothing.rs` | Pulling a route tight: `tighten`, `smooth` |
+| `nav/room.rs` | How much room there is at a point, and where a block fits (`Nav::fits`, `Nav::settle`) |
+| `nav/cells.rs` | `Cells<T>`: a grid layer in runs of 4,096 cells shared by `Arc` until written |
+| `nav/reblock.rs` | Changing the grid in a match: buildings, gates, floods, bridges, frost, burnt woods; the areas are in `reblock/areas.rs`, the portals and links in `reblock/links.rs` |
+| `nav/sector.rs` | The costs between a sector's portals (`SectorSearch`), which the links are made of: straight off over plain ground, else a search with a ring of buckets |
 | `gates.rs` | Gate settings, and opening and shutting doors each tick |
 | `brigades.rs` | Regiments ordered together marching as one body along one track (`brigades/track.rs`), packed (`pack.rs`) and kept at their places (`steer.rs`) |
 | `formation.rs` | Block sizes, soldier slots, plain group moves (`group_move`) |
@@ -106,7 +110,7 @@ queued), `Failed`.
 - Berth (`Regiments::berth`): half the longer side of the block and a cell more, 1 to 16 cells. A
   preference, not a limit.
 
-## Changing the grid (`nav_reblock.rs`)
+## Changing the grid (`nav/reblock.rs`)
 
 Entry points: `set_built_all`, `set_flooded_all`, `set_exposed_all`, `set_bridged_all`,
 `set_frozen`, `set_going`, `set_door`. All go through `on_every_grid`, which repeats the change on
@@ -219,7 +223,7 @@ player has used all of them a Shift order is refused and an attack-move marches 
 |---|---|
 | What ground costs a route | `price` and `going_of` in `nav.rs`; pace itself in `terrain.rs` (keep them in step) |
 | How far routes keep from walls | `Regiments::berth_of`, `WALL_COST` |
-| Something new that blocks the way | a `Change` in `nav_reblock.rs`, a layer in `layers!`, `cell_cost` |
+| Something new that blocks the way | a `Change` in `nav/reblock.rs`, a layer in `layers!`, `cell_cost` |
 | When a gate opens | `work_gates`, `GATE_REACH`, `GATE_HOLD` |
 | How blocks turn, wait or slow | `step_movement` |
 | How friends give room | `keep_apart`, `make_way`, `make_room`, `own_place` in `combat/crowd.rs` |
@@ -239,7 +243,6 @@ player has used all of them a Shift order is refused and an attack-move marches 
   sees too.
 - `Brigades` writes `regs.target` every tick. Code that compares targets between ticks to detect a
   new order will be wrong for members.
-- `GREED` is 4 and used as `* GREED / 4`: plain A* today.
 - Clearing or burning woods goes through `World::change_ground`, never straight to `Nav`.
 
 ## Which tests guard what
@@ -247,7 +250,7 @@ player has used all of them a Shift order is refused and an attack-move marches 
 | Test | Guards |
 |---|---|
 | `tests/pathfinding.rs` | routes round walls, long routes without stopping, many orders spread over ticks, narrowing through gaps |
-| `nav_reblock.rs` unit tests | a changed grid equals a fresh one: buildings, doors, frost, burnt woods, areas |
+| `nav/reblock/tests.rs` | a changed grid equals a fresh one: buildings, doors, frost, burnt woods, areas |
 | `tests/gates.rs`, `tests/gatehouses.rs`, `tests/drawn_lines.rs` | who may pass a gate, when it shuts, armies over drawn bridges and through curved walls |
 | `tests/brigades.rs` | arriving together, keeping shape, filing through a gap, attack-moves halting for a fight |
 | `tests/crowding.rs`, `tests/make_way.rs` | queueing, passing, stepping aside and back, own places |

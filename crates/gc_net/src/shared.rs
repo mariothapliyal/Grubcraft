@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use gc_platform::awake::Awake;
 use gc_sim::{PlayerCommand, PlayerId};
 use gc_ui::lobby::{
     DiscoveredGame, LobbySettings, LobbyState, MatchStart, NetError, NetEvent, Network, Profile,
@@ -50,6 +51,9 @@ pub struct Shared {
     lobby: Option<LobbyState>,
     invite: Option<(String, String)>,
     games: Vec<DiscoveredGame>,
+    /// Held in a lobby and a match: the others soon give up on a machine that
+    /// answers late, whether its window is seen or not.
+    awake: Option<Awake>,
 }
 
 fn lock(held: &Mutex<Held>) -> MutexGuard<'_, Held> {
@@ -87,6 +91,7 @@ impl Shared {
             lobby: None,
             invite: None,
             games: Vec::new(),
+            awake: None,
         }
     }
 
@@ -107,6 +112,11 @@ impl Shared {
         }
         held.looked = Instant::now();
         drop(held);
+        if !playing && self.lobby.is_none() {
+            self.awake = None;
+        } else if self.awake.is_none() {
+            self.awake = Some(Awake::hold("a game over the network"));
+        }
         if playing {
             self.keep_going();
         }

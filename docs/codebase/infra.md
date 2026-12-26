@@ -164,6 +164,7 @@ recorder. `Running::install` puts it on screen between two frames.
 - `diag.rs`: rotating log, crash report with backtrace (the panic hook runs before the abort).
 - `memory.rs`: the footprint the OS reports. `tagged_alloc.rs`: every allocation is charged to a `Tag`; wrap work in
   `scope`, and use `thread.rs` to spawn workers or their memory is charged to `other`.
+- `awake.rs`: a Mac slows a game that is not seen; `gc_net`'s `Shared` holds an `Awake` in a lobby and a match so that it doesn't.
 - `fsutil.rs`: `write_atomic` (rename, no fsync, safe in the frame loop) and `write_durable` (fsync, settings only).
 - `update.rs`: checks, downloads, verifies and installs a build. `gc_game/src/updater.rs` drives it from the menu on a worker.
 
@@ -229,7 +230,7 @@ All are used by CI, docs or the build. None is dead.
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | PR, and called by the next two | lint, tests, goldens, benchmarks, map check, stress, app builds, smoke runs; the Mac jobs only when called, not on a PR; on a PR the Windows smoke runs only when it touches drawing; Mac tests not for a release |
+| `ci.yml` | PR, and called by the next two | lint, tests, goldens, benchmarks, map check, stress, app builds, smoke runs; the Mac jobs only when called, not on a PR; on a PR the Windows smoke runs only when it touches drawing, the Windows Vulkan run never, and the Windows debug tests only when it changes something of Windows' own (the `scope` job); Mac tests not for a release |
 | `latest.yml` | push to main | the whole of `ci.yml`, then replaces the `latest` release |
 | `release.yml` | `v*` tag | builds the zips and publishes; tests only what the commit hasn't passed, never the Mac ones |
 | `batch.yml` | every six hours if main moved | balance runs, full map sweeps, real-match screenshots |
