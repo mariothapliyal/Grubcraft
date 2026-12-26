@@ -17,8 +17,8 @@ const SLACK: f32 = 8.0;
 
 type Triangle = [[i16; 3]; 3];
 
-/// By model: the surface of its coarsest true mesh, for the still ones that
-/// stand up.
+/// By model: the surface of its coarsest mesh, for the still ones that stand
+/// up.
 #[derive(Default)]
 pub struct Skins(Vec<Skin>);
 
@@ -89,18 +89,11 @@ impl Skins {
             if !r.is_still() || top(m) < LEAST_TOP {
                 return Skin::default();
             }
-            let vertices = &models.vertices[r.first_vertex as usize..][..r.vertex_count as usize];
-            // The farthest levels may be pictures of the model on crossed
-            // cards, which have no walls.
-            let mesh = (0..LODS)
-                .rev()
-                .map(|lod| {
-                    let [first, count] = r.lods[lod];
-                    &models.indices[first as usize..][..count as usize]
-                })
-                .find(|mesh| mesh.iter().all(|&i| !vertices[usize::from(i)].is_coarse()));
+            let vertices = models.vertices_of(m);
+            let [first, count] = r.lods[LODS - 1];
+            let mesh = &models.indices[first as usize..][..count as usize];
             Skin::new(
-                (mesh.unwrap_or_default().chunks_exact(3))
+                (mesh.chunks_exact(3))
                     .map(|t| [0, 1, 2].map(|k| vertices[usize::from(t[k])].pos))
                     .collect(),
             )

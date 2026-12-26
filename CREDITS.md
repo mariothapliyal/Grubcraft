@@ -4,7 +4,7 @@ Grubcraft uses free third-party art and audio. The in-game credits screen (`C` i
 
 ## In the game now
 
-The soldier and unit models in the game's art files (see `assets-src/models.ron`). The game's credits screen (`C`) lists this file.
+The soldier and unit models in the game's art files (see `assets-src/revamp-packs/`). The game's credits screen (`C`) lists this file.
 
 | Model | Author | Licence | Dresses |
 |---|---|---|---|

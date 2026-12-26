@@ -217,6 +217,9 @@ fn finer() -> f32 {
 // How much of the sky the trees, rocks and buildings near the camera leave
 // open, 2 texels a tile, 1 for all of it (contact.rs).
 @group(0) @binding(23) var contact_field: texture_2d<f32>;
+// The corners of `read_noise`.
+@group(0) @binding(29) var corners: texture_2d<f32>;
+@group(0) @binding(30) var corners_sampler: sampler;
 
 //#if high
 // The ground's memory of fights (trample.rs): r how deep the earth is trodden
@@ -479,11 +482,11 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let here = here_at(xz);
     var seen = here.seen;
     if (here.calm & CALM_FOG) == 0u {
-        var warp = 0.7 * (vec2<f32>(vnoise(xz * 0.35 + drift), vnoise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
+        var warp = 0.7 * (vec2<f32>(read_noise(xz * 0.35 + drift), read_noise(xz * 0.35 + vec2<f32>(19.0, 7.0) - drift)) - 0.5);
         if REAL {
             // Its fog map is spread softer, so the edge can wander further:
             // long tongues of mist in place of a circle's rim.
-            warp += 3.2 * (vec2<f32>(vnoise(xz * 0.13 - drift), vnoise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
+            warp += 3.2 * (vec2<f32>(read_noise(xz * 0.13 - drift), read_noise(xz * 0.13 + vec2<f32>(5.0, 31.0) + drift)) - 0.5);
         }
         seen = seen_at(xz + warp);
     }
@@ -491,7 +494,7 @@ fn veil_alive(c: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let shroud = 1.0 - smoothstep(0.85, 1.0, seen);
     var breath = 0.0;
     if shroud > 0.0 {
-        breath = (vnoise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
+        breath = (read_noise(xz * 0.11 + drift * 2.0) - 0.5) * 0.2 * shroud;
     }
     // (Real shade is deep already: a shroud as dark over it would be black.)
     let least = select(0.1, 0.3, REAL);
@@ -529,6 +532,26 @@ fn vnoise(p: vec2<f32>) -> f32 {
     let r = x.xyxy + s;
     let h = fract((r + (y.xxyy + s)) * r);
     return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y);
+}
+
+// `vnoise` with its corners read from a table (`corners`, made once by
+// `fs_corners`: noise.rs) and not worked out, which is most of what it costs.
+// The table covers the widest map and the land drawn past it for noise up to
+// 3 times as fine as a tile, and repeats without a seam past that: finer noise
+// and noise turned about keep to `vnoise`. (No test for the table's edge here:
+// with one, a Mac gains nothing.)
+fn read_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let h = textureGather(0, corners, corners_sampler, (i + CORNERS_BEFORE + 1.0) / CORNERS);
+    return mix(mix(h.w, h.z, u.x), mix(h.x, h.y, u.x), u.y);
+}
+
+@fragment
+fn fs_corners(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    // On a whole place `vnoise` is that corner's own value.
+    return vec4<f32>(vnoise(floor(at.xy) - CORNERS_BEFORE));
 }
 
 fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -723,7 +746,7 @@ fn clouds(xz: vec2<f32>) -> f32 {
         return 1.0;
     }
     let p = xz * 0.018 + vec2<f32>(0.9, 0.35) * g.misc.y * 0.02;
-    let n = vnoise(p) * 0.6 + vnoise(p * 2.3 + vec2<f32>(5.0, 1.0)) * 0.3 + vnoise(p * 5.1) * 0.1;
+    let n = read_noise(p) * 0.6 + read_noise(p * 2.3 + vec2<f32>(5.0, 1.0)) * 0.3 + read_noise(p * 5.1) * 0.1;
     return 1.0 - g.ground_ambient.a * smoothstep(0.45, 0.68, n);
 }
 
@@ -928,8 +951,8 @@ fn look_aside(xz: vec2<f32>) -> vec2<f32> {
     if is_calm(xz, CALM_LOOK) {
         return xz;
     }
-    return xz + (vec2<f32>(vnoise(xz * 0.3), vnoise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
-        + (vec2<f32>(vnoise(xz * 1.1), vnoise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
+    return xz + (vec2<f32>(read_noise(xz * 0.3), read_noise(xz * 0.3 + vec2<f32>(23.0, 5.0))) - 0.5) * 2.6
+        + (vec2<f32>(read_noise(xz * 1.1), read_noise(xz * 1.1 + vec2<f32>(7.0, 31.0))) - 0.5) * 0.8;
 }
 // How much snow lies where a look byte is (0 bare to 1 a blanket): the
 // weather's, and on the Highland's high ground what it keeps whatever the
@@ -1157,6 +1180,11 @@ fn gloss_of(albedo: vec3<f32>, n: vec3<f32>, world: vec3<f32>, rough: f32, metal
 // Value noise stretched to use its whole range.
 fn nz(p: vec2<f32>) -> f32 {
     return clamp((vnoise(p) - 0.5) * 1.7 + 0.5, 0.0, 1.0);
+}
+
+// The same of `read_noise`.
+fn read_nz(p: vec2<f32>) -> f32 {
+    return clamp((read_noise(p) - 0.5) * 1.7 + 0.5, 0.0, 1.0);
 }
 
 fn fbm(p: vec2<f32>) -> f32 {
@@ -1420,7 +1448,7 @@ fn ground_sample(layer: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, mean: 
 // How much of the turned lookup `ground_layer` uses at world position `p`
 // (x, z): a slow noise, exactly 0 or 1 over much of the ground.
 fn ground_blend(p: vec2<f32>) -> f32 {
-    return smoothstep(0.3, 0.7, vnoise(p * 0.045 + vec2<f32>(5.0, 17.0)));
+    return smoothstep(0.3, 0.7, read_noise(p * 0.045 + vec2<f32>(5.0, 17.0)));
 }
 
 // The second lookup is turned about 52 degrees and stretched 2.7 times.
@@ -2119,9 +2147,9 @@ fn ecology_grass(grass: vec3<f32>, eco: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let canopy = eco.z;
     var c = grass;
     // Variation over tens of tiles, the lookup warped so it has no grain.
-    let warp = vec2<f32>(vnoise(xz * 0.021 + vec2<f32>(3.0, 9.0)), vnoise(xz * 0.021 + vec2<f32>(11.0, 2.0))) - 0.5;
-    let macro_a = smoothstep(0.25, 0.75, vnoise(xz * 0.014 + warp * 5.0));
-    let macro_b = vnoise(xz * 0.045 + warp * 3.0 + vec2<f32>(40.0, 7.0));
+    let warp = vec2<f32>(read_noise(xz * 0.021 + vec2<f32>(3.0, 9.0)), read_noise(xz * 0.021 + vec2<f32>(11.0, 2.0))) - 0.5;
+    let macro_a = smoothstep(0.25, 0.75, read_noise(xz * 0.014 + warp * 5.0));
+    let macro_b = read_noise(xz * 0.045 + warp * 3.0 + vec2<f32>(40.0, 7.0));
     let hue = mix(vec3<f32>(1.11, 1.04, 0.76), vec3<f32>(0.87, 0.98, 1.13), macro_a);
     c = c * mix(vec3<f32>(1.0), hue * (0.84 + 0.3 * macro_b), ECO_MACRO);
     // Where the ground holds water the grass is deeper and bluer green.
@@ -2135,7 +2163,7 @@ fn ecology_grass(grass: vec3<f32>, eco: vec3<f32>, xz: vec2<f32>) -> vec3<f32> {
     let moss = smoothstep(0.42, 0.1, sun) * smoothstep(0.25, 0.6, moist);
     c = c * mix(vec3<f32>(1.0), vec3<f32>(0.8, 0.98, 0.9) * 0.88, moss * 0.7);
     // Under trees: dark, with the litter of leaves in it.
-    let litter = vec3<f32>(0.075, 0.055, 0.025) * (0.7 + 0.6 * vnoise(xz * 1.9));
+    let litter = vec3<f32>(0.075, 0.055, 0.025) * (0.7 + 0.6 * read_noise(xz * 1.9));
     c = mix(c, litter + c * 0.25, canopy * 0.6);
     return c;
 }
@@ -2195,7 +2223,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     // lands has a single clear texel, and nothing to look up.
     if textureDimensions(ground_tint).x > 1u {
         let tiles = f32(textureDimensions(heightmap).x - 1u) / g.map.x;
-        let wobble = vec2<f32>(vnoise(xz * 0.07), vnoise(xz * 0.07 + vec2<f32>(37.0, 11.0))) - 0.5;
+        let wobble = vec2<f32>(read_noise(xz * 0.07), read_noise(xz * 0.07 + vec2<f32>(37.0, 11.0))) - 0.5;
         let tint = textureSampleLevel(ground_tint, soft_sampler, (xz + wobble * 10.0) / tiles, 0.0);
         grass = mix(grass, srgb_to_linear(tint.rgb), tint.a);
     }
@@ -2217,7 +2245,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     let parched = g.haze.w;
     if parched > 0.0 {
         let shade_of = luma(grass) / 0.17;
-        let drift = smoothstep(0.2, 0.8, vnoise(xz * 0.11 + vec2<f32>(5.0, 17.0)));
+        let drift = smoothstep(0.2, 0.8, read_noise(xz * 0.11 + vec2<f32>(5.0, 17.0)));
         grass = mix(grass, STRAW * clamp(shade_of, 0.6, 1.3), parched * mix(0.4, 0.65, drift));
     }
     // Living ground (High and Ultra): the grass follows the water, the sun
@@ -2240,7 +2268,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     albedo = mix(albedo, dry, dry_in);
     albedo = mix(albedo, bone, smoothstep(0.62, 0.78, h));
     // Large-scale painterly variation so flat areas aren't flat colour.
-    let v = vnoise(xz * 0.08) * 0.16 + vnoise(xz * 0.5) * 0.08;
+    let v = read_noise(xz * 0.08) * 0.16 + read_noise(xz * 0.5) * 0.08;
     albedo = albedo * (0.88 + v);
     if g.quality.x > 0.5 {
         albedo = ecology_soil(albedo, soil, eco.rgb);
@@ -2263,7 +2291,7 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     let fringe = smoothstep(0.1, 0.18, slope + jitter) * (1.0 - rock);
     // (What has no weight is not worked out, here and below.)
     if fringe > 0.0 {
-        albedo = mix(albedo, soil * (0.75 + 0.5 * vnoise(xz * 2.3)), fringe * 0.7);
+        albedo = mix(albedo, soil * (0.75 + 0.5 * read_noise(xz * 2.3)), fringe * 0.7);
     }
 
     // How much of the pixel is open grass (the meadow's wind shows on it).
@@ -2323,8 +2351,8 @@ fn ground_material(world: vec3<f32>, dpx: vec3<f32>, dpy: vec3<f32>, h0: f32) ->
     if REAL && !is_calm(xz, CALM_MARKS) {
         // A mark is kept by the tile: looked up a little aside, by noise, its
         // edge wanders instead of running straight from tile to tile.
-        let aside = vec2<f32>(vnoise(xz * 0.9), vnoise(xz * 0.9 + vec2<f32>(19.0, 7.0))) - 0.5;
-        let small = vec2<f32>(vnoise(xz * 2.9 + vec2<f32>(5.0, 31.0)), vnoise(xz * 2.9)) - 0.5;
+        let aside = vec2<f32>(read_noise(xz * 0.9), read_noise(xz * 0.9 + vec2<f32>(19.0, 7.0))) - 0.5;
+        let small = vec2<f32>(read_noise(xz * 2.9 + vec2<f32>(5.0, 31.0)), read_noise(xz * 2.9)) - 0.5;
         scar_uv = (xz + aside * 1.5 + small * 0.6) / f32(textureDimensions(scar_map).x);
     }
     let scar = textureSampleLevel(scar_map, soft_sampler, scar_uv, 0.0);
@@ -3581,11 +3609,6 @@ struct SoldierOut {
     @location(1) @interpolate(perspective, centroid) normal: vec3<f32>,
     @location(2) @interpolate(perspective, centroid) color: vec3<f32>,
     @location(3) @interpolate(perspective, centroid) highlight: f32,
-    // A far mesh's vertex: roughness, metal, occlusion and 1; else zeros.
-    @location(4) @interpolate(perspective, centroid) surface: vec4<f32>,
-    @location(5) @interpolate(perspective, centroid) glow: vec3<f32>,
-    // Its albedo, linear, and how much of it is the team's.
-    @location(6) @interpolate(perspective, centroid) albedo: vec4<f32>,
 };
 
 struct TexturedOut {
@@ -4476,40 +4499,16 @@ fn paint_of(highlight: f32, team_color: vec4<f32>) -> vec4<f32> {
     return vec4<f32>(team_color.rgb, select(team_color.a, 128.0 / 255.0, is_beacon(highlight)));
 }
 
-// A beacon's light on a vertex painted in vertex colours.
-fn light_beacon(
-    out: ptr<function, SoldierOut>,
-    team_material: vec2<u32>,
-    highlight: f32,
-    team_color: vec4<f32>,
-) {
-    if is_beacon(highlight) {
-        let team = f32(team_material.x) / 255.0;
-        (*out).glow += beacon_light(srgb_to_linear(team_color.rgb), team_color.a) * team;
-        (*out).highlight = 0.0;
-    }
-}
-
 @vertex
 fn vs_soldier(v: SoldierIn) -> SoldierOut {
     let paint = paint_of(v.flags.y, v.team_color);
-    var out = painted(skinned(v), v.team_material, v.vcolor, v.flags, paint);
-    if v.detail_classes.y == COARSE_MARK {
-        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, paint);
-    }
-    light_beacon(&out, v.team_material, v.flags.y, v.team_color);
-    return out;
+    return painted(skinned(v), v.team_material, v.vcolor, v.flags, paint);
 }
 
 @vertex
 fn vs_still(v: StillIn) -> SoldierOut {
     let paint = paint_of(v.flags.y, v.team_color);
-    var out = painted(still_posed(v), v.team_material, v.vcolor, v.flags, paint);
-    if v.detail_classes.y == COARSE_MARK {
-        far_paint(&out, v.team_material, v.tangent_w, v.vcolor, v.vuv, paint);
-    }
-    light_beacon(&out, v.team_material, v.flags.y, v.team_color);
-    return out;
+    return painted(still_posed(v), v.team_material, v.vcolor, v.flags, paint);
 }
 
 // A posed vertex of a model painted in vertex colours, as the fragment
@@ -4529,51 +4528,12 @@ fn painted(p: Posed, team_material: vec2<u32>, vcolor: vec4<f32>, flags: vec4<f3
         tinted * tone_mul(tone / 3.0),
         team,
     );
-    out.highlight = flags.y;
+    // (A beacon's is how brightly it burns, not a glow.)
+    out.highlight = select(flags.y, 0.0, is_beacon(flags.y));
     if out.highlight >= GHOST_FROM {
         out.color = team_color.rgb;
     }
     return out;
-}
-
-// The detail classes byte of a far mesh's vertex (`COARSE_MARK` in
-// gc_assets/src/model.rs).
-const COARSE_MARK = 255u;
-
-// A far mesh's vertex, coloured as `fs_soldier_textured` colours the surface
-// it was averaged from: `vcolor` is the albedo outside the team parts and, in
-// alpha, the team parts' grey; `vuv` roughness with metal, and the emitted
-// light in 5, 6 and 5 bits (`COARSE_MARK` in gc_assets).
-fn far_paint(
-    out: ptr<function, SoldierOut>,
-    team_material: vec2<u32>,
-    tangent_w: vec2<f32>,
-    vcolor: vec4<f32>,
-    vuv: vec2<f32>,
-    team_color: vec4<f32>,
-) {
-    let team = f32(team_material.x) / 255.0;
-    let tone = tone_of(team_color.a);
-    let own = srgb_to_linear(vcolor.rgb) * tone_mul(tone);
-    let tinted = srgb_to_linear(team_color.rgb) * min(vcolor.a * 1.25, 1.2) * tone_mul(tone / 3.0);
-    let a = u32(round(vuv.x * 65535.0));
-    let e = u32(round(vuv.y * 65535.0));
-    var cloth = own;
-    // Men have a tone each; a building has none.
-    if REAL {
-        let metal = f32(u32(round(vuv.x * 65535.0)) >> 8u) / 255.0;
-        if is_engine(tone) {
-            cloth = engine_paint(own, srgb_to_linear(team_color.rgb));
-        } else if abs(tone) > 0.004 {
-            cloth = side_cloth(own, srgb_to_linear(team_color.rgb), metal, 0.0);
-        } else {
-            cloth = weathered(own, metal);
-        }
-    }
-    (*out).albedo = vec4<f32>(mix(cloth, tinted, team), team);
-    (*out).surface = vec4<f32>(f32(a & 255u) / 255.0, f32(a >> 8u) / 255.0, tangent_w.y, 1.0);
-    let glow = vec3<f32>(f32(e >> 11u) / 31.0, f32((e >> 5u) & 63u) / 63.0, f32(e & 31u) / 31.0);
-    (*out).glow = srgb_to_linear(glow);
 }
 
 // Position only, for the shadow map.
@@ -4589,54 +4549,12 @@ fn vs_soldier_depth(
 fn fs_soldier(in: SoldierOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     // Thin double-sided parts (cloaks, blades) light from whichever side shows.
     let n = select(-in.normal, in.normal, front);
-    let unit = n / max(length(n), 1e-6);
-//#if high
-    // Derivatives here, in uniform control flow.
-    let kernel = normal_kernel(dpdx(unit), dpdy(unit));
-//#endif
-    if in.surface.w > 0.5 && in.highlight < GHOST_FROM {
-        // The two sides of a far mesh's thin sheet share their vertices, and so
-        // one normal, which on one side points away from the eye.
-        let away = dot(unit, normalize(g.camera_pos.xyz - in.world)) < FAR_AWAY;
-//#if high
-        return far_lit(in, select(unit, -unit, away), kernel);
-//#else
-        return far_lit(in, select(unit, -unit, away));
-//#endif
-    }
     let dry = srgb_to_linear(in.color);
     // Only falling snow settles on soldiers: they don't stand still long
     // enough on the Highland's peaks to gather what lies there.
     let albedo = mix(dry * (1.0 - WET_DARK * drench(n)), SNOW_ALBEDO, snow_lying(0u) * smoothstep(0.45, 0.9, n.y) * SNOW_ON_MODELS);
     let c = shade(albedo, n, in.world) + albedo * rim(n, in.world);
     // The selection glows as brightly in rain as in the dry.
-    return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
-}
-
-// The cosine to the eye below which a far mesh's normal is the other side's.
-// One bent a little past the outline of a round part stays as it is.
-const FAR_AWAY: f32 = -0.25;
-
-// A far mesh's pixel, lit and weathered as `fs_soldier_textured` does.
-//#if high
-fn far_lit(in: SoldierOut, n: vec3<f32>, kernel: f32) -> vec4<f32> {
-//#else
-fn far_lit(in: SoldierOut, n: vec3<f32>) -> vec4<f32> {
-//#endif
-    let dry = in.albedo.rgb;
-    let team = in.albedo.a;
-    let metal = in.surface.y;
-    let soaked = soak_model(dry, in.surface.x, drench(n) * (1.0 - metal), team);
-    var albedo = soaked.rgb;
-    var rough = soaked.a;
-    let dust = dusting(n, in.world.xz) * SNOW_ON_MODELS * (1.0 - metal) * (1.0 - 0.75 * team);
-    albedo = mix(albedo, SNOW_ALBEDO, dust);
-    rough = mix(rough, 0.9, dust);
-//#if high
-    let c = shade_material(albedo, n, in.world, rough, metal, in.surface.z, in.glow, kernel) + albedo * rim(n, in.world);
-//#else
-    let c = shade_material(albedo, n, in.world, rough, metal, in.surface.z, in.glow) + albedo * rim(n, in.world);
-//#endif
     return vec4<f32>(c + dry * in.highlight * HIGHLIGHT, 1.0);
 }
 

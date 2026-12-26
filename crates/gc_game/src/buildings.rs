@@ -833,7 +833,7 @@ fn stages_of(
 fn hurt_looks(models: &Models<'_>, name: &str) -> [Option<usize>; HURT_LOOKS.len()] {
     let maps = |m: usize| {
         let r = &models.models[m];
-        (models.close_vertices(m))
+        (models.vertices_of(m).iter())
             .find(|v| v.material != 0)
             .map(|v| r.painted_with(v))
     };

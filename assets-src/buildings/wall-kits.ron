@@ -1,5 +1,6 @@
-// The wall KITS, baked into assets/buildings/wall-kits.pak by tools/gc_artbake
-// (`cargo run -p gc_artbake --release -- --config assets-src/buildings/wall-kits.ron --out assets/buildings/wall-kits.pak`).
+// The wall KITS
+// (The first set of these models: newer ones, from assets-src/revamp-packs, replaced them in December 2026, docs/52.
+// The file stays for the names, sizes and budgets the checks read.)
 // Separate pieces a seeded generator lays along each drawn, curved wall tile (docs/29 "Dynamic bridges in brief",
 // curved walls; docs/26): names starting "Palisade Kit " (Ember) and "Bone Fence Kit " (Carrion Concord). They
 // dress no building (the test `building_models_dress_buildings` allows both prefixes). Names fit the 24-byte field.

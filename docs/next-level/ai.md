@@ -256,6 +256,8 @@ None of these findings changes simulation behaviour. Replays record commands, so
 - Verify: the report appears in `balance-report`; break something on purpose once.
 
 ### AI-20 · Split `marshal.rs` (2,889 lines) and `steward.rs` (1,971)
+*Done, December 2026, as moves only. `decide` is still one function, and `engineer.rs` was left whole.*
+
 - Kind: cleanup
 - Payoff: medium. AI-1, AI-4 and AI-16 all land in `decide`, which is about 415 lines in one function.
 - Effort: M, Risk: low if only moved. Do it before AI-1 and AI-4.

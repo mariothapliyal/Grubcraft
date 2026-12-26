@@ -15,7 +15,7 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
 | `gc_map` | 16,205 | Every map: shipped RON, recipes, Classic Wilds, grown "Living Land", Siege stories | `gc_sim`, `gc_fixed` |
 | `gc_platform` | 1,823 | Log file, crash reports, memory numbers, tagged allocator, clipboard, atomic files, the updater | small OS crates, `sha2` |
 | `gc_assets` | 3,339 | The GRUBPAK container and typed tables read in place | `bytemuck`, `xxhash-rust` |
-| `gc_art` | 160 | The art and sound built into the executable, put there by the assembler | nothing (its build script: `gc_assets`) |
+| `gc_art` | 160 | The art and sound built into the executable, put there by the assembler | `gc_assets` |
 | `tools/*` | 18,900 | Art, data and sound bakers, map checker, benchmark | the crates above |
 
 ## gc_net
@@ -190,7 +190,7 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 |---|---|---|
 | `assets/terrain-ultra.pak` | 36.4 | `gc_artbake` |
 | `assets/scenery-ultra.pak` | 19.6 | `gc_artbake` |
-| `assets/detail-ultra.pak`, `detail.pak` | 14.1, 2.6 | `gc_artbake` |
+| `assets/detail-ultra.pak`, `detail.pak` | 10.5, 2.6 | `gc_artbake` |
 | `assets/scenery.pak` | 1.2 | `gc_scenebake` |
 | `assets/audio/sounds.gcsnd` | 3.3 | `gc_sfx` |
 | `assets/portraits.png` (with `.txt`, the name of each cell) | 1.8 | an earlier baker, from the older models |
@@ -222,14 +222,14 @@ All are used by CI, docs or the build. None is dead.
 
 ## Scripts and CI
 
-- `scripts/pre-pr-check.sh`: all the Linux checks a PR gets. `--quick` tests only changed crates.
+- `scripts/pre-pr-check.sh`: `--quick` is the check before a PR (tests only changed crates); without it, all the Linux checks a PR gets.
 - `scripts/bench-gate.py`: instruction counts against `baseline.json`, 5% allowed. `bench-retry.sh`: wall-clock budgets, best of three.
 - `scripts/rules-bump.py`: take the next `SIM_VERSION`, `FORMAT` or `PROTOCOL`. It edits those lines by exact pattern.
 - `scripts/bundle-macos.sh`, `bundle-windows.ps1`: the zips. `smoke-run.py`: runs the real game and reads its memory report.
 
 | Workflow | When | What |
 |---|---|---|
-| `ci.yml` | PR, and called by the next | lint, tests on three systems, goldens, benchmarks, map check, stress, app builds, smoke runs |
+| `ci.yml` | PR, and called by the next two | lint, tests, goldens, benchmarks, map check, stress, app builds, smoke runs; the Mac jobs only when called, not on a PR |
 | `latest.yml` | push to main | the whole of `ci.yml`, then replaces the `latest` release |
 | `release.yml` | `v*` tag | the same on a versioned release |
 | `batch.yml` | every six hours if main moved | balance runs, full map sweeps, real-match screenshots |

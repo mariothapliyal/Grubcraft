@@ -38,7 +38,7 @@ pub enum Gait {
 /// How hard a steered hero's blow is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
-    /// Quick: 0.8 s between blows.
+    /// Quick: 0.6 s between blows.
     Light,
     /// Held and released: 1.6 times the damage, 1.4 s between blows.
     Heavy,
@@ -78,7 +78,7 @@ pub const STAMINA_MAX: u16 = 100 * 100;
 pub const REGEN: u16 = 12 * 100 / SECOND as u16;
 /// Spent a tick sprinting (15 a second).
 pub const SPRINT_DRAIN: u16 = 15 * 100 / SECOND as u16;
-/// What a dodge costs (20).
+/// What a dodge costs (30).
 pub const DODGE_COST: u16 = 30 * 100;
 /// Stamina does not come back for this many ticks from the start of a dodge
 /// (Mario, 2026-11-29: dodge spam kept a hero alive almost for ever).

@@ -265,7 +265,7 @@ Three PRs (the sim work is bundled into one, by Mario's bundle rule).
 - **PR C, F4 "Voice and polish".** The wheel, E, the full overlay (box select, groups, alerts), the status strip, ranged-hero shots, per-hero pass (the Daimyo mounted, the Ronin's Dash, the Devourer's bulk), death and revive flow, audio, Guide, Quick Start, tooltips, `HELP_GROUPS`, the optional parry window and replay hero camera if cheap.
 - **F5:** a playtest thread plays it with all systems on and brings before and after clips of each feature (project rule), the perf-log entry, fixes.
 
-Each stage runs `scripts/pre-pr-check.sh` before every push, updates the guides in the same PR, and ends with a one-line status and the Mac build link at merge.
+Each stage runs `scripts/pre-pr-check.sh --quick` before every push, updates the guides in the same PR, and ends with a one-line status and the Mac build link at merge.
 
 ## 13. Decisions for Mario
 

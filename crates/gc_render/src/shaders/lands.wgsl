@@ -27,7 +27,7 @@ fn ld_plates(p: vec2<f32>) -> vec2<f32> {
 
 // Pale bone dust: grey and buff in drifts, never one clean sheet.
 fn ld_bone(xz: vec2<f32>) -> vec3<f32> {
-    let drift = smoothstep(0.3, 0.7, vnoise(xz * 0.21 + 40.0) * 0.6 + vnoise(xz * 0.83 + 7.0) * 0.4);
+    let drift = smoothstep(0.3, 0.7, read_noise(xz * 0.21 + 40.0) * 0.6 + read_noise(xz * 0.83 + 7.0) * 0.4);
     return mix(vec3<f32>(0.205, 0.172, 0.124), vec3<f32>(0.355, 0.322, 0.258), drift);
 }
 
@@ -39,8 +39,8 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
             // Cushions of dark wood and leaf, in flower on their crowns, with
             // the turf between them.
             let moor = smoothstep(0.38, 0.66, fbm(xz * 0.35 + vec2<f32>(4.0, 13.0)));
-            let cushion = smoothstep(0.30, 0.72, vnoise(xz * 1.35 + 3.0) * 0.6 + vnoise(xz * 3.7 + 11.0) * 0.4);
-            let flower = cushion * smoothstep(0.35, 0.65, vnoise(xz * 0.47 + 21.0));
+            let cushion = smoothstep(0.30, 0.72, read_noise(xz * 1.35 + 3.0) * 0.6 + vnoise(xz * 3.7 + 11.0) * 0.4);
+            let flower = cushion * smoothstep(0.35, 0.65, read_noise(xz * 0.47 + 21.0));
             var c = mix(vec3<f32>(0.026, 0.023, 0.013), vec3<f32>(0.062, 0.050, 0.030), cushion);
             c = mix(c, vec3<f32>(0.125, 0.058, 0.098), flower * 0.8);
             r.albedo = c * mix(1.0, 0.65 + 0.7 * nz(xz * 7.0), fine);
@@ -49,8 +49,8 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
         case GROUND_GRAVEL: {
             // Broken stone lying in spreads and runs, the ground showing
             // between them: never one pale sheet that ends at a line.
-            let lie = smoothstep(0.34, 0.62, vnoise(xz * 0.43 + 17.0) * 0.55 + vnoise(xz * 1.7 + 5.0) * 0.45);
-            let tone = vnoise(xz * 0.19 + 23.0);
+            let lie = smoothstep(0.34, 0.62, read_noise(xz * 0.43 + 17.0) * 0.55 + read_noise(xz * 1.7 + 5.0) * 0.45);
+            let tone = read_noise(xz * 0.19 + 23.0);
             var c = mix(vec3<f32>(0.094, 0.084, 0.070), vec3<f32>(0.186, 0.172, 0.150), tone);
             c = c * (0.62 + 0.76 * nz(xz * 3.1)) * mix(1.0, 0.6, step(0.68, nz(xz * 7.0)) * fine);
             r.albedo = c;
@@ -59,9 +59,9 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
         case GROUND_CRUST: {
             // Dried mud in plates, their edges lifted pale and the gaps
             // between dark, and dust lying over some of it.
-            let bent = xz + (vec2<f32>(vnoise(xz * 0.9), vnoise(xz * 0.9 + 31.0)) - 0.5) * 0.9;
+            let bent = xz + (vec2<f32>(read_noise(xz * 0.9), read_noise(xz * 0.9 + 31.0)) - 0.5) * 0.9;
             let big = ld_plates(bent * 0.62);
-            let dust = smoothstep(0.45, 0.7, vnoise(xz * 0.17 + 13.0) * 0.7 + vnoise(xz * 0.9 + 2.0) * 0.3);
+            let dust = smoothstep(0.45, 0.7, read_noise(xz * 0.17 + 13.0) * 0.7 + read_noise(xz * 0.9 + 2.0) * 0.3);
             var c = ld_bone(xz) * (0.72 + 0.4 * big.y);
             // (A gap is never thinner than a pixel, and fades instead.)
             let wide = max(0.05, px * 0.62);
@@ -77,9 +77,9 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
         }
         case GROUND_RIPPLE: {
             // Bone dust combed by the wind, in fields that come and go.
-            let bend = vnoise(xz * 0.31) * 3.6 + vnoise(xz * 0.93 + 5.0) * 1.1;
+            let bend = read_noise(xz * 0.31) * 3.6 + read_noise(xz * 0.93 + 5.0) * 1.1;
             let rip = 0.5 + 0.5 * sin(dot(xz, vec2<f32>(0.8, 0.6)) * 6.2 + bend * 2.4);
-            let combed = smoothstep(0.35, 0.65, vnoise(xz * 0.14 + 9.0)) * fine;
+            let combed = smoothstep(0.35, 0.65, read_noise(xz * 0.14 + 9.0)) * fine;
             r.albedo = ld_bone(xz) * mix(1.0, 0.76 + 0.4 * rip, combed);
             r.k = 0.86;
         }

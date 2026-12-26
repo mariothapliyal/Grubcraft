@@ -37,6 +37,7 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `covered.rs` | What the interface's opaque parts hide: the mask of the world pass, the composite's rectangles |
 | `kept_ground.rs` | The ground's material per pixel, kept while the camera is still |
 | `calm.rs` | Where fog, marks and habitat are the same for tiles around, so that the shaders leave the noise out |
+| `noise.rs` | The table `read_noise` reads the ground's noise from, drawn once at the start (4096 x 4096 half floats, 32 MB). For noise fixed to the ground, up to 3 times as fine as a tile; the rest calls `vnoise` |
 | `contact.rs` | 512 x 512 field of what stands near the ground, for soft darkening (High, Ultra) |
 | `trample.rs` | Lasting marks on the ground: a wrap-around 128-tile map, stamps, slow fading, a CPU ledger |
 | `ecology.rs`, `water_data.rs` | One texel a tile, worked out on the CPU at `set_terrain` |
@@ -113,13 +114,8 @@ of them.
 - `Art` (`gc_game/src/art.rs`) buckets instances by model, level, whether on screen and
   whether dead or settled. `LodView::place` asks `Cull::shown`, then picks the level by how many pixels tall
   the figure is (`LOD_PIXELS`: 100, 40, 16).
-  A level may be a far mesh (`ModelVertex::is_coarse`, marked by `COARSE_MARK`): no material, its albedo,
-  team share and grey, roughness, metal, occlusion and glow in the vertex. `Level::textured` sends it to the
-  vertex colour pipelines, where `far_paint` and `far_lit` in `world.wgsl` colour and light it as the
-  textured shader does (without the High hem and surface detail). Where a normal points well away from the eye,
-  `fs_soldier` turns it: the two sides of a thin sheet share one. Only the older
-  soldiers have any: nothing makes them now. A level
-  finer than such a mesh casts level 1's shadow (`level_vertices`), whose vertices are level 0's too.
+  `ModelInfo::textured` sends a model to the textured pipelines; one without a material (none is
+  shipped) draws in its vertex colours.
 - `Art::finish` lays the buckets out as the ghost, then still models, the living and the dead, one
   `SoldierBatch` each, with what it is and how far off it is.
 - `SoldiersGpu::prepare` turns batches into runs. If the frame needs more than `SKIN_VERTICES`
@@ -286,5 +282,5 @@ until the camera moves.
 - F9 steps through the looks, F10 opens the look panel, F11 (or backquote) shows the dev overlay,
   which prints soldiers posed,
   triangles, draw calls and "NOT DRAWN: over capacity".
-- Before a push: `scripts/pre-pr-check.sh`. Screenshots of real matches come from
+- Before a push: `scripts/pre-pr-check.sh --quick`. Screenshots of real matches come from
   `.github/workflows/batch.yml`.

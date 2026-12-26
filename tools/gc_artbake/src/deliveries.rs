@@ -273,7 +273,7 @@ fn levels_made_by_hand_are_baked_as_they_are() {
         };
         // Scaled by the full level: two tiles tall, and half of that.
         assert_eq!([0, 1, 2, 3].map(top), [8192, 8192, 4096, 8192]);
-        assert!(m.vertices.iter().all(|v| v.material == 1 && !v.is_coarse()));
+        assert!(m.vertices.iter().all(|v| v.material == 1));
         assert_eq!((m.materials(), m.material(0).side), (1, 1024));
         assert_eq!(m.material(0).blocks(), m.textures.len());
     });
