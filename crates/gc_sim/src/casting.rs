@@ -11,7 +11,7 @@ use crate::{
 
 impl World {
     /// `player` uses faction power `power` on `target` (see
-    /// [`Command::UsePower`]). A regiment shifted stops what it was doing
+    /// [`crate::Command::UsePower`]). A regiment shifted stops what it was doing
     /// and looks about it from where it stands now.
     pub(super) fn use_power(&mut self, player: PlayerId, power: u8, target: PowerTarget) -> bool {
         if self.power_silenced(player, target) {
@@ -79,7 +79,7 @@ impl World {
     }
 
     /// Whether a power `player` uses on something at `at` would be
-    /// silenced by an enemy Bell Tower (see [`towers`]).
+    /// silenced by an enemy Bell Tower (see [`crate::towers`]).
     pub fn silenced(&self, player: PlayerId, at: FxVec2) -> bool {
         self.conquest
             .as_ref()
@@ -126,7 +126,7 @@ impl World {
     }
 
     /// Whether `player` could use faction power `power` now, and if not,
-    /// why: the check [`Command::UsePower`] makes before its target.
+    /// why: the check [`crate::Command::UsePower`] makes before its target.
     pub fn can_use_power(&self, player: PlayerId, power: u8) -> Result<(), Refusal> {
         let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
         c.can_use_power(player, power, self.tick).map(|_| ())
@@ -140,30 +140,30 @@ impl World {
             .map_or(0, |c| c.powers.cooling(player, power, self.tick))
     }
 
-    /// Ticks left of the haste on building `h` (see [`powers`]).
+    /// Ticks left of the haste on building `h` (see [`crate::powers`]).
     pub fn structure_haste(&self, h: StructureHandle) -> u16 {
         self.conquest
             .as_ref()
             .map_or(0, |c| c.structures.haste_left(h))
     }
 
-    /// Ticks left of the haste on regiment `h` (see [`powers`]).
+    /// Ticks left of the haste on regiment `h` (see [`crate::powers`]).
     pub fn regiment_haste(&self, h: RegimentHandle) -> u16 {
         self.regiments.haste_left(h)
     }
 
-    /// Ticks left of regiment `h`'s march (see [`powers`]).
+    /// Ticks left of regiment `h`'s march (see [`crate::powers`]).
     pub fn regiment_march(&self, h: RegimentHandle) -> u16 {
         self.regiments.march_left(h)
     }
 
-    /// Ticks left that regiment `h` can't rout (see [`powers`]).
+    /// Ticks left that regiment `h` can't rout (see [`crate::powers`]).
     pub fn regiment_steadfast(&self, h: RegimentHandle) -> u16 {
         self.regiments.steadfast_left(h)
     }
 
     /// Ticks left of regiment `h`'s life as a summoned regiment (see
-    /// [`powers`]): 0 for one that isn't summoned.
+    /// [`crate::powers`]): 0 for one that isn't summoned.
     pub fn regiment_summoned(&self, h: RegimentHandle) -> u16 {
         self.regiments.summoned_left(h)
     }

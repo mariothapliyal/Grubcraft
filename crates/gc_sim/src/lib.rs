@@ -167,6 +167,7 @@ pub use walls::WallRaise;
 
 use champions::Champions;
 use combat::Combat;
+pub use command::{Command, PlayerCommand};
 use deploy::Deployment;
 use events::Events;
 use formation::MAX_MODELS;
@@ -175,9 +176,6 @@ use generals::Generals;
 use nav::Nav;
 use sky::SkyState;
 pub use sky::{Air, Daylight, Sky, Spell, Weather, WeatherKind};
-use vision::Vision;
-
-pub use command::{Command, PlayerCommand};
 use spawning::load_of;
 pub use unit::{
     COLUMN_DEFENCE, COLUMN_FILES, COLUMN_PACE_PERCENT, CRAMPED_SWING_PERCENT, DISCIPLINE_PERCENT,
@@ -186,6 +184,7 @@ pub use unit::{
     WEAPON_DISCIPLINE, WEAPON_REACH, WEAPON_SHIELD, WEAPON_SWING_ROOM, WEDGE_CHARGE_PERCENT,
     WEDGE_DEFENCE, WEDGE_RANKS,
 };
+use vision::Vision;
 pub use world_hash::SYSTEMS;
 
 /// The simulation's rules version. Two builds with the same version play

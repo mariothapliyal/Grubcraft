@@ -123,7 +123,7 @@ pub struct Kills {
     /// ground, how far from him its men stand to strike (tiles) and how
     /// long the move is (seconds; its blow lands at `BLOW_AT` of it).
     finishers: Vec<Option<(f32, f32)>>,
-    /// Per unit type and look ([`Soldier::look`]), where a man of it lying
+    /// Per unit type and look ([`super::Soldier::look`]), where a man of it lying
     /// dead has his chest from his position (`x` to his left, `y` ahead
     /// along the facing he fell with), for a finisher to strike at.
     chests: Vec<Vec<Option<Vec2>>>,

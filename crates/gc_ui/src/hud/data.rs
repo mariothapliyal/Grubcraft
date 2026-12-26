@@ -121,7 +121,7 @@ pub enum SlotState {
 #[derive(Clone, Debug, Default)]
 pub struct GridSlot<'a> {
     /// The button's readable name ("Formation", "Ember Workshop"). A long
-    /// one takes two lines (see [`label_lines`]), or is cut to one when
+    /// one takes two lines (see [`super::label_lines`]), or is cut to one when
     /// there is a `detail`.
     pub label: &'a str,
     /// A second line, e.g. the current formation.
@@ -131,7 +131,7 @@ pub struct GridSlot<'a> {
     pub state: SlotState,
     /// The mark on the button.
     pub icon: Icon,
-    /// The portrait cell of what it builds or trains ([`portraits::cell`]),
+    /// The portrait cell of what it builds or trains ([`crate::portraits::cell`]),
     /// shown in the mark's place.
     pub picture: Option<u16>,
     /// One line for the tooltip; empty gives the name and key alone.
@@ -157,7 +157,7 @@ pub struct Selection<'a> {
     /// The mark of their troops on the banner.
     pub icon: Icon,
     /// The portrait cell of their type, when they are all one
-    /// ([`portraits::cell`]).
+    /// ([`crate::portraits::cell`]).
     pub picture: Option<u16>,
     /// How many regiments are selected.
     pub regiments: u16,

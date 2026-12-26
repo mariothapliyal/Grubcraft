@@ -252,7 +252,7 @@ pub const WEAPON_DISCIPLINE: u8 = 8;
 pub struct UnitStats {
     /// Marching speed, tiles per second.
     pub speed: Fx,
-    /// Turning speed, in [`Angle`] steps per second (65,536 is a full turn).
+    /// Turning speed, in [`gc_fixed::Angle`] steps per second (65,536 is a full turn).
     pub turn_rate: u32,
     /// Soldiers at full strength, at most [`MAX_MODELS`].
     pub models: u16,
@@ -279,7 +279,7 @@ pub struct UnitStats {
     pub reload_ticks: u16,
     /// Percent of arrows that hit a block of normal density.
     pub accuracy: u8,
-    /// Morale when fresh, 1 to 100 (see [`morale`]). Zero means the regiment
+    /// Morale when fresh, 1 to 100 (see [`crate::morale`]). Zero means the regiment
     /// never routs (the Concord's undead).
     pub morale: u8,
     /// How heavy its soldiers are, for lines that push.
@@ -398,7 +398,7 @@ impl UnitStats {
     }
 
     /// Whether this is charging cavalry, which can form a wedge: fast
-    /// (5 tiles a second or more, as [`arrange::Role::guess`]'s
+    /// (5 tiles a second or more, as [`crate::arrange::Role::guess`]'s
     /// flankers), with a real charge (a bonus of 40 or more), no bows,
     /// and at least [`WEDGE_RANKS`] riders.
     pub fn can_wedge(&self) -> bool {
@@ -408,7 +408,7 @@ impl UnitStats {
             && self.models >= WEDGE_RANKS
     }
 
-    /// Whether this regiment can skirmish ([`Command::Skirmish`]): it
+    /// Whether this regiment can skirmish ([`crate::Command::Skirmish`]): it
     /// shoots.
     pub fn can_skirmish(&self) -> bool {
         self.range.raw() > 0

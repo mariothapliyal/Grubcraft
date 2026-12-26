@@ -12,7 +12,7 @@ use crate::{
 
 impl World {
     /// Whether regiment `h` is short of soldiers and of a type that
-    /// reinforces (see [`reinforce`]; Conquest only): something trains it
+    /// reinforces (see [`crate::reinforce`]; Conquest only): something trains it
     /// (or the form it evolved from) and it isn't summoned or in a cocoon,
     /// or it is undead (refilled with Tithe). Says nothing of where it
     /// stands.
@@ -32,7 +32,7 @@ impl World {
 
     /// Whether regiment `h` stands where it would be refilled: in reach of
     /// its owner's reinforcement points, or for the Concord's undead of
-    /// one of their Reliquaries (see [`tithe`]; Conquest only).
+    /// one of their Reliquaries (see [`crate::tithe`]; Conquest only).
     pub fn refills_here(&self, h: RegimentHandle) -> bool {
         let (Some(c), Some(i)) = (&self.conquest, self.regiments.resolve(h)) else {
             return false;
@@ -51,7 +51,7 @@ impl World {
     }
 
     /// What `player`'s evolving their regiment `h` into unit type `into`
-    /// now would take and give (see [`Command::Evolve`]), or why they
+    /// now would take and give (see [`crate::Command::Evolve`]), or why they
     /// can't.
     pub fn can_evolve(
         &self,
@@ -64,7 +64,7 @@ impl World {
     }
 
     /// Whether regiment `h` is a worker that builds but does not gather
-    /// (see [`ConquestUnit::builds_only`]).
+    /// (see [`crate::ConquestUnit::builds_only`]).
     pub fn builds_only(&self, h: RegimentHandle) -> bool {
         let Some(c) = &self.conquest else {
             return false;
@@ -76,7 +76,7 @@ impl World {
 
     /// Whether `player` could have a worker lay a building of type
     /// `building` at `tile`, turned `turn` quarter turns, now, and if not,
-    /// why: the check [`Command::Build`] makes.
+    /// why: the check [`crate::Command::Build`] makes.
     pub fn can_lay(
         &self,
         player: PlayerId,
@@ -98,7 +98,7 @@ impl World {
     /// The tiles of a wall of type `building` that `player` would draw
     /// from tile `from` to tile `to`, each with whether it can go up there
     /// now, or why the whole line can't (see [`walls`]). The check
-    /// [`Command::BuildWall`] makes: the tiles that can go up do, a wall's
+    /// [`crate::Command::BuildWall`] makes: the tiles that can go up do, a wall's
     /// tiles that only wait (see [`walls::passing`]) are planned for its
     /// worker, and the rest are left out.
     pub fn wall_plan(
@@ -112,7 +112,7 @@ impl World {
     }
 
     /// [`World::wall_plan`] for a line drawn along a path, the check
-    /// [`Command::DrawLine`] makes (see [`drawn`]).
+    /// [`crate::Command::DrawLine`] makes (see [`drawn`]).
     pub fn line_plan(
         &self,
         player: PlayerId,
@@ -183,8 +183,8 @@ impl World {
 
     /// The tiles of a wall `player` would plan from tile `from` to tile
     /// `to` as a blueprint, each with whether it could go up now, or why
-    /// the whole line can't be planned: the check [`Command::PlanWall`]
-    /// makes (see [`blueprints`]).
+    /// the whole line can't be planned: the check [`crate::Command::PlanWall`]
+    /// makes (see [`crate::blueprints`]).
     pub fn blueprint(
         &self,
         player: PlayerId,
@@ -196,7 +196,7 @@ impl World {
     }
 
     /// [`World::blueprint`] for a line drawn along a path, the check
-    /// [`Command::PlanLine`] makes.
+    /// [`crate::Command::PlanLine`] makes.
     pub fn line_blueprint(
         &self,
         player: PlayerId,
@@ -215,7 +215,7 @@ impl World {
         .map(|l| l.tiles)
     }
 
-    /// Drawn line `id` (a tile's [`structures::StructureView::drawing`]):
+    /// Drawn line `id` (a tile's [`crate::structures::StructureView::drawing`]):
     /// its path, width, owner and the seed its look is laid out from. Kept
     /// for the whole match, so the land remembers every line drawn on it.
     pub fn drawing(&self, id: u32) -> Option<drawn::Drawing> {
@@ -237,7 +237,7 @@ impl World {
     }
 
     /// Whether regiment `r` may man wall tile `h` (see
-    /// [`Command::ManWall`]), or why not.
+    /// [`crate::Command::ManWall`]), or why not.
     pub fn man_check(&self, r: RegimentHandle, h: StructureHandle) -> Result<(), Refusal> {
         let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
         let i = self.regiments.resolve(r).ok_or(Refusal::Unknown)?;
@@ -246,7 +246,7 @@ impl World {
     }
 
     /// Whether regiment `r` may plant stakes of type `building` (see
-    /// [`Command::PlantStakes`]), or why not.
+    /// [`crate::Command::PlantStakes`]), or why not.
     pub fn plant_check(&self, r: RegimentHandle, building: BuildingId) -> Result<(), Refusal> {
         let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
         let i = self.regiments.resolve(r).ok_or(Refusal::Unknown)?;
@@ -254,7 +254,7 @@ impl World {
     }
 
     /// Whether regiment `r` may climb enemy wall tile `h` on ladders (see
-    /// [`Command::Climb`]), or why not.
+    /// [`crate::Command::Climb`]), or why not.
     pub fn climb_check(&self, r: RegimentHandle, h: StructureHandle) -> Result<(), Refusal> {
         let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
         let i = self.regiments.resolve(r).ok_or(Refusal::Unknown)?;
@@ -316,7 +316,7 @@ impl World {
     }
 
     /// Whether `player`'s building `h` could queue a regiment of type `unit`
-    /// now, and if not, why: the check [`Command::Train`] makes.
+    /// now, and if not, why: the check [`crate::Command::Train`] makes.
     pub fn can_train(
         &self,
         player: PlayerId,
@@ -330,14 +330,14 @@ impl World {
     }
 
     /// What `player`'s building `h` would upgrade into now, or why it
-    /// can't: the check [`Command::Upgrade`] makes.
+    /// can't: the check [`crate::Command::Upgrade`] makes.
     pub fn can_upgrade(&self, player: PlayerId, h: StructureHandle) -> Result<BuildingId, Refusal> {
         let c = self.conquest.as_ref().ok_or(Refusal::NoBuildings)?;
         c.can_upgrade(player, h).map(|(_, to)| to)
     }
 
     /// Whether `player`'s building `h` could begin study `item` now, and if
-    /// not, why: the check [`Command::Research`] makes.
+    /// not, why: the check [`crate::Command::Research`] makes.
     pub fn can_research(
         &self,
         player: PlayerId,
@@ -350,7 +350,7 @@ impl World {
 
     /// Whether a building of type `building` could go up now with its
     /// north-west tile at `tile`, turned `turn` quarter turns, and if not,
-    /// why: the check [`Command::SpawnStructure`] makes.
+    /// why: the check [`crate::Command::SpawnStructure`] makes.
     pub fn can_build(
         &self,
         building: BuildingId,
@@ -369,7 +369,7 @@ impl World {
     }
 
     /// Whether anything grows on the tiles `[x, y, w, d]` that must be
-    /// cleared before a building goes up there (see [`clearing`]).
+    /// cleared before a building goes up there (see [`crate::clearing`]).
     pub fn overgrown(&self, foot: [i32; 4]) -> bool {
         conquest::overgrown(&self.terrain, foot)
     }
@@ -395,7 +395,7 @@ impl World {
     }
 
     /// Whether regiment `h` could be sent to gather at `node`: the check
-    /// [`Command::Gather`] makes. A worker whose owner has nowhere to
+    /// [`crate::Command::Gather`] makes. A worker whose owner has nowhere to
     /// take what the node yields (the Concord's Clerks, at Grub) is
     /// refused (Conquest only).
     pub fn can_gather(&self, h: RegimentHandle, node: u16) -> bool {

@@ -117,7 +117,7 @@ impl Combat {
     /// of it the same way (facing within a right angle of `dir`, its way),
     /// so blocks file through a ford one behind another instead of piling
     /// into each other. Routers neither wait nor are waited for. Only
-    /// called in tight ground (see [`OPEN_GROUND`]); in the open, friends
+    /// called in tight ground (see [`super::OPEN_GROUND`]); in the open, friends
     /// on the march pass through each other.
     pub(crate) fn friend_in_the_way(
         &self,
@@ -366,7 +366,7 @@ impl Combat {
     /// How deep each regiment overlaps friendly blocks (`crowd`, measured
     /// every [`CROWD_EVERY`] ticks), and the disorder that follows from it:
     /// full while overlapping by more than [`PUSHING`], fading over
-    /// [`DISORDER_TICKS`] once clear. Routers neither crowd nor are
+    /// [`super::DISORDER_TICKS`] once clear. Routers neither crowd nor are
     /// crowded (they are past caring about order).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn crowding(

@@ -350,10 +350,10 @@ pub struct Marshal {
     /// Wall tiles its siege towers stood before and could not dock at, and
     /// till when each is left be.
     no_dock: Vec<(StructureHandle, u32)>,
-    /// Whether a Siege's attackers are near its walls (see [`besiegers`]).
+    /// Whether a Siege's attackers are near its walls (see [`siege::besiegers`]).
     besieged: bool,
     /// Whether it keeps men on its walls in a Siege: against attackers near
-    /// them, or before any show (see [`outer_walls`]).
+    /// them, or before any show (see [`siege::outer_walls`]).
     posted: bool,
     /// A Siege defender's riders sent against an enemy siege engine or
     /// worker nobody guards: the rider, its prey, and since when (see

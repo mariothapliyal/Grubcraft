@@ -36,7 +36,7 @@ const HOLDS_WITHIN: i64 = 20;
 const DRIVEN_AT: i64 = 60;
 
 /// How fast regiment `i` should be driven back, in percent of
-/// [`GIVE_GROUND`], by the exchange so far: nothing while it holds its own
+/// [`super::GIVE_GROUND`], by the exchange so far: nothing while it holds its own
 /// (or until both sides have struck, when nobody knows who is winning), all
 /// of it once it is losing badly.
 fn driven(regs: &Regiments, i: usize) -> u8 {

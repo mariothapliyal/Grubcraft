@@ -70,7 +70,7 @@ const OPENING_HOLD: u32 = 120 * TICKS_PER_SECOND;
 /// Regiments queued per production building.
 const QUEUE: usize = 2;
 /// One siege or artillery regiment per this many fighters, at most
-/// [`MAX_BREAKERS`].
+/// [`training::MAX_BREAKERS`].
 const PER_BREAKER: usize = 6;
 /// A node with less than this left counts as running out.
 const LOW: u32 = 1_500;

@@ -32,6 +32,15 @@ mod push;
 mod round;
 mod volleys;
 
+pub(crate) use block::Block;
+pub use block::Side;
+pub(crate) use melee::hurt;
+pub use melee::{heart_percent, hit_percent};
+pub(crate) use round::man_pos;
+pub use volleys::VolleyView;
+use volleys::Volleys;
+pub(crate) use volleys::{Shot, TowerHit};
+
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::Cell;
@@ -155,7 +164,7 @@ pub const GIVE_GROUND: Fx = Fx::from_ratio(1, 50);
 pub const PLOUGH_AT: u64 = 200;
 /// ...against the heft of the ranks it hits: up to this many deep on its
 /// front, one on its flank or rear (nobody braces a side), weighed by how
-/// closely they stand (see [`hold_weight`], [`Formation::hold_percent`]).
+/// closely they stand (see [`hold_weight`], [`crate::Formation::hold_percent`]).
 const PLOUGH_DEPTH: u16 = 4;
 
 /// How heavy each man of regiment `i` comes on as it hits home, in
@@ -173,7 +182,7 @@ pub(crate) fn run_weight(regs: &Regiments, units: &[UnitStats], i: usize) -> u16
 /// `front` or not, in hundredths of a heft: his heft times the ranks
 /// behind him (up to [`PLOUGH_DEPTH`] on its front, one on a flank or rear,
 /// since nobody braces a side), weighed by how closely they stand
-/// ([`Formation::hold_percent`]).
+/// ([`crate::Formation::hold_percent`]).
 pub(crate) fn hold_weight(regs: &Regiments, units: &[UnitStats], j: usize, front: bool) -> u16 {
     let depth = if front {
         formation::ranks(regs.files[j], regs.models[j]).min(PLOUGH_DEPTH)
@@ -356,15 +365,6 @@ macro_rules! placement {
 }
 pub(crate) use placement;
 
-pub(crate) use block::Block;
-pub use block::Side;
-pub(crate) use melee::hurt;
-pub use melee::{heart_percent, hit_percent};
-pub(crate) use round::man_pos;
-pub use volleys::VolleyView;
-use volleys::Volleys;
-pub(crate) use volleys::{Shot, TowerHit};
-
 /// Whose regiments a search around a point visits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Whose {
@@ -379,7 +379,7 @@ pub(crate) enum Whose {
 /// Parts of a hit point a shot's damage is counted in.
 pub(crate) const SHOT_SCALE: u32 = 256;
 /// The most one shot does, so that no table of units overflows what a
-/// volley adds up to (see [`falls_on`]).
+/// volley adds up to (see [`melee::falls_on`]).
 const SHOT_MOST: u64 = u16::MAX as u64 * SHOT_SCALE as u64;
 
 impl Combat {

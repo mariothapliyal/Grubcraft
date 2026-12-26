@@ -35,14 +35,15 @@ use crate::{Running, from_fx_vec, fx_vec, sounds};
 use gc_match::battle::party_name;
 
 use place_units::PlaceText;
+use state::Readout;
 pub use state::{Armed, HudState};
-use state::{ICONS, LABELS, Readout, TIPS};
+use words::{
+    BANK_TIP, BARRICADE_TIP, BRIDGE_TIP, CHANNEL_TIP, DAM_TIP, GATEHOUSE_TIP, ICONS, LABELS,
+    STAKES_TIP, TIPS, TRAP_TIP, card_look, gate_now, never_routs, preview_hero, season_word,
+    sky_word, standing_word, studied_by, wait_of, wall_tip,
+};
 pub(crate) use words::{
     abilities_of, card_state, fallen_panel, hero_panel, order_shown, troop_icon,
-};
-use words::{
-    card_look, gate_now, never_routs, preview_hero, season_word, sky_word, standing_word,
-    studied_by, wait_of, wall_tip,
 };
 
 /// A plain move to `p`: the units choose their own facing and frontage.
@@ -1738,22 +1739,6 @@ impl Running {
         }
     }
 }
-
-/// The build-menu tooltip of a bridge.
-const DAM_TIP: &str = "Dam: drawn straight across a river with a ford. Holds a reservoir that drowns the fords and low ground upstream; open the spillway ({ArmyShape}) to send a flood downstream. Breaks if a tile over the river falls.";
-const BRIDGE_TIP: &str = "Draw a bridge across a river: press on the near bank and drag to the far bank for a gentle curve, or click each bank for a straight one. [ and ] pick narrow, standard or wide. A worker builds it out from the bank, a tile at a time, and anyone can cross it. Troops on a tile that falls drop into the river. Right-click ends it.";
-
-/// The build-menu tooltip of a hidden trap.
-const TRAP_TIP: &str = "A hidden trap, laid like any building on one tile. Only you can see it. The first enemy regiment to walk onto it springs it, and it is gone. Nothing can be built on it. See the guide for what this one does.";
-
-/// The build-menu tooltips of the field works.
-const STAKES_TIP: &str = "Draw a line of stakes at any angle: click its start, then each end or bend. Cheap and quick. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts are stopped dead. Spearmen and archers can plant a free line ({Slot11}). Right-click ends it.";
-const BARRICADE_TIP: &str = "Draw a barricade like a wall: click its start, then each end or bend. Nobody walks through. Your troops within 2 tiles take less from arrows and blows. Right-click ends it.";
-const BANK_TIP: &str = "Draw an earth bank like a wall: click its start, then each end or bend. Anyone walks over it. From high ground to high ground it holds a flood half a tile deep off the land behind it. Right-click ends it.";
-const CHANNEL_TIP: &str = "Draw a channel like a wall: click its start, then each end or bend. It fills from a river or lake beside it, and nobody crosses it full. Draw two lines so nothing slips through. Right-click ends it.";
-
-/// The tooltip of a gate's upgrade button.
-const GATEHOUSE_TIP: &str = "Raise the gate to a gatehouse: foot and archers can man its top in two ranks. It goes up on its own, and the door keeps working.";
 
 /// Where the world point `p` appears on a screen of `screen` UI pixels;
 /// `None` when it is behind the camera.

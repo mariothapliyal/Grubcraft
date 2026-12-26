@@ -17,12 +17,12 @@ pub enum Command {
         facing: Angle,
     },
     /// Put hero `unit` on the field at `level` (1 to
-    /// [`heroes::MAX_LEVEL`]), with the experience that level took: a
+    /// [`crate::heroes::MAX_LEVEL`]), with the experience that level took: a
     /// Field Battle's army raises its heroes so (docs/43-heroes.md, H3),
     /// and the sandbox can. Refused without the hero table
-    /// ([`World::field_roster`], or Conquest's), for a unit that isn't a
+    /// ([`crate::World::field_roster`], or Conquest's), for a unit that isn't a
     /// hero, or if the player has that hero already or as many as anyone
-    /// may ([`heroes::MAX_HEROES`]). Like [`Command::SpawnRegiment`], set
+    /// may ([`crate::heroes::MAX_HEROES`]). Like [`Command::SpawnRegiment`], set
     /// down on standable ground, inside the player's zone while deploying.
     SpawnHero {
         unit: UnitId,
@@ -50,9 +50,9 @@ pub enum Command {
         items: [Option<items::ItemId>; items::SLOTS],
     },
     /// March the block's centre to `target`. Group orders are expanded into
-    /// one of these per regiment by [`formation::group_move`]. While the
+    /// one of these per regiment by [`crate::formation::group_move`]. While the
     /// armies deploy, the regiment is put straight down there instead, if
-    /// that is inside its owner's zone (see [`deploy`]).
+    /// that is inside its owner's zone (see [`crate::deploy`]).
     MoveTo {
         regiment: RegimentHandle,
         target: FxVec2,
@@ -62,14 +62,14 @@ pub enum Command {
         files: u16,
         /// Tiles per second; zero means the regiment's own speed.
         pace: Fx,
-        /// The brigade it marches in (see [`brigades`]): the moves one
+        /// The brigade it marches in (see [`crate::brigades`]): the moves one
         /// player gives with the same number keep together on the way.
         /// 0 for none.
         brigade: u16,
     },
     /// Close with an enemy regiment and fight it (melee), or move into range
     /// and shoot it (ranged). The target must be one the player's side can
-    /// see (see [`vision`]).
+    /// see (see [`crate::vision`]).
     Attack {
         regiment: RegimentHandle,
         target: RegimentHandle,
@@ -107,7 +107,7 @@ pub enum Command {
         formation: Formation,
     },
     /// Pull a regiment out of its fight in good order: it backs away
-    /// [`combat::FALL_BACK_TILES`] straight back from its foe (or from where
+    /// [`crate::combat::FALL_BACK_TILES`] straight back from its foe (or from where
     /// it faces, if it isn't fighting) at half pace, still facing the
     /// enemy. Its foes get one parting blow and don't follow; an enemy that
     /// reaches its flank or rear catches it (docs/05-combat.md).
@@ -120,38 +120,38 @@ pub enum Command {
     /// Stand fast, or stop (`on` false): a held regiment halts where it
     /// stands, fights only what reaches it, never presses after a foe or
     /// steps aside for friends, and gives ground at
-    /// [`regiments::HOLD_DRIVEN_PERCENT`] of the pace (docs/05-combat.md,
+    /// [`crate::regiments::HOLD_DRIVEN_PERCENT`] of the pace (docs/05-combat.md,
     /// "Hold"). Any regiment not routing, in a fight too; any move,
     /// attack, fall back or run lifts it.
     Hold { regiment: RegimentHandle, on: bool },
     /// Keep away from melee, or stop (`on` false): a skirmishing regiment
-    /// that shoots steps back [`combat::SKIRMISH_STEP`] whenever an enemy
-    /// melee regiment comes within [`combat::SKIRMISH_GAP`], and turns to
+    /// that shoots steps back [`crate::combat::SKIRMISH_STEP`] whenever an enemy
+    /// melee regiment comes within [`crate::combat::SKIRMISH_GAP`], and turns to
     /// shoot again. Only regiments that shoot; it lasts until lifted.
     Skirmish { regiment: RegimentHandle, on: bool },
     /// Run: the regiment's march or attack goes at
-    /// [`regiments::RUN_PERCENT`] of its pace for up to
-    /// [`regiments::RUN_TICKS`], until it arrives or meets a foe; then it
-    /// is winded for [`regiments::WINDED_TICKS`] (slower, weaker blows, no
+    /// [`crate::regiments::RUN_PERCENT`] of its pace for up to
+    /// [`crate::regiments::RUN_TICKS`], until it arrives or meets a foe; then it
+    /// is winded for [`crate::regiments::WINDED_TICKS`] (slower, weaker blows, no
     /// second run). Refused for a regiment with nowhere to go, fighting,
     /// falling back, routing, winded or in a shield wall.
     Run { regiment: RegimentHandle },
     /// Light a regiment's torches, or put them out (`lit` false). They burn
-    /// only in the dark ([`Air::dark`]): a lit regiment is never hidden,
+    /// only in the dark ([`crate::Air::dark`]): a lit regiment is never hidden,
     /// and lights the ground round it, so it sees further and is seen and
-    /// shot from much further (see [`vision`]). Any of the issuer's
+    /// shot from much further (see [`crate::vision`]). Any of the issuer's
     /// regiments, at any time, deploying too.
     Torches { regiment: RegimentHandle, lit: bool },
     /// Set the woods beside a regiment alight: the burnable tile (scrub,
     /// woods or thicket, or debris jammed against a bridge) nearest its
     /// centre within a tile of its block catches, and the fire spreads
-    /// with the wind (see [`fire`]; a jam burns down where it lies and the
+    /// with the wind (see [`crate::fire`]; a jam burns down where it lies and the
     /// deck above with it, docs/39-water-engine.md, "Burning it"). The
     /// issuer's own regiment, not fighting or routed; refused when nothing
     /// is in reach or the ground is too wet to catch. Not while deploying.
     Burn { regiment: RegimentHandle },
     /// Field Battle: give the issuing player a deployment zone. The first
-    /// one starts the deployment phase (see [`deploy`]); more are accepted
+    /// one starts the deployment phase (see [`crate::deploy`]); more are accepted
     /// until the battle begins, one per player.
     DeployZone { center: FxVec2, radius: Fx },
     /// During deployment: you are done placing. The battle starts when
@@ -159,8 +159,8 @@ pub enum Command {
     Ready,
     /// Conquest setup and sandbox: put up a finished building of the
     /// issuing player's with its north-west tile at `tile`, turned `turn`
-    /// quarter turns clockwise (see [`structures`]). Refused where it
-    /// doesn't fit, or for a turn of [`structures::TURNS`] or more.
+    /// quarter turns clockwise (see [`crate::structures`]). Refused where it
+    /// doesn't fit, or for a turn of [`crate::structures::TURNS`] or more.
     SpawnStructure {
         building: BuildingId,
         tile: (i16, i16),
@@ -173,12 +173,12 @@ pub enum Command {
         structure: StructureHandle,
     },
     /// Conquest: a worker regiment gathers at node `node` (a Grub seep or
-    /// Marrow vein, see [`economy`]) and carries each load home, until
+    /// Marrow vein, see [`crate::economy`]) and carries each load home, until
     /// given another order.
     Gather { regiment: RegimentHandle, node: u16 },
     /// Conquest: a caravan (a unit that trades) shuttles between its
     /// owner's nearest main building and a trade post, banking each
-    /// delivery as Grub, until given another order (see [`economy`]).
+    /// delivery as Grub, until given another order (see [`crate::economy`]).
     /// Refused for any other unit, and for a post that is none for its
     /// owner: not a Waystation of theirs or an ally's main building, or
     /// not there.
@@ -188,9 +188,9 @@ pub enum Command {
     },
     /// Conquest: a worker lays the foundation of a building of type
     /// `building` with its north-west tile at `tile`, turned `turn` quarter
-    /// turns clockwise, pays for it, and builds it (see [`structures`]).
+    /// turns clockwise, pays for it, and builds it (see [`crate::structures`]).
     /// Refused where it doesn't fit, before its owner's tier allows it,
-    /// when they can't pay, or for a turn of [`structures::TURNS`] or more.
+    /// when they can't pay, or for a turn of [`crate::structures::TURNS`] or more.
     Build {
         regiment: RegimentHandle,
         building: BuildingId,
@@ -199,26 +199,26 @@ pub enum Command {
     },
     /// Conquest: a worker clears what grows on the `size.0` × `size.1`
     /// tiles from `tile` (north-west corner), at most
-    /// [`clearing::MAX_CLEAR_SIDE`] a side: scrub, woods and thicket (see
-    /// [`clearing`]). Refused for an area with nothing to clear.
+    /// [`crate::clearing::MAX_CLEAR_SIDE`] a side: scrub, woods and thicket (see
+    /// [`crate::clearing`]). Refused for an area with nothing to clear.
     Clear {
         regiment: RegimentHandle,
         tile: (i16, i16),
         size: (u8, u8),
     },
     /// Conquest: [`Command::Clear`], felling the woods and thicket beside
-    /// a river into it ([`clearing::Work::Fell`]). Only for workers whose
-    /// faction fells ([`clearing::ClearStyle::fells`]).
+    /// a river into it ([`crate::clearing::Work::Fell`]). Only for workers whose
+    /// faction fells ([`crate::clearing::ClearStyle::fells`]).
     Fell {
         regiment: RegimentHandle,
         tile: (i16, i16),
         size: (u8, u8),
     },
     /// Conquest: a worker walks to the bank of river tile `tile` and tips
-    /// a raft in ([`clearing::Work::Dump`], docs/39 section 3), paying
-    /// [`rivers::debris::RAFT_GRUB`] when it goes in. Refused for a tile
+    /// a raft in ([`crate::clearing::Work::Dump`], docs/39 section 3), paying
+    /// [`crate::rivers::debris::RAFT_GRUB`] when it goes in. Refused for a tile
     /// that isn't running river, a player who can't pay, or one with
-    /// [`rivers::debris::SHARE`] pieces on the water already.
+    /// [`crate::rivers::debris::SHARE`] pieces on the water already.
     Dump {
         regiment: RegimentHandle,
         tile: (i16, i16),
@@ -239,7 +239,7 @@ pub enum Command {
     /// its study, for most of what it cost.
     CallOff { structure: StructureHandle },
     /// Conquest: a building queues a regiment of type `unit` (see
-    /// [`production`]), paid for now.
+    /// [`crate::production`]), paid for now.
     Train {
         structure: StructureHandle,
         unit: UnitId,
@@ -258,17 +258,17 @@ pub enum Command {
     RemoveStructure { structure: StructureHandle },
     /// Hand the issuing player's army to an ally, who then gives its
     /// orders (moving, attacking, formations); `to` the issuer itself takes
-    /// it back (see [`Stances::commander`]). Refused for an enemy.
+    /// it back (see [`crate::Stances::commander`]). Refused for an enemy.
     HandOver { to: PlayerId },
     /// The issuing party surrenders: once everyone left in the match who
-    /// hasn't is on one side, that side wins ([`Win::Surrender`], see
-    /// [`verdict`]). A network match's host gives it for each player of a
+    /// hasn't is on one side, that side wins ([`crate::Win::Surrender`], see
+    /// [`crate::verdict`]). A network match's host gives it for each player of a
     /// team whose surrender vote passed, so it is not a player order.
     /// Refused while the armies deploy and once the match is decided.
     Concede,
     /// Conquest: use faction power `power` (an index into
-    /// [`ConquestSetup::powers`]) on `target`, paid from the issuer's
-    /// faction meter (see [`powers`]). Refused before their tier allows it,
+    /// [`crate::ConquestSetup::powers`]) on `target`, paid from the issuer's
+    /// faction meter (see [`crate::powers`]). Refused before their tier allows it,
     /// while it cools down, or when they can't pay.
     UsePower { power: u8, target: PowerTarget },
     /// Conquest: hero `regiment` casts its ability `ability` (0 its basic
@@ -282,7 +282,7 @@ pub enum Command {
         target: abilities::CastTarget,
     },
     /// Conquest: the issuer's regiment cocoons where it stands and comes
-    /// out as `into`, one of its unit type's evolutions (see [`evolve`]).
+    /// out as `into`, one of its unit type's evolutions (see [`crate::evolve`]).
     /// Refused unless they are at its tier, have a finished building that
     /// unlocks it, supply room and the price, and the regiment is out of
     /// melee, not routing, off the walls and not in a cocoon already.
@@ -293,7 +293,7 @@ pub enum Command {
     /// Conquest: the issuer ransoms the oldest lot (at most a full
     /// regiment) of their soldiers of `unit` that player `from` holds
     /// prisoner, paying `from` what reinforcing them would cost; it comes
-    /// out at the issuer's main building (see [`prisoners`]). Refused
+    /// out at the issuer's main building (see [`crate::prisoners`]). Refused
     /// unless `from` is hostile and holds some, and the issuer has a
     /// finished main building, the supply and the price.
     Ransom { from: PlayerId, unit: UnitId },
@@ -301,7 +301,7 @@ pub enum Command {
     /// of player `from`'s soldiers of `unit` that they hold prisoner into
     /// their own army, for half what reinforcing them would cost. It
     /// stands up at its stockade's door, keeping its rank, at half its
-    /// morale, and is never reinforced or evolved (see [`prisoners`]).
+    /// morale, and is never reinforced or evolved (see [`crate::prisoners`]).
     /// Refused unless the issuer holds some and has the supply and the
     /// price.
     Recruit { from: PlayerId, unit: UnitId },
@@ -332,13 +332,13 @@ pub enum Command {
     /// Conquest: the issuer puts to death every prisoner they hold at
     /// their building `stockade`. Their owners can never ransom them, and
     /// from then on those owners' regiments never give themselves up to
-    /// the issuer (see [`prisoners`]). Refused unless the issuer holds
+    /// the issuer (see [`crate::prisoners`]). Refused unless the issuer holds
     /// some there.
     Execute { stockade: StructureHandle },
     /// Conquest: the issuer's worker or caravan `trader`, within
-    /// [`hamlets::TRADE_TILES`] of hamlet `hamlet`, trades one lot there:
+    /// [`crate::hamlets::TRADE_TILES`] of hamlet `hamlet`, trades one lot there:
     /// 100 Grub for Marrow (`buy`), or Marrow for 100 Grub (see
-    /// [`hamlets`]). Refused unless the hamlet is known, standing, not
+    /// [`crate::hamlets`]). Refused unless the hamlet is known, standing, not
     /// Hostile and not held against the issuer, and they can pay.
     Barter {
         trader: RegimentHandle,
@@ -346,12 +346,12 @@ pub enum Command {
         buy: bool,
     },
     /// Conquest: the issuer gives hamlet `hamlet` `lots` of 100 Grub, for
-    /// its liking (see [`relations`]). Refused unless they have met it and
+    /// its liking (see [`crate::relations`]). Refused unless they have met it and
     /// it stands.
     Gift { hamlet: u8, lots: u8 },
     /// Conquest: the issuer hires a mercenary of kind `kind` (a
-    /// [`hamlets::Hire`]) at hamlet `hamlet`, with one of their regiments
-    /// within [`hamlets::TRADE_TILES`] of it. Refused unless the hamlet is
+    /// [`crate::hamlets::Hire`]) at hamlet `hamlet`, with one of their regiments
+    /// within [`crate::hamlets::TRADE_TILES`] of it. Refused unless the hamlet is
     /// known, standing, Neutral or better and not held against them, has
     /// one left in its pool, and the issuer has the supply and can pay the
     /// fee and the first minute's upkeep.
@@ -361,10 +361,10 @@ pub enum Command {
     Dismiss { regiment: RegimentHandle },
     /// Conquest: the issuer buys a rumour at hamlet `hamlet`, with one of
     /// their regiments there: sight round `at` for a while (see
-    /// [`hamlets`]).
+    /// [`crate::hamlets`]).
     Rumour { hamlet: u8, at: FxVec2 },
     /// Conquest: the issuer's hero `hero`, within
-    /// [`hamlets::TRADE_TILES`] of hamlet `hamlet`, buys the item in slot
+    /// [`crate::hamlets::TRADE_TILES`] of hamlet `hamlet`, buys the item in slot
     /// `slot` of its shop.
     BuyItem {
         hero: RegimentHandle,
@@ -372,31 +372,31 @@ pub enum Command {
         slot: u8,
     },
     /// Conquest: the issuer robs the lost caravan at frontier site `site`,
-    /// with one of their regiments within [`hamlets::TRADE_TILES`] of it
-    /// (see [`sites`]).
+    /// with one of their regiments within [`crate::hamlets::TRADE_TILES`] of it
+    /// (see [`crate::sites`]).
     Rob { site: u8 },
     /// Conquest: the issuer keeps the grain a hamlet asked them for, lying
-    /// at the camp they cleared (see [`pleas`]).
+    /// at the camp they cleared (see [`crate::pleas`]).
     KeepGrain,
     /// Conquest: the issuer hires mercenary company `company`, with one of
-    /// their regiments near it (see [`companies`]).
+    /// their regiments near it (see [`crate::companies`]).
     HireCompany { company: u8 },
     /// Conquest: the issuer lets company `company`, which serves them, go
     /// once it is out of a fight.
     DismissCompany { company: u8 },
     /// Conquest: the issuer offers company `company` more than its employer
-    /// pays, with one of their regiments near it (see [`companies`]).
+    /// pays, with one of their regiments near it (see [`crate::companies`]).
     Outbid { company: u8 },
     /// Conquest: one of the issuer's towers shoots enemy regiment `target`
     /// first whenever it is in range, until it falls; `None` lets the tower
-    /// choose again (see [`towers`]). The target must be one the issuer's
+    /// choose again (see [`crate::towers`]). The target must be one the issuer's
     /// side can see.
     FocusTower {
         structure: StructureHandle,
         target: Option<RegimentHandle>,
     },
     /// Conquest: open or close the spillway of the issuer's dam that
-    /// `structure` (any tile of it) belongs to (see [`rivers::dams`]):
+    /// `structure` (any tile of it) belongs to (see [`crate::rivers::dams`]):
     /// opening sends a flood down the river below. In a Siege, a dam with
     /// a holding by it is worked by that holding's holder instead.
     Spillway {
@@ -405,13 +405,13 @@ pub enum Command {
     },
     /// Conquest: everyone the issuer has on the wall `structure` is a piece
     /// of falls back to the next wall or the keep, and the gate is shut
-    /// behind them (see [`manning::withdraw`]).
+    /// behind them (see [`crate::manning::withdraw`]).
     LeaveWall { structure: StructureHandle },
-    /// Siege: light beacon `beacon` (see [`siege_beats`]), while a
+    /// Siege: light beacon `beacon` (see [`crate::siege_beats`]), while a
     /// defender holds it; its relief army comes to the issuer.
     LightBeacon { beacon: u8 },
     /// Siege: the issuer calls move `what` of the war council at `at`, paid
-    /// from the war chest (see [`council::Move`]; `at` is not looked at for
+    /// from the war chest (see [`crate::council::Move`]; `at` is not looked at for
     /// a move that isn't aimed).
     Council { what: u8, at: FxVec2 },
     /// Conquest: set one of the issuer's gates Auto, Locked or Open (see
@@ -422,7 +422,7 @@ pub enum Command {
     },
     /// Conquest: one of the issuer's workers draws a wall of type
     /// `building` from tile `from` to tile `to`, pays for it and builds it
-    /// tile by tile (see [`walls`]). A wall grown along veins (the
+    /// tile by tile (see [`crate::walls`]). A wall grown along veins (the
     /// Brood's) takes no worker: `regiment` is `None` for it.
     BuildWall {
         regiment: Option<RegimentHandle>,
@@ -442,7 +442,7 @@ pub enum Command {
         width: u8,
     },
     /// Conquest: plan a wall of type `building` along `path` as a
-    /// blueprint (see [`blueprints`]), as [`Command::PlanWall`] does for a
+    /// blueprint (see [`crate::blueprints`]), as [`Command::PlanWall`] does for a
     /// straight line.
     PlanLine {
         building: BuildingId,
@@ -450,7 +450,7 @@ pub enum Command {
     },
     /// Conquest: raise the stretch of the issuer's wall joined to tile
     /// `structure` a level, paying for every tile now (see
-    /// [`Conquest::wall_level`](conquest::Conquest)). A drawn wall's tiles go
+    /// [`Conquest::wall_level`](crate::conquest::Conquest)). A drawn wall's tiles go
     /// up as builders work them, and the worker `regiment`, if named, goes
     /// and works along; a grown wall's grow on their own (`regiment` is
     /// `None` for it).
@@ -460,7 +460,7 @@ pub enum Command {
     },
     /// Conquest: plan a wall of type `building` from tile `from` to tile
     /// `to` as a blueprint, paid for and laid tile by tile as workers set to
-    /// the plans reach it (see [`blueprints`]).
+    /// the plans reach it (see [`crate::blueprints`]).
     PlanWall {
         building: BuildingId,
         from: (i16, i16),
@@ -470,11 +470,11 @@ pub enum Command {
     /// `from` to tile `to`.
     DropPlan { from: (i16, i16), to: (i16, i16) },
     /// Conquest: one of the issuer's workers works the issuer's plans (see
-    /// [`blueprints`]) until given another order.
+    /// [`crate::blueprints`]) until given another order.
     WorkPlan { regiment: RegimentHandle },
     /// Conquest: a regiment of foot or archers mans the issuer's wall of
     /// level 2 or 3 at tile `structure`: it climbs at the nearest stair and
-    /// holds the walkway until given another order (see [`manning`]).
+    /// holds the walkway until given another order (see [`crate::manning`]).
     ManWall {
         regiment: RegimentHandle,
         structure: StructureHandle,
@@ -482,14 +482,14 @@ pub enum Command {
     /// Conquest: a regiment of foot or archers climbs an enemy's wall of
     /// level 2 or 3 at tile `structure` on ladders: it fights whoever
     /// holds that tile from the ladder head, then takes the wall (see
-    /// [`manning`]).
+    /// [`crate::manning`]).
     Climb {
         regiment: RegimentHandle,
         structure: StructureHandle,
     },
     /// Conquest: a regiment of spearmen or archers halts and hammers a
     /// free line of stakes of type `building` across its front (see
-    /// [`fieldworks`]).
+    /// [`crate::fieldworks`]).
     PlantStakes {
         regiment: RegimentHandle,
         building: BuildingId,
@@ -578,7 +578,7 @@ impl Command {
 
     /// The regiment an ordinary order from its player sends elsewhere or
     /// changes the stance of: a hero steered by hand is let go by it
-    /// ([`World::release_steering`]), as another order calls off a cast.
+    /// ([`crate::World::release_steering`]), as another order calls off a cast.
     /// Not `Cast`, `Steer`, `Strike` or `Guard`, which are the hero's own.
     pub fn releases_steering(&self) -> Option<RegimentHandle> {
         match *self {

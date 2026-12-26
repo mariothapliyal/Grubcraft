@@ -2,12 +2,12 @@
 
 use gc_sim::PlayerId;
 use gc_sim::events::Event;
+use gc_ui::DrawList;
 use gc_ui::alerts::{Alert, AlertKind};
 use gc_ui::conquest::TopBar;
 use gc_ui::hud::{Card, GRID_SLOTS, Hud, HudEvent, HudInput};
 use gc_ui::news::Feed;
 use gc_ui::powers::POWER_KEYS;
-use gc_ui::{DrawList, Icon};
 use glam::Vec2;
 
 use crate::from_fx_vec;
@@ -60,54 +60,6 @@ impl Armed {
         )
     }
 }
-
-pub(super) const LABELS: [&str; GRID_SLOTS] = [
-    "Move",
-    "Attack",
-    "Burn",
-    "Formation",
-    "Advance",
-    "Hold",
-    "Run",
-    // F: free since a hero's ultimate went on S (its key is R's twin).
-    "",
-    "Brace",
-    "Torches",
-    "Stakes",
-    "Fall back",
-];
-
-/// The picture on each battle slot.
-pub(super) const ICONS: [Icon; GRID_SLOTS] = [
-    Icon::Move,
-    Icon::Attack,
-    Icon::Fire,
-    Icon::Formation,
-    Icon::Attack,
-    Icon::Hold,
-    Icon::Run,
-    Icon::None,
-    Icon::Brace,
-    Icon::Torch,
-    Icon::Hammer,
-    Icon::FallBack,
-];
-
-/// One line on each battle slot's tooltip.
-pub(super) const TIPS: [&str; GRID_SLOTS] = [
-    "March the selected regiments to a spot. Then click the ground. Shift queues it after their other orders.",
-    "Send the selection against an enemy. Then click the enemy (or open ground, to advance there). Shift queues it.",
-    "Set the woods or scrub beside the selection alight. The fire spreads with the wind and burns anyone in it; rain puts it out. Debris jammed against a bridge burns too, if it is nearer: a mass point burns off every 3 s, but the timber deck above burns with it.",
-    "Change the formation: Line, Tight, Loose, Shield wall (shields), Column, Wedge (cavalry).",
-    "March to a spot, but stop and fight any enemy met on the way, then march on. Then click the ground. Shift queues it.",
-    "Stand fast: halt and fight only what reaches you, giving ground at half the pace; no chasing. Any order lifts it; press again to stand down.",
-    "Run where they are going: half again as fast for up to 8 s, then winded for 10 s (slower, weaker blows). Double right-click runs too.",
-    "",
-    "Spears and pikes brace against a charge; archers and other shooters skirmish, stepping back from melee to shoot again. Press again to stop.",
-    "Light torches at night: seen from afar, but they see further and can't be ambushed out of the dark. Press again to put them out.",
-    "In Conquest, spearmen and archers plant a line of stakes in front of them.",
-    "Back out of the fight in good order, taking one parting blow.",
-];
 
 /// An alert stays this long (in sim ticks, so a paused game keeps it) after
 /// the last time it happened.
@@ -234,7 +186,7 @@ pub struct HudState {
     /// `gc_ai::Faction::ALL`.
     pub place_faction: u8,
     /// The Place panel's rows for the tab, faction and table showing, built
-    /// once ([`Running::place_body`]).
+    /// once ([`super::Running::place_body`]).
     pub(super) place_body: std::cell::RefCell<Option<std::rc::Rc<PlaceBody>>>,
 }
 

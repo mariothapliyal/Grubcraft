@@ -22,7 +22,7 @@ pub(super) struct Brigade {
     /// Members have joined or been sent somewhere else since it last
     /// looked.
     pub(super) changed: bool,
-    /// Standing while a member fights (see [`HUNT_NEAR`]).
+    /// Standing while a member fights (see [`super::HUNT_NEAR`]).
     pub(super) halted: bool,
     /// Ticks it has had one member only since the last joined.
     pub(super) alone: u8,

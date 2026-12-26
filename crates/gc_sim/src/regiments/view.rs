@@ -115,7 +115,7 @@ pub struct RegimentView {
     /// On an attack-move and turned aside to fight what it met.
     pub diverted: bool,
     /// How many times it has faced about, counting round (see
-    /// [`ABOUT_FACE_TICKS`]): when it changes, its men's places have turned
+    /// [`super::ABOUT_FACE_TICKS`]): when it changes, its men's places have turned
     /// round with the block.
     pub abouts: u8,
     /// Orders queued behind the current one ([`Regiments::queued`] has them).

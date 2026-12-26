@@ -13,7 +13,7 @@ use crate::{
 
 impl World {
     /// Whether the ground is dry enough for woods to catch (see
-    /// [`Command::Burn`]).
+    /// [`crate::Command::Burn`]).
     pub fn weather_lets_fire(&self) -> bool {
         self.sky.wet() < fire::DAMP_WET
     }
@@ -393,7 +393,7 @@ impl World {
         self.freeze_rivers(winter, still);
     }
 
-    /// One second of the deep rivers' ice (see [`ice`]): it comes to bear
+    /// One second of the deep rivers' ice (see [`crate::ice`]): it comes to bear
     /// troops or breaks up, holes freeze over, and heavy regiments on it go
     /// through. (A rehearsal leaves it as it found it: it shares the
     /// walkable grid.)
@@ -447,7 +447,7 @@ impl World {
     }
 
     /// The rivers' fords, and whether a flood has shut them (how far it
-    /// has raised the water is [`Terrain::rise`]).
+    /// has raised the water is [`crate::Terrain::rise`]).
     pub fn flood(&self) -> &flood::Flood {
         &self.flood
     }
@@ -476,7 +476,7 @@ impl World {
 
     /// The tile a Burn order to regiment `h` would set alight now: the
     /// nearest of the woods and grass its block touches and the unlit jams
-    /// against bridges in its reach (as [`Command::Burn`] picks). Read
+    /// against bridges in its reach (as [`crate::Command::Burn`] picks). Read
     /// only; none for a regiment that isn't there.
     pub fn burn_target(&self, h: RegimentHandle) -> Option<(i32, i32)> {
         let i = self.regiments.resolve(h)?;

@@ -177,7 +177,7 @@ impl Combat {
 
     /// The step regiment `i` takes toward the foe it is locked with when
     /// their lines have drifted more than [`REACH`] apart (but less than
-    /// [`LET_GO`]), unless a charge is ploughing either of them back (lines
+    /// [`super::LET_GO`]), unless a charge is ploughing either of them back (lines
     /// out of reach push nobody, see [`Combat::push_lines`]), the ground is
     /// blocked, or it would push into another block. Reads only where everyone stood at the start of
     /// the tick.

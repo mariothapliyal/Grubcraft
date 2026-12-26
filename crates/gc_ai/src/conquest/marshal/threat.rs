@@ -25,9 +25,9 @@ const HOME_SHARE: f32 = 0.1;
 const RALLY_OUT: f32 = 16.0;
 
 /// An army on the march that comes no nearer its target than this in
-/// [`STUCK_TICKS`] (out of battle) can't get at it: close, it knocks down
+/// [`super::STUCK_TICKS`] (out of battle) can't get at it: close, it knocks down
 /// what is in the way; further off, or still no nearer after as long
-/// again, it leaves that building be for [`GIVE_UP_TICKS`]. Armies at
+/// again, it leaves that building be for [`super::GIVE_UP_TICKS`]. Armies at
 /// a building across water from them marched to and fro for the rest of
 /// the match.
 const NEARER: f32 = 4.0;

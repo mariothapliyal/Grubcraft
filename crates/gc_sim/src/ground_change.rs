@@ -92,7 +92,7 @@ impl World {
     /// The one way the ground changes mid-match (docs/32-changing-land.md):
     /// nothing grows on `tiles` any more. Their cover goes, thicket stops
     /// standing on the walkable grid, the change goes into the state hash,
-    /// and the game is told ([`Event::Cleared`]). Tiles with nothing
+    /// and the game is told ([`crate::events::Event::Cleared`]). Tiles with nothing
     /// growing are left as they are.
     pub(crate) fn change_ground(&mut self, tiles: impl IntoIterator<Item = (i32, i32, bool)>) {
         let mut thicket = Vec::new();

@@ -44,7 +44,7 @@ Everything on screen is a `Quad`: a solid rectangle, or one glyph, carrying face
 
 | Module | What it does |
 |---|---|
-| `hud.rs` | `HudState` (what the HUD keeps between frames) and `Running::run_hud`, which builds `HudData` and draws. Also `apply_hud_event`, `battle_press` and `finish_armed_order` (grid orders), `top_bar`, projection helpers and `minimap_terrain`. `hud/`: `state.rs`, `hover.rs` (what lies under the mouse), `ransoms.rs` (the prisoner buttons), `place_units.rs` (the Place panel), `words.rs` |
+| `hud.rs` | `Running::run_hud`, which builds `HudData` and draws. Also `apply_hud_event`, `battle_press` and `finish_armed_order` (grid orders), `top_bar` and projection helpers. `hud/`: `state.rs` (`HudState`, what the HUD keeps between frames), `hover.rs` (what lies under the mouse), `ransoms.rs` (the prisoner buttons), `place_units.rs` (the Place panel), `words.rs` (words and pictures for orders) |
 | `conquest_card.rs` | What the grid offers for a building, workers and the build menu (`Action`, `Card`, `conquest_card`, `card_press`), and the right-clicks that mean more than a move: man, climb, rally, gather, focus a tower |
 | `selection.rs` | `Picked`: regiments or one building, never both |
 | `guide_data.rs`, `mechanics_data.rs` | Join rosters, `data/guide/*.ron` and simulation constants into `GuideData`. `blurb_book` and `tip_book` feed tooltips and building tips |

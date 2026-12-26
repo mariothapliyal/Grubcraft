@@ -4,10 +4,59 @@ use gc_sim::gates::GateMode;
 use gc_sim::{MoraleState, RegimentHandle};
 use gc_ui::Icon;
 use gc_ui::hero::{HeroAbility, HeroPanel};
-use gc_ui::hud::CardState;
+use gc_ui::hud::{CardState, GRID_SLOTS};
 use gc_ui::orders::{Order as UiOrder, Wait};
 
 use crate::conquest_card::Action;
+
+/// The word on each battle slot.
+pub(super) const LABELS: [&str; GRID_SLOTS] = [
+    "Move",
+    "Attack",
+    "Burn",
+    "Formation",
+    "Advance",
+    "Hold",
+    "Run",
+    // F: free since a hero's ultimate went on S (its key is R's twin).
+    "",
+    "Brace",
+    "Torches",
+    "Stakes",
+    "Fall back",
+];
+
+/// The picture on each battle slot.
+pub(super) const ICONS: [Icon; GRID_SLOTS] = [
+    Icon::Move,
+    Icon::Attack,
+    Icon::Fire,
+    Icon::Formation,
+    Icon::Attack,
+    Icon::Hold,
+    Icon::Run,
+    Icon::None,
+    Icon::Brace,
+    Icon::Torch,
+    Icon::Hammer,
+    Icon::FallBack,
+];
+
+/// One line on each battle slot's tooltip.
+pub(super) const TIPS: [&str; GRID_SLOTS] = [
+    "March the selected regiments to a spot. Then click the ground. Shift queues it after their other orders.",
+    "Send the selection against an enemy. Then click the enemy (or open ground, to advance there). Shift queues it.",
+    "Set the woods or scrub beside the selection alight. The fire spreads with the wind and burns anyone in it; rain puts it out. Debris jammed against a bridge burns too, if it is nearer: a mass point burns off every 3 s, but the timber deck above burns with it.",
+    "Change the formation: Line, Tight, Loose, Shield wall (shields), Column, Wedge (cavalry).",
+    "March to a spot, but stop and fight any enemy met on the way, then march on. Then click the ground. Shift queues it.",
+    "Stand fast: halt and fight only what reaches you, giving ground at half the pace; no chasing. Any order lifts it; press again to stand down.",
+    "Run where they are going: half again as fast for up to 8 s, then winded for 10 s (slower, weaker blows). Double right-click runs too.",
+    "",
+    "Spears and pikes brace against a charge; archers and other shooters skirmish, stepping back from melee to shoot again. Press again to stop.",
+    "Light torches at night: seen from afar, but they see further and can't be ambushed out of the dark. Press again to put them out.",
+    "In Conquest, spearmen and archers plant a line of stakes in front of them.",
+    "Back out of the fight in good order, taking one parting blow.",
+];
 
 /// A faction's colour on the Place panel: one each.
 pub(super) fn faction_dye(f: gc_ai::Faction) -> [u8; 3] {
@@ -248,6 +297,22 @@ pub(super) fn gate_now(open: bool) -> &'static str {
     }
 }
 
+/// The build-menu tooltips of a dam and a bridge.
+pub(super) const DAM_TIP: &str = "Dam: drawn straight across a river with a ford. Holds a reservoir that drowns the fords and low ground upstream; open the spillway ({ArmyShape}) to send a flood downstream. Breaks if a tile over the river falls.";
+pub(super) const BRIDGE_TIP: &str = "Draw a bridge across a river: press on the near bank and drag to the far bank for a gentle curve, or click each bank for a straight one. [ and ] pick narrow, standard or wide. A worker builds it out from the bank, a tile at a time, and anyone can cross it. Troops on a tile that falls drop into the river. Right-click ends it.";
+
+/// The build-menu tooltip of a hidden trap.
+pub(super) const TRAP_TIP: &str = "A hidden trap, laid like any building on one tile. Only you can see it. The first enemy regiment to walk onto it springs it, and it is gone. Nothing can be built on it. See the guide for what this one does.";
+
+/// The build-menu tooltips of the field works.
+pub(super) const STAKES_TIP: &str = "Draw a line of stakes at any angle: click its start, then each end or bend. Cheap and quick. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts are stopped dead. Spearmen and archers can plant a free line ({Slot11}). Right-click ends it.";
+pub(super) const BARRICADE_TIP: &str = "Draw a barricade like a wall: click its start, then each end or bend. Nobody walks through. Your troops within 2 tiles take less from arrows and blows. Right-click ends it.";
+pub(super) const BANK_TIP: &str = "Draw an earth bank like a wall: click its start, then each end or bend. Anyone walks over it. From high ground to high ground it holds a flood half a tile deep off the land behind it. Right-click ends it.";
+pub(super) const CHANNEL_TIP: &str = "Draw a channel like a wall: click its start, then each end or bend. It fills from a river or lake beside it, and nobody crosses it full. Draw two lines so nothing slips through. Right-click ends it.";
+
+/// The tooltip of a gate's upgrade button.
+pub(super) const GATEHOUSE_TIP: &str = "Raise the gate to a gatehouse: foot and archers can man its top in two ranks. It goes up on its own, and the door keeps working.";
+
 /// The tooltip of a wall on the build menu (it replaces a building's).
 const WALL_TIP: &str = "Draw this wall: click its start, then click each end or bend, a tile at a time. Right-click ends it. Ends snap to cliffs; Shift locks 15-degree steps, no snap. B plans a blueprint; O draws a ring with gate and tower spots. The worker clears trees in its way first; red tiles are left out.";
 
@@ -292,7 +357,7 @@ pub(super) fn card_look(action: Option<Action>) -> (Icon, &'static str) {
             Icon::Hammer,
             "Selected workers build the walls you have planned (the faint blue tiles), nearest first, paying for each as they go and waiting while you can't. Right-click a planned tile to do the same. Any other order stops them.",
         ),
-        // A building's own line is its blurb (see the card's loop above).
+        // A building's own line is its blurb (see the card's loop in `Running::run_hud`).
         Some(Action::Lay(_)) => (Icon::Hammer, ""),
         Some(Action::Train(_)) => (Icon::Flag, "Train this regiment at the building."),
         Some(Action::Upgrade(_)) => (Icon::Ultimate, "Raise the building to its next tier."),
@@ -308,13 +373,13 @@ pub(super) fn card_look(action: Option<Action>) -> (Icon, &'static str) {
             },
             crate::conquest_card::gate_line(mode),
         ),
-        // Its own line is the card's tip (see the card's loop above).
+        // Its own line is the card's tip (see the card's loop in `Running::run_hud`).
         Some(Action::Evolve(_)) => (Icon::Ultimate, ""),
-        // Its own line is the card's tip (see the card's loop above).
+        // Its own line is the card's tip (see the card's loop in `Running::run_hud`).
         Some(Action::Spillway) => (Icon::Flag, ""),
-        // Its own line is the card's tip (see the card's loop above).
+        // Its own line is the card's tip (see the card's loop in `Running::run_hud`).
         Some(Action::LeaveWall) => (Icon::FallBack, ""),
-        // Its own line is the card's tip (see the card's loop above).
+        // Its own line is the card's tip (see the card's loop in `Running::run_hud`).
         Some(Action::Research(_)) => (Icon::Book, ""),
         Some(Action::CallOff) => (
             Icon::FallBack,

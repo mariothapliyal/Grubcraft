@@ -60,7 +60,7 @@ const DOCK_AGAIN: u32 = 120 * TICKS_PER_SECOND;
 
 /// A besieger sets out once this share of its army's fighters, and of each
 /// ally's, stand gathered within [`GATHER_REACH`] tiles of where most of
-/// them are (or are at the ground already), or after [`GATHER_MOST`]
+/// them are (or are at the ground already), or after [`super::GATHER_MOST`]
 /// waiting: armies that went one at a time were beaten one at a time.
 const GATHERED: f32 = 0.7;
 
@@ -354,7 +354,7 @@ pub(super) fn outer_walls(s: &Sense) -> Option<Vec2> {
 
 impl Marshal {
     /// Where a moat with no way over it lies before `at`, a regiment fills a
-    /// place in and the rest wait (see [`moats`]): whether it does.
+    /// place in and the rest wait (see [`super::super::moats`]): whether it does.
     pub(super) fn fills_moat(&mut self, s: &Sense, going: &[&Seen], at: Vec2) -> bool {
         let way = self.moats.steer(s, going, at, &mut self.wants);
         let Way::Filling { crew, hold, ahead } = way else {
@@ -367,7 +367,7 @@ impl Marshal {
         true
     }
 
-    /// One regiment's part in an attack on a walled town (see [`storm`]):
+    /// One regiment's part in an attack on a walled town (see [`super::storm`]):
     /// up the wall by its gate, if there is room among the climbers, else
     /// at what it can get to.
     pub(super) fn storm(

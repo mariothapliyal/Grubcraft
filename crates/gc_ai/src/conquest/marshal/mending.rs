@@ -106,7 +106,7 @@ impl Marshal {
     }
 
     /// The enemy buildings it has seen standing, but those it gave up on
-    /// for now (see [`STUCK_TICKS`]).
+    /// for now (see [`super::STUCK_TICKS`]).
     pub(super) fn open_buildings(&self, s: &Sense) -> Vec<Sighted> {
         let mut all = enemy_buildings(s);
         all.retain(|b| {

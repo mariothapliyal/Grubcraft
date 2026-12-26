@@ -58,12 +58,12 @@ pub const ABOUT_FACE_TICKS: u8 = 6;
 /// An order with an explicit facing that ends within this distance is done as
 /// a shuffle: the block turns toward its final facing and steps there
 /// instead of wheeling round to face the way it walks (see
-/// [`drilled_pace`]). An order with no facing given to a block standing
+/// [`marching::drilled_pace`]). An order with no facing given to a block standing
 /// this near keeps the facing it has (see [`Regiments::order`]).
 const SHUFFLE_DISTANCE: Fx = Fx::from_int(4);
 
 /// How fast a block sidesteps, out of its pace: into a small move's place
-/// (see [`drilled_pace`]) and out of friends' way (see `Combat::make_way`).
+/// (see [`marching::drilled_pace`]) and out of friends' way (see `Combat::make_way`).
 pub(crate) const SIDESTEP_PERCENT: i64 = 75;
 /// A marching regiment that friends (keeping their spacing, or crowding)
 /// have kept from getting on for this long marches through them for as
@@ -455,7 +455,7 @@ regiment_fields! {
     stuck: Stuck = Stuck::Free,
     /// Keeping its spacing, packed in a byte to save sim memory:
     /// [`KEEP_APART`] the ticks before it looks again for friends to keep
-    /// its spacing from ([`KEEP_EVERY`] apart, or longer with none near, see
+    /// its spacing from ([`marching::KEEP_EVERY`] apart, or longer with none near, see
     /// `Combat::keep_apart`); [`KEEP_STEPPED`] whether it marched on its
     /// last step, so friends behind can tell a block filing on ahead from
     /// one stopped in the way; [`KEEP_CROWDED`] whether it overlaps a
@@ -474,7 +474,7 @@ regiment_fields! {
     /// last friend marched by.
     way_wait: u8 = 0,
     /// On a small move (see `SHUFFLE_DISTANCE`): it steps at drilled pace
-    /// (see [`drilled_pace`]), not the half pace of the last steps into
+    /// (see [`marching::drilled_pace`]), not the half pace of the last steps into
     /// place at the end of a march.
     drill: bool = false,
     /// Ticks left until it is back in order (0: in order).
@@ -511,14 +511,14 @@ regiment_fields! {
     /// hundredths of a tile a second (see [`Regiments::step_movement`]):
     /// what a charge hits home with (see `combat::impact_percent`).
     momentum: u16 = 0,
-    /// Ticks left standing while it faces about (see [`ABOUT_FACE`]).
+    /// Ticks left standing while it faces about (see [`marching::ABOUT_FACE`]).
     about_left: u8 = 0,
     /// How many times it has faced about, counting round: the screen turns
     /// its men's places round when this changes.
     abouts: u8 = 0,
     /// Melee damage dealt and taken lately, in 1/256ths of a hit point
     /// weighted by the striker's mass: who is winning the exchange, for
-    /// lines that push (see [`Combat::push_lines`]). Both fade by an
+    /// lines that push (see [`crate::Combat::push_lines`]). Both fade by an
     /// eighth each second.
     pressing: u32 = 0,
     pressed: u32 = 0,
@@ -967,7 +967,7 @@ impl Regiments {
     }
 
     /// What slot `i` walks the map as: its owner and its load (see
-    /// [`nav::Load`]), as every question asked of [`Nav`] takes it.
+    /// [`nav::Load`]), as every question asked of [`crate::Nav`] takes it.
     #[inline]
     pub(crate) fn tread(&self, i: usize) -> PlayerId {
         nav::tread(self.owner[i], self.load(i))

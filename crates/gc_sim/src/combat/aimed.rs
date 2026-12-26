@@ -16,7 +16,7 @@ use crate::{Stances, UnitStats, formation, steering, tricks, veterancy};
 
 impl Combat {
     /// The aimed blows of the last tick that struck nobody: (striker,
-    /// aim), for [`Event::Whiff`].
+    /// aim), for [`super::Event::Whiff`].
     pub(crate) fn whiffs(&self) -> &[(RegimentHandle, Angle)] {
         &self.whiffs
     }

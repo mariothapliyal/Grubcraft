@@ -71,7 +71,7 @@ pub struct Block {
     /// from `CHARGE_TICKS` as a charge hits home.
     pub charge: u16,
     /// How hard a charge that ploughed into its ranks still drives it
-    /// back: 1 while more than [`DENT_EASE_TICKS`] of it are left, falling
+    /// back: 1 while more than [`super::DENT_EASE_TICKS`] of it are left, falling
     /// to 0 as the regiment holds again (`RegimentView::ploughed`), and
     /// which regiment charged: the line dents where that charge went in.
     pub ploughed: f32,
@@ -199,7 +199,7 @@ impl Fighter {
     }
 }
 
-/// A charge's dent in a line (see [`Puppets::dent`]), in the line's own
+/// A charge's dent in a line (see [`super::Puppets::dent`]), in the line's own
 /// frame: where the charger stands and the way it drives, how far either
 /// side of it the line gives, where the line starts along that way and how
 /// deep it is, and how far it dents at most, in tiles.
@@ -285,7 +285,7 @@ pub enum Move {
     /// A champion who has won his duel.
     Cheer,
     /// Playing his half of matched kill `pair` (an index into the table
-    /// given to [`Puppets::set_kills`]), `at` of the way through.
+    /// given to [`super::Puppets::set_kills`]), `at` of the way through.
     Kill { pair: u16, at: f32 },
     /// A champion playing the victim's half of matched kill `pair`, `at` of
     /// the way through, until he falls.

@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// What a unit type with `stats`, `unit` in Conquest, weighs on the ground
-/// (see [`nav::Load`]): siege engines and artillery most, then heavy
+/// (see [`crate::nav::Load`]): siege engines and artillery most, then heavy
 /// cavalry and monsters.
 pub(super) fn load_of(stats: &UnitStats, unit: Option<&ConquestUnit>) -> Load {
     if stats.mass != Mass::Heavy {
@@ -23,7 +23,7 @@ pub(super) fn load_of(stats: &UnitStats, unit: Option<&ConquestUnit>) -> Load {
 }
 
 impl World {
-    /// [`Command::SpawnHero`]: `player` puts hero `unit` down at
+    /// [`crate::Command::SpawnHero`]: `player` puts hero `unit` down at
     /// `position`, at `level`.
     pub(super) fn spawn_hero(
         &mut self,
@@ -64,7 +64,7 @@ impl World {
         true
     }
 
-    /// [`Command::SpawnRegiment`]: a full-strength regiment of `unit` for
+    /// [`crate::Command::SpawnRegiment`]: a full-strength regiment of `unit` for
     /// `player`, on ground a soldier can stand on (a regiment set down off
     /// the edge, in deep water or inside a cliff would fall or be stuck
     /// from its first tick) and inside their zone while deploying, if they
@@ -94,7 +94,7 @@ impl World {
         Some(h)
     }
 
-    /// [`Command::SpawnCopy`]: a hero raised at `level` with its `items`,
+    /// [`crate::Command::SpawnCopy`]: a hero raised at `level` with its `items`,
     /// or a regiment of `models` soldiers, `files` to a rank, at veteran
     /// rank `rank`.
     pub(super) fn spawn_copy(

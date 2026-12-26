@@ -18,12 +18,12 @@ use crate::{
 };
 
 impl World {
-    /// The weather now (see [`sky`]), for drawing it.
+    /// The weather now (see [`crate::sky`]), for drawing it.
     pub fn weather(&self) -> Weather {
         self.sky.weather()
     }
 
-    /// The time of day now (see [`sky`]).
+    /// The time of day now (see [`crate::sky`]).
     pub fn daylight(&self) -> Daylight {
         self.sky.daylight(self.tick)
     }
@@ -57,7 +57,7 @@ impl World {
     }
 
     /// Whether `point` is where `player`'s undead don't crumble: near one
-    /// of their finished Reliquaries or main buildings (see [`tithe`]).
+    /// of their finished Reliquaries or main buildings (see [`crate::tithe`]).
     pub fn keeps_at(&self, player: PlayerId, point: FxVec2) -> bool {
         self.conquest
             .as_ref()
@@ -65,25 +65,25 @@ impl World {
     }
 
     /// The hamlet nearest `at`, within `tiles` of it, that `player` could
-    /// hire militia from: one no enemy of theirs holds (see [`tithe`]).
+    /// hire militia from: one no enemy of theirs holds (see [`crate::tithe`]).
     pub fn hamlet_near(&self, player: PlayerId, at: FxVec2, tiles: u8) -> Option<FxVec2> {
         (self.conquest.as_ref())?.hamlet_near(&self.regiments, &self.stances, player, at, tiles)
     }
 
-    /// Regiment `h`'s cocoon (see [`evolve`]): ticks left and the unit type
+    /// Regiment `h`'s cocoon (see [`crate::evolve`]): ticks left and the unit type
     /// it comes out as, if it is in one.
     pub fn cocoon_of(&self, h: RegimentHandle) -> Option<(u16, UnitId)> {
         self.regiments.cocoon_of(h)
     }
 
-    /// The field's graves (see [`tithe`]): where each lies and its
+    /// The field's graves (see [`crate::tithe`]): where each lies and its
     /// corpses, oldest first. None outside a Conquest match with a Tithe
     /// player.
     pub fn graves(&self) -> impl Iterator<Item = (FxVec2, u16)> + '_ {
         self.conquest.iter().flat_map(|c| c.tithe.graves())
     }
 
-    /// The corpses within `tiles` of `at` (see [`tithe`]).
+    /// The corpses within `tiles` of `at` (see [`crate::tithe`]).
     pub fn corpses_near(&self, at: FxVec2, tiles: u8) -> u32 {
         self.conquest
             .as_ref()
@@ -234,7 +234,7 @@ impl World {
         })
     }
 
-    /// Whether regiment `h` stands on a wall (see [`manning`]).
+    /// Whether regiment `h` stands on a wall (see [`crate::manning`]).
     pub fn on_wall(&self, h: RegimentHandle) -> bool {
         self.regiments
             .resolve(h)
@@ -258,7 +258,7 @@ impl World {
 
     /// What raising `player`'s wall tile `h` a level would do: the next
     /// level, how many tiles it raises and what that costs, or why it
-    /// can't (see [`Command::RaiseWall`]). A side that can't pay gets
+    /// can't (see [`crate::Command::RaiseWall`]). A side that can't pay gets
     /// [`WallRaise::afford`] false, not a refusal, so the price can still
     /// be shown.
     pub fn wall_level(&self, player: PlayerId, h: StructureHandle) -> Result<WallRaise, Refusal> {
@@ -376,7 +376,7 @@ impl World {
     }
 
     /// Whether `post` is a trade post for `player`'s caravans now: the
-    /// check [`Command::Trade`] makes of it (Conquest only).
+    /// check [`crate::Command::Trade`] makes of it (Conquest only).
     pub fn is_trade_post(&self, player: PlayerId, post: TradePost) -> bool {
         (self.conquest.as_ref()).is_some_and(|c| c.is_trade_post(player, &self.stances, post))
     }
@@ -453,7 +453,7 @@ impl World {
     }
 
     /// Whether the armies are still deploying: time stands still, and only
-    /// placing, formations and readiness are accepted (see [`deploy`]).
+    /// placing, formations and readiness are accepted (see [`crate::deploy`]).
     pub fn deploying(&self) -> bool {
         self.deploy.active(self.tick)
     }
@@ -501,7 +501,7 @@ impl World {
         &self.terrain
     }
 
-    /// Whether the match is played in fog of war (see [`vision`]).
+    /// Whether the match is played in fog of war (see [`crate::vision`]).
     pub fn fog(&self) -> bool {
         self.vision.fogged()
     }
@@ -535,7 +535,7 @@ impl World {
 
     /// Whether `party` may go after regiment `h`: it sees it, or only the
     /// dark hides it from it (an army is heard in the dark, but not through
-    /// fog of war; see [`vision`]).
+    /// fog of war; see [`crate::vision`]).
     pub fn faces(&self, party: PlayerId, h: RegimentHandle) -> bool {
         self.sees(party, h)
             || (!self.deploying()
@@ -546,7 +546,7 @@ impl World {
     }
 
     /// Whether regiment `h` is hidden from its enemies by the dark alone,
-    /// not by cover (see [`vision`]).
+    /// not by cover (see [`crate::vision`]).
     pub fn in_dark(&self, h: RegimentHandle) -> bool {
         !self.deploying()
             && self
@@ -556,7 +556,7 @@ impl World {
     }
 
     /// How far each soldier of regiment `h` stands off his slot, in slot
-    /// order: nothing while it sleeps, or if `h` is gone (see [`bodies`]).
+    /// order: nothing while it sleeps, or if `h` is gone (see [`crate::bodies`]).
     pub fn men_off_slot(&self, h: RegimentHandle) -> impl Iterator<Item = FxVec2> + '_ {
         let i = self.regiments.resolve(h);
         let n = i.map_or(0, |i| usize::from(self.regiments.models[i]));
@@ -572,7 +572,7 @@ impl World {
     }
 
     /// Where each soldier of regiment `h` stands, in slot order: his slot,
-    /// or where his body has been pushed to off it (see [`bodies`]);
+    /// or where his body has been pushed to off it (see [`crate::bodies`]);
     /// nothing if `h` is gone.
     pub fn men_at(&self, h: RegimentHandle) -> impl Iterator<Item = FxVec2> + '_ {
         let i = self.regiments.resolve(h);
@@ -580,7 +580,7 @@ impl World {
         (0..n).filter_map(move |k| i.map(|i| combat::man_pos(&self.regiments, &self.units, i, k)))
     }
 
-    /// Whether `party`'s side can see regiment `h` (see [`vision`]). Always
+    /// Whether `party`'s side can see regiment `h` (see [`crate::vision`]). Always
     /// true on a map with no cover and no fog of war, and for a party's own
     /// and its allies' regiments; false for a regiment that is gone.
     /// While deploying, no enemy regiment is seen.
@@ -618,13 +618,13 @@ impl World {
     }
 
     /// The tick Conquest player `party` is out unless it lays a main
-    /// building first, while it has none ([`EXILE_TICKS`] after it lost
+    /// building first, while it has none ([`crate::EXILE_TICKS`] after it lost
     /// its last).
     pub fn exiled(&self, party: PlayerId) -> Option<u32> {
         self.judge.throne()?.exiled(party)
     }
 
-    /// Whether `party` has surrendered ([`Command::Concede`]).
+    /// Whether `party` has surrendered ([`crate::Command::Concede`]).
     pub fn has_conceded(&self, party: PlayerId) -> bool {
         self.judge.has_conceded(party)
     }
@@ -649,7 +649,7 @@ impl World {
     }
 
     /// Whether cover or the lie of the land hides regiment `h` from every
-    /// enemy of its owner (see [`vision`]; being out of reach in fog of war
+    /// enemy of its owner (see [`crate::vision`]; being out of reach in fog of war
     /// is not hiding).
     pub fn hidden(&self, h: RegimentHandle) -> bool {
         self.regiments.resolve(h).is_some_and(|i| {
@@ -734,14 +734,14 @@ impl World {
         self.champions.as_ref()?.challenge()
     }
 
-    /// Each side's general, once picked (see [`generals`]): none in
+    /// Each side's general, once picked (see [`crate::generals`]): none in
     /// Conquest.
     pub fn generals(&self) -> impl Iterator<Item = &General> {
         self.generals.iter().flat_map(Generals::iter)
     }
 
     /// Every player's heroes, standing or fallen (see [`heroes`]): hired
-    /// in Conquest, or placed in a Field Battle ([`Command::SpawnHero`]).
+    /// in Conquest, or placed in a Field Battle ([`crate::Command::SpawnHero`]).
     pub fn heroes(&self) -> impl Iterator<Item = &heroes::Hero> {
         self.heroes.iter()
     }

@@ -177,7 +177,7 @@ pub struct Corpse {
     pub rest_lift: f32,
     pub owner: u8,
     pub unit: u16,
-    /// His look, as he had it standing ([`Soldier::look`]).
+    /// His look, as he had it standing ([`super::Soldier::look`]).
     pub look: u8,
     /// How high he is off the ground, in tiles: a man thrown by the blow
     /// that killed him, in the air.
@@ -191,7 +191,7 @@ pub struct Corpse {
     /// Killed lying down, knocked off his feet: he lies as he was, in the
     /// last of his death move.
     pub lying: bool,
-    /// The matched kill he fell to (as for [`Move::Kill`]): he plays its
+    /// The matched kill he fell to (as for [`super::Move::Kill`]): he plays its
     /// victim's half, which starts with his killer's, `age` + its contact
     /// seconds ago. `None` for his own death.
     pub kill: Option<u16>,

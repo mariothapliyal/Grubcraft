@@ -411,7 +411,7 @@ impl Regiments {
     /// Set regiment `h` to stand fast, or stop (`on` false): it halts
     /// where it stands, fights only what reaches it (turning to face it),
     /// never presses after a foe or steps aside for friends, and a foe that
-    /// outfights it drives it back at [`HOLD_DRIVEN_PERCENT`] of the pace
+    /// outfights it drives it back at [`super::HOLD_DRIVEN_PERCENT`] of the pace
     /// (see [`Regiments::driven_pace`]). Routing regiments don't listen.
     /// Any move, attack, fall back or run lifts it. Returns whether that
     /// changed anything.
@@ -457,8 +457,8 @@ impl Regiments {
         core::mem::replace(&mut self.skirmish[i], on) != on
     }
 
-    /// Regiment `h` runs where it is going (see [`RUN_PERCENT`]), for up
-    /// to [`RUN_TICKS`]. Refused with nowhere to go, in a fight, falling
+    /// Regiment `h` runs where it is going (see [`super::RUN_PERCENT`]), for up
+    /// to [`super::RUN_TICKS`]. Refused with nowhere to go, in a fight, falling
     /// back, routing, winded, running already, in a shield wall (which
     /// can't run) or in a column (already at its quick march).
     pub(crate) fn run(&mut self, h: RegimentHandle) -> bool {

@@ -49,7 +49,7 @@ const RETAKE_REACH: f32 = 100.0;
 /// clear of a gap, in tiles.
 const STAND_BACK: f32 = 10.0;
 
-/// Where the enemies at its buildings (`threat`, from [`threat_to_home`])
+/// Where the enemies at its buildings (`threat`, from [`super::threat_to_home`])
 /// keep an army home to defend, if they do: one going for the Heart
 /// (`on_heart`) or not, its wave `ready` or not, the Heart standing as
 /// `heart` gives it (see [`defends`]).
