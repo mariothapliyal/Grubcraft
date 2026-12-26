@@ -1,12 +1,10 @@
 use super::*;
 use gc_data::army;
 
-use crate::draw::text_width;
-use crate::draw::{DrawList, SOLID};
-use crate::lobby::{AI_LEVELS, Budget, MAX_PLAYERS, SiegeClock, SlotKind, TimeOfDay, Victory};
+use crate::draw::{DrawList, SOLID, text_width};
 use crate::lobby::{
-    DEFAULT_MAP, DiscoveredGame, LobbyState, MAPS, MatchStart, NetError, NetEvent, Profile,
-    SlotEdit,
+    AI_LEVELS, Budget, DEFAULT_MAP, DiscoveredGame, LobbyState, MAPS, MAX_PLAYERS, MatchStart,
+    NetError, NetEvent, Profile, SiegeClock, SlotEdit, SlotKind, TimeOfDay, Victory,
 };
 use crate::menu::lobby_page::{FACTION_W, LEAST_ROW, TEAM_W, lobby_sizes, team_names};
 use crate::remember::HostMemory;
