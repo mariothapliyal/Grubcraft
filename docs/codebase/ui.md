@@ -122,7 +122,7 @@ Menus follow the same path with `Ui` instead of `Hud`: `Ui::begin_frame(input, s
 - **Add a grid order:** a slot constant and an icon in `gc_ui::hud`, the slot's text in `run_hud`, the action in `battle_press`, the key in `window_event` (`input.rs`), a line in `HELP_GROUPS`, and `docs/quick-reference.md`.
 - **Add a building action:** `Action` in `conquest_card.rs`, its slot in the card builder, its words in `describe_card`, its effect in `card_press`.
 - **Add news:** a pure line function with a test next to the system, a call from `leave_marks` (`marks.rs`), and `HudState::note` if it has a place.
-- **Add a unit or a building:** bake the portraits again, `cargo run -p gc_artbake --release -- --portraits`, look at `assets/portraits.png`, and commit it with its list and manifest. How each is framed is in `tools/gc_artbake/src/portraits/subjects.rs`.
+- **Add a unit or a building:** add its line to the end of `assets/portraits.txt` (its name, a tab, the model it wears), make its picture (`assets-src/portraits/README.md`), and give `assets/portraits.png`, the stand-in, room for one more cell.
 - **Add an alert kind:** `AlertKind` in `alerts.rs` (letter and colour), then `HudState::note`.
 - **Change a colour:** `gc_ui::ui::theme`. Team colours: `PLAYER_COLORS`, which reach the field through `Party::color` and `color_of` in `main.rs`.
 - **Add a Guide entry:** the faction's file in `data/guide`, or `mechanics_data::entries`. Tests fail if a roster name has no entry or an entry names nothing.

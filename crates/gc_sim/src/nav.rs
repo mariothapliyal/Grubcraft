@@ -1254,15 +1254,10 @@ impl Queue {
 impl Nav {
     /// `costs` holds one cost per cell, row by row, for a map `map_tiles`
     /// tiles across ([`CELLS_PER_TILE`] cells per tile). Empty means an open
-    /// plane with no obstacles.
-    pub fn new(costs: &[u8], map_tiles: u32, regiments: usize) -> Nav {
-        Nav::standing(costs, map_tiles, regiments, core::iter::empty(), Vec::new())
-    }
-
-    /// [`Nav::new`] with something already standing on each of `standing`'s
-    /// tiles (`[x, y, w, d]`, those on the map), as a building would
-    /// ([`Nav::set_built`]): thicket, which clearing takes away; and the
-    /// tiles' `going` (see [`going_of`]; empty for all open going).
+    /// plane with no obstacles. Something already stands on each of
+    /// `standing`'s tiles (`[x, y, w, d]`, those on the map), as a building
+    /// would ([`Nav::set_built`]): thicket, which clearing takes away. `going`
+    /// is the tiles' going (see [`going_of`]; empty for all open going).
     pub(crate) fn standing(
         costs: &[u8],
         map_tiles: u32,
@@ -2180,37 +2175,6 @@ impl Nav {
     /// Regiment slot `i` was stopped by blocked ground: find a new route.
     pub(crate) fn lost(&mut self, i: usize) {
         self.stop(i);
-    }
-
-    /// Give regiment slot `i` the route it has in `from`, a world on the same
-    /// map; if it is waiting for a search there, it waits here too (behind
-    /// any copied before it).
-    pub(crate) fn copy_route(&mut self, from: &Nav, i: usize) {
-        self.route[i] = from.route[i];
-        self.goal[i] = from.goal[i];
-        self.found[i] = from.found[i];
-        self.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS]
-            .copy_from_slice(&from.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS]);
-        self.way_len[i] = from.way_len[i];
-        self.way_next[i] = from.way_next[i];
-        self.partial[i] = from.partial[i];
-    }
-
-    /// Queue the searches waiting in `from` for the regiments `copied` says
-    /// were copied here, in the same order.
-    pub(crate) fn copy_queue(&mut self, from: &Nav, copied: impl Fn(usize) -> bool) {
-        for i in from.queue.iter() {
-            let i = i as usize;
-            if copied(i) {
-                self.queue.push(i);
-            }
-        }
-        for i in from.later.iter() {
-            let i = i as usize;
-            if copied(i) {
-                self.later.push(i);
-            }
-        }
     }
 
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {

@@ -258,7 +258,7 @@ player has used all of them a Shift order is refused and an attack-move marches 
 | `steer_tests.rs` | the hand-steered hero |
 | `tests/determinism.rs`, `gc_replay/tests/goldens.rs` | hashes on every platform and across versions |
 | `tests/no_alloc_in_tick.rs`, `tests/no_floats.rs` | no heap in a tick, no floats |
-| `tests/fork.rs` | a copied world plays on exactly like the original |
+| `tests/fork.rs` | a cloned world plays on exactly like the original; scratch worlds |
 | `gc_map/tests/marches.rs` | a report, not a gate: march times over 42 marches (`--ignored --nocapture`) |
 | `gc_map/tests/ford_crossing.rs` | ten regiments over a ford, nobody on deep water |
 | stress `gated-towns`, `brigade-*`, `rally-point`, `make-way` | real roster and buildings; run with `STRESS=name scripts/pre-pr-check.sh` |

@@ -48,14 +48,6 @@ impl Class {
             Class::Line
         }
     }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Class::Line => "line",
-            Class::Shock => "shock",
-            Class::Ranged => "ranged",
-        }
-    }
 }
 
 /// A regiment type as the AI reads it.

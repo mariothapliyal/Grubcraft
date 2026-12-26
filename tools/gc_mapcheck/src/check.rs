@@ -501,7 +501,7 @@ fn connectivity(map: &Map, walk: &[bool], from: &[Search], r: &mut Report) {
 }
 
 /// How wide a formation can march between the starts, the Heart and the
-/// Shrines ([`gc_map::grown::preset::formation_width`]): noted for every
+/// Shrines ([`gc_map::grown::preset::Formations`]): noted for every
 /// Conquest map, and an error under
 /// [`gc_map::grown::preset::BIG_FORMATION_TILES`] on a launch map (a grown
 /// map with a preset: Hollow Lung's bowl and rim, Marrowfen's fords and

@@ -644,18 +644,6 @@ impl Mixer {
                     echo: of(echo),
                 });
             }
-            Command::StopEffects => {
-                for v in self.voices.iter_mut().chain(&mut self.tails) {
-                    v.active = false;
-                }
-                self.waiting.fill(None);
-                self.reverb.clear();
-                (self.duck, self.asked, self.din) = (0.0, 0.0, 0.0);
-                for bed in self.beds.iter_mut().flatten() {
-                    bed.target.0 = 0.0;
-                    bed.level = 0.0;
-                }
-            }
         }
     }
 
@@ -1332,17 +1320,6 @@ mod tests {
     }
 
     #[test]
-    fn stop_effects_silences_them() {
-        let (mut mixer, tx, meter) = rig(4000);
-        tx.push(play(SoundId::Clash, 255, 0, 100));
-        render(&mut mixer, 64);
-        tx.push(Command::StopEffects);
-        flush(&mut mixer);
-        assert_eq!(peak(&render(&mut mixer, 64)), 0.0);
-        assert_eq!(meter.active.load(Ordering::Relaxed), 0);
-    }
-
-    #[test]
     fn music_loops_and_follows_intensity() {
         let (mut mixer, tx, _) = rig(100);
         // Off by default.
@@ -1620,16 +1597,9 @@ mod tests {
     }
 
     #[test]
-    fn beds_are_not_one_shots_and_stop_effects_silences_them() {
+    fn beds_are_not_one_shots() {
         let (mut mixer, tx) = bed_rig();
         tx.push(muffled(SoundId::BedWind, 0));
-        assert_eq!(peak(&render(&mut mixer, 512)), 0.0);
-        tx.push(bed(0, 255, 0, 0));
-        for _ in 0..40 {
-            render(&mut mixer, 512);
-        }
-        tx.push(Command::StopEffects);
-        flush(&mut mixer);
         assert_eq!(peak(&render(&mut mixer, 512)), 0.0);
     }
 
