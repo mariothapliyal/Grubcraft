@@ -39,7 +39,7 @@ fn habitat_ground(pattern: u32, xz: vec2<f32>, px: f32) -> Habitat {
             // Cushions of dark wood and leaf, in flower on their crowns, with
             // the turf between them.
             let moor = smoothstep(0.38, 0.66, fbm(xz * 0.35 + vec2<f32>(4.0, 13.0)));
-            let cushion = smoothstep(0.30, 0.72, read_noise(xz * 1.35 + 3.0) * 0.6 + read_noise(xz * 3.7 + 11.0) * 0.4);
+            let cushion = smoothstep(0.30, 0.72, read_noise(xz * 1.35 + 3.0) * 0.6 + vnoise(xz * 3.7 + 11.0) * 0.4);
             let flower = cushion * smoothstep(0.35, 0.65, read_noise(xz * 0.47 + 21.0));
             var c = mix(vec3<f32>(0.026, 0.023, 0.013), vec3<f32>(0.062, 0.050, 0.030), cushion);
             c = mix(c, vec3<f32>(0.125, 0.058, 0.098), flower * 0.8);
