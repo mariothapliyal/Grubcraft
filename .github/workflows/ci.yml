@@ -44,6 +44,42 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
+  scope:
+    # What a pull request can leave to main. Anywhere else, and whenever the
+    # list of changed files can't be read, everything runs.
+    name: What this change needs
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.files.outputs.windows }}
+      drawing: ${{ steps.files.outputs.drawing }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the changed files
+        id: files
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          # The names of the changed files, and each changed line that says
+          # what system it is for.
+          files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, .previous_filename // empty, ((.patch // "") | split("\n")[] | select(test("^[+-].*(cfg.*(windows|unix|target_)|std::os::)")))') && [ -n "$files" ] || exit 0
+
+          # The debug tests on Windows: the build, the platform layer and the
+          # other files with code of Windows' own, or a change that adds some.
+          windows='^(crates/gc_platform/|crates/gc_(art/src/lib|game/src/updater)\.rs|rust-toolchain|\.github/(actions/|workflows/(ci|latest|release)\.yml))|(^|/)(Cargo\.[a-z]+|build\.rs)$|^[+-].*(cfg|std::os::)'
+          if ! grep -qE "$windows" <<<"$files"; then
+            echo "windows=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing of Windows' own changed: its debug tests run on main."
+          fi
+
+          # The Windows smoke and update runs: anything drawn differently.
+          drawing='^(crates/gc_(render|platform|art|assets|type)/|crates/gc_game/(build\.rs|src/(main|startup|art|art_ahead|models|options|resolution|updater)\.rs)|assets/|rust-toolchain|scripts/(bundle-windows|smoke-run|art-files)|\.github/)|(^|/)Cargo\.|\.wgsl$'
+          if ! grep -qE "$drawing" <<<"$files"; then
+            echo "drawing=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing drawn differently: the Windows smoke runs wait for main."
+          fi
+
   lint:
     name: Format and lint
     if: ${{ !inputs.skip-tests }}
@@ -110,24 +146,24 @@ jobs:
 
   test:
     # The determinism tests must produce identical hashes on every platform:
-    # this is what lets Mac and Windows players share a lockstep match.
-    # Linux and Windows run the debug tests and the release checks side by
-    # side, which saves the slowest systems 6 to 13 minutes. On Linux the
-    # whole battles (Conquest AI games and stress scenarios, about 13 minutes)
-    # have a job of their own beside the other release checks. Mac machines
-    # are few and quick, so one runs the debug and release tests (test-mac
-    # below, not on pull requests).
+    # this is what lets Mac and Windows players share a lockstep match. The
+    # debug tests and the release checks run side by side. On Linux the debug
+    # tests are split in two (the game, and every other crate), and so are the
+    # whole battles. Windows' debug tests are a job of their own below, which
+    # most pull requests leave to main. Mac machines are few and quick, so one
+    # runs the debug and release tests (test-mac below, not on pull requests).
     name: Test (${{ matrix.name }})
     if: ${{ !inputs.skip-tests }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows x64, os: windows-latest, debug: true }
           - { name: Windows x64 release, os: windows-latest, release: true }
-          - { name: Linux x64, os: ubuntu-latest, debug: true }
+          - { name: Linux x64 game, os: ubuntu-latest, debug: true, packages: -p gc_game }
+          - { name: Linux x64 other crates, os: ubuntu-latest, debug: true, packages: --workspace --exclude gc_game }
           - { name: Linux x64 release, os: ubuntu-latest, release: true }
-          - { name: Linux x64 battles, os: ubuntu-latest, battles: true }
+          - { name: Linux x64 battles, os: ubuntu-latest, battles: games }
+          - { name: Linux x64 stress, os: ubuntu-latest, battles: stress }
     runs-on: ${{ matrix.os }}
     steps: &test-steps
       - uses: actions/checkout@v4
@@ -136,11 +172,11 @@ jobs:
           alsa: 'true'
           cache-key: ${{ matrix.name }}
       - uses: ./.github/actions/art
-      - run: cargo test --workspace
+      - run: cargo test ${{ matrix.packages || '--workspace' }}
         if: matrix.debug
       # Only the tests of the code the feature adds; the rest have just run.
       - name: Data reload tests (dev feature)
-        if: matrix.debug && runner.os == 'Linux'
+        if: matrix.packages == '-p gc_game'
         run: cargo test -p gc_game --bins --features dev sandbox
       - name: Determinism in release mode
         if: matrix.release
@@ -159,12 +195,12 @@ jobs:
       # One Warlord battle played twice must match. The 72-battle Warlord
       # against General contest is a balance run and runs in batch.yml.
       - name: Warlord determinism in release mode
-        if: matrix.battles
+        if: matrix.battles == 'games'
         run: cargo test --release -p gc_ai --test versus a_warlord_battle_plays_out_the_same_every_time
       # Whole AI-only Conquest games, which take minutes in a debug build:
       # the "AI uses it" checks (docs/40-real-play-checks.md).
       - name: Conquest AI games in release mode
-        if: matrix.battles
+        if: matrix.battles == 'games'
         run: cargo test --release -p gc_game ai_only -- --ignored
       # The real-play stress scenarios (docs/40-real-play-checks.md): a
       # gate, a bridge under fire, a retreat through woods and a computer
@@ -173,10 +209,10 @@ jobs:
       # real-match screenshots, which take an hour or more, run once per
       # batch of merges in batch.yml.
       - name: Stress scenarios in release mode
-        if: matrix.battles
+        if: matrix.battles == 'stress'
         run: cargo test --release -p gc_game stress_suite -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
-        if: matrix.battles && !cancelled()
+        if: matrix.battles == 'stress' && !cancelled()
         with:
           name: stress-report
           path: target/stress/report.txt
@@ -201,7 +237,7 @@ jobs:
       # 6 GB budget and the simulation's big-map heap budget (seconds in
       # release).
       - name: Conquest soak
-        if: matrix.battles
+        if: matrix.battles == 'games'
         run: cargo test --release -p gc_game conquest_soak -- --ignored --nocapture
       # Counts instructions under valgrind, which a busy runner cannot skew,
       # and compares them with tools/gc_bench/baseline.json.
@@ -216,6 +252,21 @@ jobs:
           name: bench-instructions
           path: target/bench/instructions.json
           retention-days: 14
+
+  test-windows:
+    # Windows' debug tests take twice as long to build as Linux's, so a pull
+    # request runs them only when it changes something of Windows' own (the
+    # scope job). Main always does, and "latest" waits for them. Determinism
+    # and the golden replays run on Windows on every pull request, above.
+    name: Test (${{ matrix.name }})
+    needs: [scope]
+    if: ${{ !inputs.skip-tests && needs.scope.outputs.windows != 'false' }}
+    strategy:
+      matrix:
+        include:
+          - { name: Windows x64, os: windows-latest, debug: true }
+    runs-on: ${{ matrix.os }}
+    steps: *test-steps
 
   test-mac:
     # Not on pull requests (see the top of this file). The same steps as
@@ -321,27 +372,15 @@ jobs:
 
   windows-exe:
     name: Windows build
+    # A pull request runs the smoke and update runs below (about 10 minutes)
+    # only when it touches what they check: drawing, the art, the window,
+    # updating or the build (the scope job). Main always runs them before
+    # "latest" is published, and the Linux smoke run is on every PR. The
+    # Vulkan run (4 minutes) waits for main whatever changed.
+    needs: [scope]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      # The smoke and update runs below take about 13 minutes. A pull request
-      # runs them only when it touches what they check: drawing, the art, the
-      # window, updating or the build itself. They always run on main, before
-      # "latest" is published, and the Linux smoke run is on every PR. When
-      # the list of files cannot be read, they run.
-      - name: Does this pull request touch drawing?
-        id: drawing
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          paths='^(crates/gc_(render|platform|art|assets|type)/|crates/gc_game/(build\.rs|src/(main|startup|art|art_ahead|models|options|resolution|updater)\.rs)|assets/|rust-toolchain|scripts/(bundle-windows|smoke-run|art-files)|\.github/)|(^|/)Cargo\.|\.wgsl$'
-          if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, .previous_filename // empty') && [ -n "$files" ] && ! grep -qE "$paths" <<<"$files"; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Nothing drawn differently: the smoke runs wait for main."
-          fi
       - uses: ./.github/actions/rust
       - uses: ./.github/actions/art
       - run: ./scripts/bundle-windows.ps1
@@ -364,7 +403,7 @@ jobs:
       # takes 148 s with the art of the new look, 115 of them waiting for
       # WARP to copy the models. (An M4 Mac starts a match in 6 s.)
       - name: Smoke run of the zip (Direct3D 12, WARP)
-        if: ${{ !inputs.skip-tests && steps.drawing.outputs.skip != 'true' }}
+        if: ${{ !inputs.skip-tests && needs.scope.outputs.drawing != 'false' }}
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Direct3D 12 (DXC)
@@ -376,7 +415,7 @@ jobs:
       # renames itself and its DLLs aside and moves the zip's files in. The
       # Vulkan run below then starts the swapped-in folder.
       - name: Update the folder from the zip
-        if: ${{ !inputs.skip-tests && steps.drawing.outputs.skip != 'true' }}
+        if: ${{ !inputs.skip-tests && needs.scope.outputs.drawing != 'false' }}
         shell: pwsh
         run: |
           $zip = (Resolve-Path target/Grubcraft-Windows.zip).Path
@@ -400,7 +439,7 @@ jobs:
       # the game takes Vulkan first on Windows. Mesa's lavapipe stands in for
       # the GPU. (On Linux its first frame came after 33 s here.)
       - name: Vulkan runtime and lavapipe
-        if: ${{ !inputs.skip-tests && steps.drawing.outputs.skip != 'true' }}
+        if: ${{ !inputs.skip-tests && github.event_name != 'pull_request' }}
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
           install_runtime_only: true
@@ -408,7 +447,7 @@ jobs:
           cache: true
           github_token: ${{ github.token }}
       - name: Smoke run of the zip (Vulkan, lavapipe, main menu)
-        if: ${{ !inputs.skip-tests && steps.drawing.outputs.skip != 'true' }}
+        if: ${{ !inputs.skip-tests && github.event_name != 'pull_request' }}
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Vulkan
