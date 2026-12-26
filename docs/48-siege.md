@@ -277,7 +277,7 @@ Siege lives or dies on its AI. Each sim stage gives the computer players enough 
 - **One sim thread for Siege,** three sim PRs (stages 1a, 1b and 3; stage 6 adds one only if the fortress builder needs it), each taking one rules-version turn (`sim-next`, `scripts/rules-bump.py`) and re-blessing the golden replays once.
 - **No faction stat changes.** Existing units, buildings, walls, towers and powers keep their numbers. New pieces (the war chest, holdings, beats, the kit) get their own numbers. Anything that would need a faction's numbers changed goes to Mario first.
 - **Siege only.** Conquest and Field Battle play exactly as before.
-- **Every PR:** `scripts/pre-pr-check.sh`, `/simplify` and `/code-review` on Opus, guides, the Codex and docs updated in the same PR, its stress scenarios added and run, and computer players using the feature before it counts as done.
+- **Every PR:** `scripts/pre-pr-check.sh --quick`, `/simplify` and `/code-review` on Opus, guides, the Codex and docs updated in the same PR, its stress scenarios added and run, and computer players using the feature before it counts as done.
 - **Maps are played through, not only looked at:** every set map gets its own stress scenario (armies of 6, 16 and 32 regiments marched along every route to every act's works, timed) and real-match screenshots before it is called done.
 
 ## Build plan

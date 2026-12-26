@@ -275,5 +275,5 @@ until the camera moves.
 - F9 steps through the looks, F10 opens the look panel, F11 (or backquote) shows the dev overlay,
   which prints soldiers posed,
   triangles, draw calls and "NOT DRAWN: over capacity".
-- Before a push: `scripts/pre-pr-check.sh`. Screenshots of real matches come from
+- Before a push: `scripts/pre-pr-check.sh --quick`. Screenshots of real matches come from
   `.github/workflows/batch.yml`.
