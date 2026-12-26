@@ -76,7 +76,7 @@ The build tools need Blender's Python module (`pip install bpy` in a virtual env
 
 1. From the `source/` folder, run `bash bake.sh <script> <slug> <LOD 0 budget> <work folder>`. The LOD 0 budget is the first number in the budget table for that unit. The script builds `units/<script>.py` as a Blender file, runs `lowpoly.py` to make the game mesh and its maps, and copies the result to `/mnt/project-files/assets-src/grubcraft/choir/<slug>/`. The script names are in `facts.json`.
 2. Run `python3 gen_models.py <work folder>`. It prints the `models.ron` entries for the models built so far and writes `facts.json`. Copy the entry for the model into `assets-src/models.ron`, and check its path, height and maps.
-3. From the repository root, run `cargo run --release -p gc_artbake`. This rewrites `assets/models.pak` and `assets/models.manifest`. Commit those with the `models.ron` change, as [09 · Art and Audio](09-art-and-audio.md) describes.
+3. Bake and release it with the other art files, as [52 · Model deliveries](52-model-deliveries.md) describes.
 
 ## Known limits
 

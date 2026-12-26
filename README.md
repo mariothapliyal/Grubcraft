@@ -70,7 +70,7 @@ To measure memory on your machine: `cargo run --release -p gc_game -- --frames 6
 | `crates/gc_ai` | Computer players for Field Battle and Conquest: battle tactics, difficulty levels, personalities and the Conquest minds; they read the sim and send ordinary commands |
 | `crates/gc_game` | The game application |
 | `tools/gc_bake` | Baker: compiles `data/*.ron` into the asset pack |
-| `tools/gc_artbake` | Art baker: rigged glTF soldiers and buildings into `assets/models.pak` |
+| `tools/gc_artbake` | Art baker: rigged glTF soldiers and buildings into the model packs |
 | `tools/gc_scenebake` | Scenery baker: trees, bushes, grass and rocks into `assets/scenery.pak` |
 | `tools/gc_sfx` | Sound generator: synthesises the effects and music loops, and layers the battle cries from recorded voices, into `assets/audio/sounds.gcsnd` |
 | `tools/gc_bench` | Headless benchmarks with budget gates |

@@ -238,7 +238,7 @@ fn bake(dir: &Folder, ron: &str) -> Result<Vec<u8>, String> {
 }
 
 fn with(bytes: &[u8], then: impl FnOnce(&Models<'_>)) {
-    crate::portraits::with_models(bytes, |m| {
+    crate::packs::with_models(bytes, |m| {
         then(m);
         Ok(())
     })

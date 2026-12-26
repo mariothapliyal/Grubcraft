@@ -86,9 +86,7 @@ The build tools need Blender's Python module, installed with `pip install bpy` i
 1. From the `source/` folder, run the model's script in `units/` with Blender's Python. It builds the model as a Blender file. Then run `lowpoly.py` on the result, which makes the game mesh and its maps. The script name for each model is in `facts.json` (for example `gnawer` or `chitin_guard`).
 2. Run `gen_models.py` from `source/` (it reads `units.json`). It copies the baked model and its maps to `/mnt/project-files/assets-src/grubcraft/brood/<slug>/` and writes the model's entry in `assets-src/models.ron`, with the height rule above and the budget for its class. `bake.sh` and `rv.sh`, beside it, run the build and bake steps and make a review sheet.
 3. Check the model's entry in `assets-src/models.ron`, including its path, height and maps.
-4. From the repository root, run `cargo run --release -p gc_artbake`. This rewrites `assets/models.pak` and `assets/models.manifest`. Commit those with the `models.ron` change, as [09 · Art and Audio](09-art-and-audio.md) describes.
-
-**Merge conflicts.** `models.pak` is a packed file, so never merge it by hand. If two branches both change it, merge main, keep both sides' entries in `models.ron`, run `gc_artbake` again to rebuild the pack, and commit the new pack.
+4. Bake and release it with the other art files, as [52 · Model deliveries](52-model-deliveries.md) describes.
 
 ## Known limits
 

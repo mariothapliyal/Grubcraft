@@ -1,6 +1,6 @@
 //! The pictures of units and buildings: which cell of the portrait atlas
 //! shows which name, and how one is framed. The atlas and its list are baked
-//! from the models (`cargo run -p gc_artbake --release -- --portraits`). A
+//! from the models (`assets-src/portraits/README.md`). A
 //! name the list lacks has no picture, and is shown by its first letter.
 
 use std::collections::HashMap;
