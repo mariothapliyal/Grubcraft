@@ -22,6 +22,14 @@ Before and after numbers from each milestone's performance pass ([12 · Performa
 
 With six players the 99th percentile of a simulation tick fell from 1.68 to 1.15 ms. A test plays changes on a grid that follows another and on one that works them out alone, and compares every number.
 
+## Tried and left out: the ground worked out once a pixel (2026-12-26)
+
+**Idea:** the ground is about half of every frame, and a pixel on a triangle's edge pays for it more than once. So draw only its depth and place first, then work out the material once for each pixel.
+
+**Why not:** on lavapipe it saved 28% of a frame. On an M4 (`four_teeth`, Ultra, 2560x1520, three pairs of runs in turns) the GPU took 12.98, 13.46 and 13.66 ms the old way and 13.13, 12.51 and 13.08 the new: 4% at best, within what two runs of one build differ by. Apple's GPUs already skip what will be covered. Nor is it the same picture to the last bit: up to 91 of 3.9 million pixels came out more than 5 of 255 apart, along cliff edges.
+
+**Learnt:** look for savings in the ground with timings from a Mac, not from lavapipe. In that pass's fragment shader `pack2x16snorm` came out as 0 on GitHub's Mac, where packing by hand did not. The branch is `claude/project-thread-59po8j`.
+
 ## The GPU's time on a Mac (2026-12-26)
 
 The game added up its passes' times to know how long the GPU takes for a frame. Apple's GPUs begin a pass long before the one ahead of it is done, so on an M4 the sum came to about three times the frame, and what goes by it (the governor on High and Ultra, the automatic resolution on Balanced and Battery) eased looks off a machine with time to spare. 0.2.0 does this. A frame's time is now the time any of its passes was at work (`busy` in `gc_render/src/timing.rs`), and the log says when the governor eases looks off or brings them back.
