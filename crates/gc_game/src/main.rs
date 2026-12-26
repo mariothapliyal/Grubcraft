@@ -1796,7 +1796,16 @@ impl Running {
                 && self.renderer.gpu_frames() >= resolution::WINDOW_FRAMES
                 && let Some(times) = self.renderer.gpu_times()
             {
-                self.governor.update(times.total, budget, preset);
+                let before = self.governor.level();
+                let level = self.governor.update(times.total, budget, preset);
+                if level != before {
+                    logln!(
+                        "grubcraft: {} of the looks eased off ({} before): the GPU takes {:.1} ms a frame, and has {budget:.1}",
+                        level,
+                        before,
+                        times.total
+                    );
+                }
                 self.renderer.reset_gpu_times();
             }
             return;

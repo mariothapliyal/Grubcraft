@@ -15,8 +15,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Timestamps a frame may write: two a pass, and the world pass's splits.
 const MAX_QUERIES: u32 = 36;
-/// Frames in flight whose timestamps can wait to be read.
-const RING: usize = 4;
+/// Frames in flight whose timestamps can wait to be read: more than there
+/// ever are, or frames would go untimed.
+const RING: usize = 6;
 
 /// One measured part of a frame: a pass, or part of the world pass.
 #[derive(Clone, Copy, Debug)]
@@ -30,9 +31,8 @@ struct Section {
 struct Slot {
     buffer: wgpu::Buffer,
     sections: Vec<Section>,
-    /// The `reset` count when the frame was copied in: a frame from before
-    /// the last reset is not added.
-    epoch: u32,
+    /// Which frame that was (see [`GpuTimer::frame`]).
+    frame: u64,
     /// Where the slot is: `FREE` to `COPIED` to `MAPPING` to `READY` (or
     /// straight back to `FREE` if the read failed) and back.
     state: Arc<AtomicU8>,
@@ -64,8 +64,15 @@ pub(crate) struct GpuTimer {
     /// ring, or timing is off).
     on: bool,
     totals: Totals,
-    /// How many times the averages have been reset.
-    epoch: u32,
+    /// Counts the frames, timed or not; a stretch with timing off counts as
+    /// one.
+    frame: u64,
+    /// The last frame read, and the timestamp at which it was done.
+    last: u64,
+    done: u64,
+    /// The last frame begun before the averages were reset: those up to it
+    /// are not added.
+    since: u64,
 }
 
 /// Each section's time summed over the frames read, for averages.
@@ -73,6 +80,8 @@ pub(crate) struct GpuTimer {
 struct Totals {
     frames: u32,
     ms: Vec<(&'static str, f64)>,
+    /// The GPU's time with any of the passes at work.
+    busy: f64,
 }
 
 /// The average milliseconds each part of a frame took on the GPU.
@@ -81,9 +90,12 @@ pub struct GpuTimes {
     /// Frames averaged.
     pub frames: u32,
     /// Each part's name ("world/terrain" for part of a pass) and average
-    /// milliseconds, in the order the frame draws them.
+    /// milliseconds, in the order the frame draws them. They may overlap.
     pub parts: Vec<(&'static str, f32)>,
-    /// The GPU's time for the whole frame: its passes added up.
+    /// The GPU's time for the whole frame: while any of its passes was at
+    /// work, and none of the frame before. (Not the passes added up: Apple's
+    /// GPUs begin a pass, its vertices, long before the one ahead of it is
+    /// done, and there the sum came to three times the frame.)
     pub total: f32,
 }
 
@@ -120,7 +132,7 @@ impl GpuTimer {
                     mapped_at_creation: false,
                 }),
                 sections: Vec::new(),
-                epoch: 0,
+                frame: 0,
                 state: Arc::new(AtomicU8::new(FREE)),
             })
             .collect();
@@ -136,12 +148,22 @@ impl GpuTimer {
             open: None,
             on: false,
             totals: Totals::default(),
-            epoch: 0,
+            frame: 0,
+            last: 0,
+            done: 0,
+            since: 0,
         })
+    }
+
+    /// Timing is on again after some frames without.
+    pub fn start(&mut self) {
+        self.frame += 1;
+        self.reset();
     }
 
     /// Start a frame's timings; nothing is written unless a slot is free.
     pub fn begin(&mut self) {
+        self.frame += 1;
         self.sections.clear();
         self.next = 0;
         self.open = None;
@@ -235,7 +257,7 @@ impl GpuTimer {
         // Swapped, so both keep their room and no frame allocates.
         std::mem::swap(&mut slot.sections, &mut self.sections);
         self.sections.clear();
-        slot.epoch = self.epoch;
+        slot.frame = self.frame;
         slot.state.store(COPIED, Ordering::Release);
     }
 
@@ -256,13 +278,20 @@ impl GpuTimer {
         }
         // Run the callbacks of any reads the GPU has finished; never wait.
         let _ = device.poll(wgpu::PollType::Poll);
+        // In the order they were drawn: a frame's time begins when the one
+        // before it was done. (Where that one was not timed, this one is not
+        // counted: it may have waited for it.)
+        self.slots.sort_unstable_by_key(|s| s.frame);
         for slot in &mut self.slots {
             if slot.state.load(Ordering::Acquire) == READY {
-                if slot.epoch == self.epoch
-                    && let Ok(data) = slot.buffer.slice(..).get_mapped_range()
-                {
+                if let Ok(data) = slot.buffer.slice(..).get_mapped_range() {
                     let ticks: &[u64] = bytemuck::cast_slice(&data);
-                    self.totals.add(&slot.sections, ticks, self.period);
+                    let busy = busy(&slot.sections, ticks, &mut self.done);
+                    let follows = slot.frame == self.last + 1;
+                    self.last = slot.frame;
+                    if follows && slot.frame > self.since {
+                        self.totals.add(&slot.sections, ticks, busy, self.period);
+                    }
                 }
                 slot.buffer.unmap();
                 slot.state.store(FREE, Ordering::Release);
@@ -284,26 +313,44 @@ impl GpuTimer {
             .iter()
             .map(|&(name, ms)| (name, (ms / n) as f32))
             .collect();
-        let total = parts
-            .iter()
-            .filter(|(name, _)| !name.contains('/'))
-            .map(|(_, ms)| ms)
-            .sum();
         GpuTimes {
             frames: self.totals.frames,
             parts,
-            total,
+            total: (self.totals.busy / n) as f32,
         }
     }
 
     pub fn reset(&mut self) {
         self.totals = Totals::default();
-        self.epoch = self.epoch.wrapping_add(1);
+        self.since = self.frame;
     }
 }
 
+/// The ticks during which any of a frame's `sections` was at work, after
+/// `done`, when the frame before was; `done` becomes when this one was.
+fn busy(sections: &[Section], ticks: &[u64], done: &mut u64) -> u64 {
+    let mut spans = [(0, 0); MAX_QUERIES as usize];
+    let spans = &mut spans[..sections.len()];
+    for (s, span) in sections.iter().zip(&mut *spans) {
+        let at = |query: u32| ticks.get(query as usize).copied().unwrap_or_default();
+        *span = (at(s.from), at(s.to));
+    }
+    spans.sort_unstable();
+    // (A frame wholly before the last one: the GPU's clock began again.)
+    if spans.iter().all(|&(_, to)| to < *done) {
+        *done = 0;
+    }
+    let mut busy = 0;
+    for &mut (from, to) in spans {
+        busy += to.saturating_sub(from.max(*done));
+        *done = to.max(*done);
+    }
+    busy
+}
+
 impl Totals {
-    fn add(&mut self, sections: &[Section], ticks: &[u64], period: f64) {
+    fn add(&mut self, sections: &[Section], ticks: &[u64], busy: u64, period: f64) {
+        self.busy += busy as f64 * period / 1e6;
         // A frame where a part was not drawn has no time for it: count it as
         // nothing rather than leaving the average to the frames that drew it.
         for s in sections {
@@ -325,7 +372,7 @@ impl GpuTimes {
     /// One line a part, for the dev overlay and `--gpu-times`.
     pub fn lines(&self) -> Vec<String> {
         let mut out = vec![format!(
-            "GPU {:.2} ms a frame ({} frames)",
+            "GPU {:.2} ms a frame ({} frames); passes may overlap",
             self.total, self.frames
         )];
         for (name, ms) in &self.parts {
@@ -337,5 +384,28 @@ impl GpuTimes {
             out.push(format!("  {name:<18} {ms:7.2} ms {share:5.1}%"));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passes_that_overlap_are_counted_once() {
+        let pass = |k: u32| Section {
+            name: "pass",
+            from: 2 * k,
+            to: 2 * k + 1,
+        };
+        let passes = [pass(0), pass(1), pass(2)];
+        let mut done = 0;
+        // One after the other, with a gap: their sum.
+        assert_eq!(busy(&passes, &[10, 20, 20, 25, 30, 31], &mut done), 16);
+        // Overlapping, and begun while the frame before was drawn.
+        assert_eq!(busy(&passes, &[25, 40, 28, 50, 45, 52], &mut done), 21);
+        assert_eq!(done, 52);
+        // The clock begins again.
+        assert_eq!(busy(&passes, &[1, 2, 2, 3, 3, 6], &mut done), 5);
     }
 }
