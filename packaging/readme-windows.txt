@@ -57,7 +57,7 @@ Joining a game
 
 Everyone must run the same version of Grubcraft. If the lobby says the
 versions differ, get the same zip from the same person, or update from the
-main menu (below) to bring everyone to the newest build.
+main menu (below) to bring everyone to the newest version.
 
 Playing over the internet: everyone installs Tailscale (tailscale.com)
 and signs in. The host shares their computer with the others from the
@@ -69,10 +69,10 @@ Updating
 --------
 Grubcraft can update itself. Keep the Grubcraft folder somewhere you can
 write to, such as your Desktop, Documents or a games folder (not Program
-Files). When a newer build is out, a line appears under the buttons in the
+Files). When a newer version is out, a line appears under the buttons in the
 main menu. Click Update, wait for it to download, then click Restart now.
-The game starts again on the new build. An update fetches only the art that
-has changed. If the main menu says that art files are missing, click Fetch
+The game starts again on the new version. An update fetches only the art
+that has changed, and goes on where it stopped if the connection breaks. If the main menu says that art files are missing, click Fetch
 them.
 If the update fails, the line says why; Try again tries once more.
 To stop the game checking, set check_for_updates to false in settings.ron.

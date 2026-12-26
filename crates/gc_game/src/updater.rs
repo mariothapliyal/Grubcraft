@@ -1,10 +1,12 @@
-//! The game updating itself from the "latest" release (docs/10, Updates).
+//! The game updating itself from this repository's releases (docs/10,
+//! Updates).
 //!
-//! The Latest workflow publishes every green build of `main` as the
-//! "latest" prerelease, with a small `build.txt` beside the zips: the
-//! commit, its time, and each zip's size and SHA-256 ([`Release::parse`]).
-//! The main menu reads it (at start, then again after a while), and when it
-//! names a newer build than this one offers Update. That downloads, checks
+//! A published version follows the published versions, and a build of `main`
+//! the builds of `main`, the "latest" prerelease ([`Channel`]). Each has a
+//! small `build.txt` beside its zips: the version, the commit, its time, and
+//! each zip's size and SHA-256 ([`Release::parse`]). The main menu reads it
+//! (at start, then again after a while), and when it names something newer
+//! than this build offers Update. That downloads, checks
 //! and swaps in the zip on a thread (`gc_platform::update`); Restart now
 //! starts the new copy and quits.
 //!
@@ -31,23 +33,66 @@ use gc_ui::menu::UpdateNote;
 /// How long after a check the main menu checks again.
 const RECHECK: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// The repository whose releases the game updates from.
-const RELEASES: &str = "https://github.com/mariothapliyal/grubcraft/releases/download";
+/// The repository whose releases the game updates from. Only the update
+/// rehearsal (`scripts/update-rehearsal.py`) builds with another address, of
+/// a server on its own machine.
+const RELEASES: &str = match option_env!("GRUBCRAFT_RELEASES") {
+    Some(stand_in) => stand_in,
+    None => "https://github.com/mariothapliyal/grubcraft/releases",
+};
 
 /// The file beside the zips that describes the build ([`Release::parse`]).
 const BUILD_FILE: &str = "build.txt";
 
-/// The release this build follows: the bundle scripts build with
-/// `GRUBCRAFT_UPDATES=latest`, the rolling prerelease of `main`. Empty in
-/// development builds, which never update.
-const FOLLOWS: &str = env!("GRUBCRAFT_UPDATES");
+/// What a build is updated from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Channel {
+    /// The builds of `main`, on the rolling prerelease "latest": the one
+    /// made from a later commit is newer.
+    Main,
+    /// The published versions: the one with the higher number is newer.
+    /// Prereleases are not among them, so never a build of `main`.
+    Versions,
+}
+
+/// The channel this build follows, which the bundle scripts build in
+/// (`GRUBCRAFT_UPDATES`). None in development builds, which never update.
+fn follows() -> Option<Channel> {
+    match env!("GRUBCRAFT_UPDATES") {
+        "latest" => Some(Channel::Main),
+        "versions" => Some(Channel::Versions),
+        _ => None,
+    }
+}
+
+impl Channel {
+    /// Where the newest build's `build.txt` is.
+    fn build_file(self) -> String {
+        match self {
+            Channel::Main => url("latest", BUILD_FILE),
+            // GitHub takes this to the newest release that is no prerelease.
+            Channel::Versions => format!("{RELEASES}/latest/download/{BUILD_FILE}"),
+        }
+    }
+}
+
+/// A version's three numbers.
+type Version = [u32; 3];
+
+/// `0.2.1` as its numbers. Nothing else is a version: it becomes part of an
+/// address.
+fn version(text: &str) -> Option<Version> {
+    let mut numbers = text.split('.').map(|n| n.parse().ok());
+    let version = [numbers.next()??, numbers.next()??, numbers.next()??];
+    numbers.next().is_none().then_some(version)
+}
 
 /// The release the art files are on (`scripts/art-files.py`).
 const ART: &str = "art";
 
 /// The address of `file` in `release`.
 fn url(release: &str, file: &str) -> String {
-    format!("{RELEASES}/{release}/{file}")
+    format!("{RELEASES}/download/{release}/{file}")
 }
 
 /// The zips this system installs from, the whole game and the game without
@@ -75,6 +120,8 @@ fn piece(file: &ArtFile) -> Piece {
 /// A published build, from its `build.txt`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Release {
+    /// Its version, if the file says.
+    version: Option<Version>,
     /// The full commit hash.
     commit: String,
     /// The commit's time, seconds since 1970.
@@ -90,6 +137,7 @@ impl Release {
     /// Read a `build.txt`: one fact a line,
     ///
     /// ```text
+    /// version 0.2.1
     /// commit 2363838...
     /// time 1765370000
     /// file Grubcraft-macOS.zip 459644336 <sha256>
@@ -102,7 +150,8 @@ impl Release {
     /// Unknown lines are skipped, so later builds can add some. `None`
     /// without a commit and a time.
     fn parse(text: &str) -> Option<Release> {
-        let (mut commit, mut time, mut assets) = (None, None, Vec::new());
+        let (mut number, mut commit, mut time) = (None, None, None);
+        let mut assets = Vec::new();
         let art: String = (text.lines())
             .filter_map(|line| Some(format!("{}\n", line.strip_prefix("art ")?.trim_end())))
             .collect();
@@ -110,6 +159,7 @@ impl Release {
         for line in text.lines() {
             let mut words = line.split_whitespace();
             match (words.next(), words.next(), words.next(), words.next()) {
+                (Some("version"), Some(v), None, None) => number = version(v),
                 (Some("commit"), Some(c), None, None) if is_hex(c) => {
                     commit = Some(c.to_ascii_lowercase());
                 }
@@ -129,6 +179,7 @@ impl Release {
             }
         }
         Some(Release {
+            version: number,
             commit: commit?,
             time: time?,
             assets,
@@ -146,10 +197,38 @@ impl Release {
         &self.commit[..self.commit.len().min(7)]
     }
 
+    /// Whether this is newer than the running build, to one who follows
+    /// `channel`.
+    fn is_news(&self, channel: Channel) -> bool {
+        match channel {
+            Channel::Main => self.is_later_than(env!("GRUBCRAFT_COMMIT"), build_time()),
+            Channel::Versions => self.version > version(env!("CARGO_PKG_VERSION")),
+        }
+    }
+
+    /// The release its files are on.
+    fn tag(&self, channel: Channel) -> Result<String, String> {
+        match channel {
+            Channel::Main => Ok("latest".into()),
+            Channel::Versions => {
+                let [a, b, c] = self.version.ok_or("the build file names no version")?;
+                Ok(format!("v{a}.{b}.{c}"))
+            }
+        }
+    }
+
+    /// What it is called in a line or in the log.
+    fn name(&self, channel: Channel) -> String {
+        match (channel, self.version) {
+            (Channel::Versions, Some([a, b, c])) => format!("Grubcraft {a}.{b}.{c}"),
+            _ => format!("main @ {}", self.short_commit()),
+        }
+    }
+
     /// Whether this release replaces a build of `commit` (short or full)
     /// made at `time`: a different commit made later. A build of a pull
     /// request's own merge commit is replaced once main moves past it.
-    fn is_newer_than(&self, commit: &str, time: u64) -> bool {
+    fn is_later_than(&self, commit: &str, time: u64) -> bool {
         let commit = commit.to_ascii_lowercase();
         let same = !commit.is_empty() && self.commit.starts_with(&commit);
         !same && self.time > time
@@ -197,7 +276,7 @@ pub struct Updater {
 /// Whether this build can update itself: a downloadable zip's build with a
 /// known commit, on a system with a published zip.
 fn can_update() -> bool {
-    !FOLLOWS.is_empty() && env!("GRUBCRAFT_COMMIT") != "local" && zip_names().is_some()
+    follows().is_some() && env!("GRUBCRAFT_COMMIT") != "local" && zip_names().is_some()
 }
 
 fn build_time() -> u64 {
@@ -211,20 +290,15 @@ fn set(phase: &Mutex<Phase>, to: Phase) {
 }
 
 /// Look for a newer build than this one.
-fn check() -> Result<Option<Release>, String> {
-    let text = update::fetch_text(&url(FOLLOWS, BUILD_FILE))?;
+fn check(channel: Channel) -> Result<Option<Release>, String> {
+    let text = update::fetch_text(&channel.build_file())?;
     let release = Release::parse(&text).ok_or("the build file is unreadable")?;
-    if release.is_newer_than(env!("GRUBCRAFT_COMMIT"), build_time()) {
-        logln!(
-            "grubcraft: update: {} is newer than this build",
-            release.short_commit()
-        );
+    let name = release.name(channel);
+    if release.is_news(channel) {
+        logln!("grubcraft: update: {name} is newer than this build");
         Ok(Some(release))
     } else {
-        logln!(
-            "grubcraft: update: up to date (latest is {})",
-            release.short_commit()
-        );
+        logln!("grubcraft: update: up to date (the newest is {name})");
         Ok(None)
     }
 }
@@ -235,7 +309,9 @@ fn check() -> Result<Option<Release>, String> {
 /// game is closing) ends the download; a swap under way always finishes.
 fn install(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
     let install = Install::current()?;
-    let release = check()?.ok_or("this build is already the newest")?;
+    let channel = follows().ok_or("this build does not update")?;
+    let release = check(channel)?.ok_or("this build is already the newest")?;
+    let tag = release.tag(channel)?;
     let [whole, without_art] = zip_names().ok_or("no download for this system")?;
     let dir = downloads()?;
     // Fetch only the art this install lacks, if the release says how.
@@ -252,25 +328,42 @@ fn install(phase: &Mutex<Phase>, stop: &AtomicBool) -> Result<(), String> {
         lacking.len(),
         art.len()
     );
+    let art_dir = dir.join(ART);
+    update::clear_others(&dir, std::slice::from_ref(zip));
+    // Room for what is still to come, and to unpack it: the program is about
+    // twice its zip, the art as big as it is there. The old copy stays until
+    // the new one runs.
+    let unpacked = if partial.is_some() {
+        zip.size * 2 + lacking.iter().map(|p| p.size).sum::<u64>()
+    } else {
+        zip.size * 3 / 2
+    };
+    let need = unpacked
+        + update::left_to_fetch(std::slice::from_ref(zip), &dir)
+        + update::left_to_fetch(&lacking, &art_dir);
+    update::check_room(&install.root, need)?;
+    if let Some(above) = dir.ancestors().find(|d| d.exists()) {
+        update::check_room(above, need)?;
+    }
     // The zip first: "latest" may be replaced any minute, the art never is.
     let wanted = [
-        (FOLLOWS, std::slice::from_ref(zip), dir.clone()),
-        (ART, &lacking[..], dir.join(ART)),
+        (&*tag, std::slice::from_ref(zip), dir.clone()),
+        (ART, &lacking[..], art_dir.clone()),
     ];
     fetch(&wanted, phase, stop)?;
     set(phase, Phase::Installing);
     let zip = dir.join(&zip.name);
     let applied = if partial.is_some() {
-        install.apply_with_art(&zip, art, &lacking, &dir.join(ART))
+        install.apply_with_art(&zip, art, &lacking, &art_dir)
     } else {
         install.apply(&zip)
     };
     let _ = std::fs::remove_file(&zip);
     applied?;
-    let _ = std::fs::remove_dir_all(dir.join(ART));
+    let _ = std::fs::remove_dir_all(&art_dir);
     logln!(
         "grubcraft: update: {} installed in {}",
-        release.short_commit(),
+        release.name(channel),
         install.root.display()
     );
     Ok(())
@@ -311,10 +404,9 @@ fn fetch(
     for (release, piece, dir) in files() {
         let to = dir.join(&piece.name);
         if update::verify(&to, piece.size, &piece.sha256).is_err() {
-            update::download(&url(release, &piece.name), &to, stop, &mut |done| {
+            update::download(&url(release, &piece.name), piece, dir, stop, &mut |done| {
                 set(phase, Phase::Downloading(before + done, total));
             })?;
-            update::verify(&to, piece.size, &piece.sha256)?;
         }
         before += piece.size;
         set(phase, Phase::Downloading(before, total));
@@ -378,6 +470,7 @@ impl Updater {
     /// Look for a newer build on a thread, if none was looked for in a
     /// while and no update is under way. Call it every menu frame.
     pub fn check_if_due(&mut self) {
+        let Some(channel) = follows() else { return };
         if !self.on
             || self.last_check.is_some_and(|t| t.elapsed() < RECHECK)
             || !self.phase.lock().is_ok_and(|p| waiting(&p))
@@ -390,7 +483,7 @@ impl Updater {
         let _ = std::thread::Builder::new()
             .name("update check".into())
             .spawn(move || {
-                let found = check().unwrap_or_else(|e| {
+                let found = check(channel).unwrap_or_else(|e| {
                     logln!("grubcraft: update check: {e}");
                     None
                 });
@@ -477,17 +570,25 @@ impl Updater {
 
     /// What the main menu shows.
     pub fn note(&self) -> Option<UpdateNote> {
-        let p = self.phase.lock().ok()?;
-        Some(match &*p {
+        self.phase.lock().ok()?.note()
+    }
+}
+
+impl Phase {
+    fn note(&self) -> Option<UpdateNote> {
+        Some(match self {
             Phase::Idle => return None,
             Phase::Broken(names) => UpdateNote::Broken(format!(
                 "Some of the game's art files are missing or damaged: {names}"
             )),
-            Phase::Available(r) => UpdateNote::Available(format!(
-                "A newer build is out: main @ {}, {}",
-                r.short_commit(),
-                age(r.time)
-            )),
+            Phase::Available(r) => {
+                let channel = follows().unwrap_or(Channel::Main);
+                let new = match channel {
+                    Channel::Main => "A newer build is out: ",
+                    Channel::Versions => "A new version is out: ",
+                };
+                UpdateNote::Available(format!("{new}{}, {}", r.name(channel), age(r.time)))
+            }
             Phase::Downloading(_, 0) => UpdateNote::Busy("Starting the download...".into()),
             Phase::Downloading(done, total) => {
                 let percent = (done.saturating_mul(100) / total).min(100);
@@ -524,7 +625,8 @@ fn age(time: u64) -> String {
 }
 
 /// Clear away what the last update left (the old files), on a thread: the
-/// copy that installed this one may still be closing.
+/// copy that installed this one may still be closing. Call it once this copy
+/// draws, and so is known to work.
 pub fn clean_up_after_update() {
     if !can_update() {
         return;
@@ -536,6 +638,57 @@ pub fn clean_up_after_update() {
                 install.clean_up_after_update();
             }
         });
+}
+
+/// `grubcraft --update`: do what the main menu's Update and Restart now do,
+/// saying how it goes, and quit. Returns the exit code: 0 also when there is
+/// nothing newer. The update rehearsal runs it.
+pub fn update_from_command_line() -> i32 {
+    let Some(channel) = follows().filter(|_| can_update()) else {
+        eprintln!("this build does not update itself");
+        return 1;
+    };
+    match check(channel) {
+        Ok(Some(new)) => eprintln!("updating to {}", new.name(channel)),
+        Ok(None) => {
+            eprintln!("this build is already the newest");
+            return 0;
+        }
+        Err(e) => {
+            eprintln!("could not look for an update: {e}");
+            return 1;
+        }
+    }
+    let (phase, over) = (Mutex::new(Phase::Idle), AtomicBool::new(false));
+    let done = std::thread::scope(|s| {
+        s.spawn(|| {
+            let mut said = None;
+            while !over.load(Ordering::Relaxed) {
+                let now = phase.lock().ok().and_then(|p| p.note());
+                if let (true, Some(UpdateNote::Busy(line))) = (now != said, &now) {
+                    eprintln!("{line}");
+                }
+                said = now;
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+        let done = install(&phase, &AtomicBool::new(false));
+        over.store(true, Ordering::Relaxed);
+        done
+    });
+    let restarted = done
+        .and_then(|()| Install::current())
+        .and_then(|install| install.relaunch());
+    match restarted {
+        Ok(()) => {
+            eprintln!("updated; starting the new version");
+            0
+        }
+        Err(e) => {
+            eprintln!("update failed: {e}");
+            1
+        }
+    }
 }
 
 /// `grubcraft --apply-update <zip>`: swap the zip into this install and
@@ -608,19 +761,61 @@ mod tests {
     #[test]
     fn only_a_later_other_commit_is_newer() {
         let r = Release {
+            version: None,
             commit: "2363838fbb3438de".into(),
             time: 1000,
             assets: Vec::new(),
             art: Vec::new(),
         };
-        assert!(r.is_newer_than("ad2d8ac", 900));
+        assert!(r.is_later_than("ad2d8ac", 900));
         // The same commit, short or full, any case.
-        assert!(!r.is_newer_than("2363838", 900));
-        assert!(!r.is_newer_than("2363838FBB3438DE", 900));
+        assert!(!r.is_later_than("2363838", 900));
+        assert!(!r.is_later_than("2363838FBB3438DE", 900));
         // A build made after it (a pull request's build, or main moving on
         // before the release caught up) is not replaced by it.
-        assert!(!r.is_newer_than("ad2d8ac", 1000));
-        assert!(!r.is_newer_than("ad2d8ac", 1200));
+        assert!(!r.is_later_than("ad2d8ac", 1000));
+        assert!(!r.is_later_than("ad2d8ac", 1200));
+    }
+
+    #[test]
+    fn a_version_is_followed_by_the_next_one_only() {
+        let release =
+            |v: &str| Release::parse(&format!("version {v}\ncommit abc1234\ntime 5\n")).unwrap();
+        let own = version(env!("CARGO_PKG_VERSION")).expect("three numbers");
+        let [a, b, c] = own;
+        let to = Channel::Versions;
+        // Numbers are compared as numbers, and the commit's time (here long
+        // ago) does not count.
+        assert!(release(&format!("{a}.{b}.{}", c + 1)).is_news(to));
+        assert!(release(&format!("{a}.{}.0", b + 10)).is_news(to));
+        assert!(release(&format!("{}.0.0", a + 1)).is_news(to));
+        assert!(!release(env!("CARGO_PKG_VERSION")).is_news(to));
+        assert!(!release("0.1.99").is_news(to));
+        // A build of main, whose file names no version it could go by, is
+        // never offered, nor is a version written some other way.
+        for odd in [
+            "",
+            "1",
+            "9.9",
+            "9.9.9.9",
+            "9.9.9-test",
+            "../9.9.9",
+            "v9.9.9",
+        ] {
+            let r = release(odd);
+            assert!(r.version.is_none() && !r.is_news(to), "{odd}");
+            assert!(r.tag(to).is_err());
+        }
+        let r = release("1.20.3");
+        assert_eq!(r.tag(to).as_deref(), Ok("v1.20.3"));
+        assert_eq!(r.tag(Channel::Main).as_deref(), Ok("latest"));
+        assert_eq!(r.name(to), "Grubcraft 1.20.3");
+        assert_eq!(r.name(Channel::Main), "main @ abc1234");
+        assert!(
+            to.build_file()
+                .ends_with("/releases/latest/download/build.txt")
+        );
+        assert!((Channel::Main.build_file()).ends_with("/releases/download/latest/build.txt"));
     }
 
     #[test]

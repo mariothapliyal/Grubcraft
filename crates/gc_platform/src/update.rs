@@ -6,8 +6,8 @@
 //! ([`verify`]), unpack it beside the install and swap the new files in
 //! ([`Install::apply`]). The running copy keeps going on the old files (both systems
 //! let a running program's files be renamed), and the game then starts the
-//! new copy and quits. The next start clears away the old files
-//! ([`Install::clean_up`]).
+//! new copy and quits. The new copy clears away the old files once it is
+//! drawing ([`Install::clean_up`]): until then the old one is still there.
 //!
 //! Downloading and unpacking use the tools every Mac and Windows 10 PC has
 //! (`curl`, and `ditto` on the Mac or `tar` on Windows), as the clipboard
@@ -42,8 +42,11 @@ use std::time::{Duration, Instant};
 fn curl() -> Command {
     tool(if cfg!(target_os = "macos") {
         PathBuf::from("/usr/bin/curl")
-    } else {
+    } else if cfg!(windows) {
         system32("curl.exe")
+    } else {
+        // Only the tests: the game does not update itself on Linux.
+        "curl".into()
     })
 }
 
@@ -68,19 +71,29 @@ fn tool(program: impl AsRef<std::ffi::OsStr>) -> Command {
     command
 }
 
+/// Where the update rehearsal's stand-in server is
+/// (`scripts/update-rehearsal.py`): this computer. Nothing else is asked
+/// without HTTPS.
+const REHEARSAL: &str = "http://127.0.0.1:";
+
 /// Ask `curl` for `url` over HTTPS only, following GitHub's redirect to its
 /// file store, failing on an HTTP error.
 fn curl_get(url: &str) -> Command {
     let mut command = curl();
+    let protocol = if url.starts_with(REHEARSAL) {
+        "=http"
+    } else {
+        "=https"
+    };
     command.args([
         "--fail",
         "--silent",
         "--show-error",
         "--location",
         "--proto",
-        "=https",
+        protocol,
     ]);
-    command.args(["--connect-timeout", "30", "--retry", "3"]);
+    command.args(["--connect-timeout", "30"]);
     // Give up on a download that stalls (under 1 KB/s for a minute).
     command.args(["--speed-limit", "1024", "--speed-time", "60"]);
     command.arg(url);
@@ -90,7 +103,7 @@ fn curl_get(url: &str) -> Command {
 /// The text at `url` (a small file: `build.txt`).
 pub fn fetch_text(url: &str) -> Result<String, String> {
     let out = curl_get(url)
-        .args(["--max-time", "60"])
+        .args(["--max-time", "60", "--retry", "3"])
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| format!("could not run curl: {e}"))?;
@@ -100,25 +113,87 @@ pub fn fetch_text(url: &str) -> Result<String, String> {
     String::from_utf8(out.stdout).map_err(|_| "the build file is not text".into())
 }
 
-/// Download `url` to `to`, calling `progress` with the bytes so far a few
-/// times a second. Setting `stop` ends the download (and fails it).
+/// How often a download is tried again without a byte more coming, and in
+/// all, before it is given up.
+const FRUITLESS_TRIES: u32 = 5;
+const TRIES: u32 = 50;
+
+/// Why [`fetch_part`] ended early.
+enum Cut {
+    /// The game is closing.
+    Stopped,
+    /// Trying again won't help (the disk is full, say).
+    Hopeless(String),
+    /// The connection dropped, or the server had a bad moment.
+    Dropped(String),
+}
+
+/// Download `piece` from `url` into the folder `dir`, calling `progress`
+/// with the bytes so far a few times a second, and check it. A dropped
+/// connection is taken up again where it broke off, and what a try left
+/// (even one before the game was closed) is gone on with. Setting `stop` ends
+/// the download (and fails it).
 pub fn download(
     url: &str,
-    to: &Path,
+    piece: &Piece,
+    dir: &Path,
     stop: &AtomicBool,
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), String> {
-    if let Some(dir) = to.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+    fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+    let part = dir.join(piece.part_name());
+    let (mut fruitless, mut tries) = (0, 0);
+    loop {
+        let had = len(&part);
+        if had >= piece.size {
+            break;
+        }
+        let why = match fetch_part(url, &part, stop, progress) {
+            Ok(()) => break,
+            Err(Cut::Stopped) => return Err("the download was stopped".into()),
+            Err(Cut::Hopeless(why)) => return Err(why),
+            Err(Cut::Dropped(why)) => why,
+        };
+        tries += 1;
+        fruitless = if len(&part) > had { 0 } else { fruitless + 1 };
+        if fruitless == FRUITLESS_TRIES || tries == TRIES {
+            return Err(why);
+        }
+        let until = Instant::now() + Duration::from_secs(u64::from(fruitless) + 1);
+        while Instant::now() < until && !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
-    let _ = fs::remove_file(to);
+    progress(len(&part));
+    if let Err(e) = verify(&part, piece.size, &piece.sha256) {
+        // Damaged: the next try starts over.
+        let _ = fs::remove_file(&part);
+        return Err(e);
+    }
+    let to = dir.join(&piece.name);
+    let _ = fs::remove_file(&to);
+    fs::rename(&part, &to).map_err(|e| format!("could not keep the download: {e}"))
+}
+
+fn len(file: &Path) -> u64 {
+    fs::metadata(file).map_or(0, |m| m.len())
+}
+
+/// Fetch what `part` lacks of the file at `url`, onto its end.
+fn fetch_part(
+    url: &str,
+    part: &Path,
+    stop: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), Cut> {
     let mut child = curl_get(url)
+        .args(["--continue-at", "-"])
         .arg("--output")
-        .arg(to)
+        .arg(part)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("could not run curl: {e}"))?;
+        .map_err(|e| Cut::Hopeless(format!("could not run curl: {e}")))?;
     let mut stderr = child.stderr.take();
     // A thread reads curl's errors, so a full pipe can't stall it.
     let errors = std::thread::spawn(move || {
@@ -134,26 +209,109 @@ pub fn download(
             Ok(None) if stop.load(Ordering::Relaxed) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = fs::remove_file(to);
-                return Err("the download was stopped".into());
+                return Err(Cut::Stopped);
             }
             Ok(None) => {
-                progress(fs::metadata(to).map_or(0, |m| m.len()));
+                progress(len(part));
                 std::thread::sleep(Duration::from_millis(250));
             }
             Err(e) => {
                 let _ = child.kill();
-                return Err(format!("curl stopped: {e}"));
+                return Err(Cut::Hopeless(format!("curl stopped: {e}")));
             }
         }
     };
     let errors = errors.join().unwrap_or_default();
-    if !status.success() {
-        let _ = fs::remove_file(to);
-        return Err(curl_error(&errors));
+    if status.success() {
+        return Ok(());
     }
-    progress(fs::metadata(to).map_or(0, |m| m.len()));
-    Ok(())
+    let why = curl_error(&errors);
+    Err(match status.code() {
+        // It could not write: most likely the disk is full.
+        Some(23) => Cut::Hopeless(why),
+        // The server can't go on from the middle: start over.
+        Some(33) => {
+            let _ = fs::remove_file(part);
+            Cut::Dropped(why)
+        }
+        _ => Cut::Dropped(why),
+    })
+}
+
+/// Delete the zips and unfinished downloads in the folder `dir` that are not
+/// of `wanted`: what an older update left.
+pub fn clear_others(dir: &Path, wanted: &[Piece]) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let ours = name.ends_with(".part") || name.ends_with(".zip");
+        if ours && !(wanted.iter()).any(|p| name == p.name || name == p.part_name()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// How many of the bytes of `pieces` are still to be downloaded into `dir`.
+pub fn left_to_fetch(pieces: &[Piece], dir: &Path) -> u64 {
+    let left = |p: &Piece| {
+        let have = len(&dir.join(&p.name)).max(len(&dir.join(p.part_name())));
+        p.size.saturating_sub(have)
+    };
+    pieces.iter().map(left).sum()
+}
+
+/// Bytes free for this user on the disk `dir` is on, if the system says.
+#[cfg(not(windows))]
+fn free_space(dir: &Path) -> Option<u64> {
+    let out = tool("/bin/df").arg("-Pk").arg(dir).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // Filesystem 1024-blocks Used Available Capacity Mounted-on, of which
+    // only the first and the last can hold spaces.
+    let line = text.lines().nth(1)?;
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let percent = words.iter().position(|w| w.ends_with('%'))?;
+    let blocks: u64 = words.get(percent.checked_sub(1)?)?.parse().ok()?;
+    Some(blocks * 1024)
+}
+
+#[cfg(windows)]
+fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            free_to_caller: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
+    }
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    // SAFETY: `wide` ends with a zero, and `free` outlives the call; the
+    // other two may be null.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(free)
+}
+
+/// Fail, in words for the player, unless the disk `dir` is on has `need`
+/// bytes free. One that can't be asked is taken to have them.
+pub fn check_room(dir: &Path, need: u64) -> Result<(), String> {
+    match free_space(dir) {
+        Some(free) if free < need => Err(format!(
+            "it needs {} MB free on the disk, and there are {}",
+            need.div_ceil(1_000_000),
+            free / 1_000_000
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// curl's own words, or a plain line when it said nothing.
@@ -216,6 +374,13 @@ pub struct Piece {
 }
 
 impl Piece {
+    /// What it is called while it downloads. Its checksum is in the name:
+    /// the zips of two builds have the same one, and must not be mixed.
+    fn part_name(&self) -> String {
+        let sum = self.sha256.get(..16).unwrap_or(&self.sha256);
+        format!("{}.{sum}.part", self.name)
+    }
+
     fn is_whole_in(&self, dir: &Path) -> bool {
         verify(&dir.join(&self.name), self.size, &self.sha256).is_ok()
     }
@@ -501,7 +666,18 @@ impl Install {
     pub fn relaunch(&self) -> Result<(), String> {
         let spawned = match self.layout {
             // `-n`: a new instance, though this one still runs.
-            Layout::Bundle => tool("/usr/bin/open").arg("-n").arg(&self.root).spawn(),
+            Layout::Bundle => {
+                let mut open = tool("/usr/bin/open");
+                open.arg("-n").arg(&self.root);
+                // `open` starts it without this copy's environment; only a
+                // test run sets another settings folder.
+                if let Some(settings) = std::env::var_os("GRUBCRAFT_SETTINGS") {
+                    let mut set = std::ffi::OsString::from("GRUBCRAFT_SETTINGS=");
+                    set.push(settings);
+                    open.arg("--env").arg(set);
+                }
+                open.spawn()
+            }
             Layout::Folder => tool(self.root.join(WINDOWS_EXE))
                 .current_dir(&self.root)
                 .spawn(),
@@ -906,6 +1082,114 @@ mod tests {
         assert_eq!(dropped, [root.join("art/gone-1.pak.zst")]);
         assert!(swap_files(&new, &root, &dropped).is_err());
         assert_eq!(read(&dropped[0]), "gone");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A server on this machine that holds `body` and cuts the connection
+    /// after each of `cuts` bytes, one per request, before it serves whole
+    /// ones. Returns its address and the first byte each request asked for.
+    fn serve(
+        body: Vec<u8>,
+        cuts: Vec<usize>,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<usize>>>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("{REHEARSAL}{}/file", listener.local_addr().unwrap().port());
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let starts = std::sync::Arc::clone(&asked);
+        std::thread::spawn(move || {
+            let mut cuts = cuts.into_iter();
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0];
+                while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8(head).unwrap();
+                let from = (head.lines())
+                    .find_map(|l| l.strip_prefix("Range: bytes="))
+                    .map_or(0, |r| r.trim_end_matches('-').parse().unwrap());
+                starts.lock().unwrap().push(from);
+                let rest = &body[from..];
+                let status = match from {
+                    0 => "200 OK".into(),
+                    _ => format!(
+                        "206 Partial Content\r\nContent-Range: bytes {from}-{}/{}",
+                        body.len() - 1,
+                        body.len()
+                    ),
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    rest.len()
+                );
+                let _ = stream.write_all(&rest[..cuts.next().unwrap_or(rest.len())]);
+            }
+        });
+        (url, asked)
+    }
+
+    #[test]
+    fn a_download_goes_on_where_it_was_cut_off() {
+        let dir = temp("cut");
+        let body: String = (0..12_500).map(|i| format!("{i:08}")).collect();
+        let file = piece("game.zip", &body);
+        let (url, asked) = serve(body.clone().into_bytes(), vec![40_000, 25_000]);
+        let going = AtomicBool::new(false);
+        let mut most = 0;
+        download(&url, &file, &dir, &going, &mut |n| most = most.max(n)).unwrap();
+        assert_eq!(read(&dir.join("game.zip")), body);
+        assert_eq!(*asked.lock().unwrap(), [0, 40_000, 65_000]);
+        assert_eq!(most, 100_000);
+        assert_eq!(files_under(&dir).unwrap().len(), 1, "no part is left");
+
+        // What an earlier run of the game got is gone on with, and only the
+        // rest counts as still to come.
+        let other = piece("art.zst", &body);
+        fs::write(dir.join(other.part_name()), &body[..70_000]).unwrap();
+        assert_eq!(left_to_fetch(&[file.clone(), other.clone()], &dir), 30_000);
+        download(&url, &other, &dir, &going, &mut |_| ()).unwrap();
+        assert_eq!(asked.lock().unwrap().last(), Some(&70_000));
+        assert_eq!(read(&dir.join("art.zst")), body);
+
+        // An older update's leftovers go; other files stay.
+        for name in ["old.zip.0123456789abcdef.part", "old.zip", "notes.txt"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        clear_others(&dir, &[file]);
+        assert!(dir.join("game.zip").exists() && dir.join("notes.txt").exists());
+        assert!(!dir.join("old.zip").exists());
+        assert!(!dir.join("old.zip.0123456789abcdef.part").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_download_is_thrown_away() {
+        let dir = temp("damaged");
+        let (url, _) = serve(b"not the game".to_vec(), Vec::new());
+        let file = piece("bad.zip", "the real one");
+        let going = AtomicBool::new(false);
+        let e = download(&url, &file, &dir, &going, &mut |_| ()).unwrap_err();
+        assert!(e.contains("checksum"), "{e}");
+        assert!(files_under(&dir).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_stand_in_is_asked_without_https() {
+        let e = fetch_text("http://example.com/build.txt").unwrap_err();
+        assert!(e.to_lowercase().contains("protocol"), "{e}");
+    }
+
+    #[test]
+    fn a_full_disk_is_said_in_advance() {
+        let dir = temp("room");
+        assert!(free_space(&dir).is_some_and(|free| free > 0));
+        assert_eq!(check_room(&dir, 1), Ok(()));
+        let e = check_room(&dir, u64::MAX).unwrap_err();
+        assert!(e.contains("MB free on the disk"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
 

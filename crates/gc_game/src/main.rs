@@ -3934,10 +3934,12 @@ fn main() {
         gc_platform::diag::init(&dir);
     }
     gc_platform::diag::set_context("build", online::version());
+    if opts.update {
+        std::process::exit(updater::update_from_command_line());
+    }
     if let Some(zip) = &opts.apply_update {
         std::process::exit(updater::apply_from_command_line(zip));
     }
-    updater::clean_up_after_update();
     profile::start();
     let event_loop = match EventLoop::new() {
         Ok(el) => el,

@@ -50,6 +50,9 @@ pub(crate) struct Options {
     /// Swap this downloaded zip into the install and quit, as the main
     /// menu's Update does (`--apply-update ZIP`; CI tests the swap with it).
     pub(crate) apply_update: Option<std::path::PathBuf>,
+    /// Update to the newest build, as the main menu does, start it and quit
+    /// (`--update`).
+    pub(crate) update: bool,
     /// Draw every soldier at this level of detail (`--lod N`).
     pub(crate) lod: Option<usize>,
     /// Stand these models in a row to look at (`--showroom`), doing this
@@ -126,6 +129,7 @@ impl Options {
             password: String::new(),
             crash_test: false,
             apply_update: None,
+            update: false,
             lod: None,
             showroom: None,
             watch: None,
@@ -243,6 +247,10 @@ pub(crate) fn parse_args() -> Options {
         }
         if flag == "--fell-demo" {
             opts.fell_demo = true;
+            continue;
+        }
+        if flag == "--update" {
+            opts.update = true;
             continue;
         }
         if flag == "--crash-test" {
@@ -521,7 +529,7 @@ fn showroom_models(spec: &str) -> Vec<usize> {
 fn usage() -> ! {
     eprintln!(
         "usage: grubcraft [--menu|--no-menu] [--sandbox] [--battle recruit|veteran|general|warlord [--players 2-6]] [--conquest ribcage_pass|four_teeth|land-random|land-mixed|classic-wild|...] [--host] [--join ADDRESS] [--seed N] [--map NAME|FILE] [--frames N] [--hidden-frames N] [--overlay] [--no-audio] [--no-shadows] [--no-glow] [--no-aa] [--no-kept-ground] [--no-still-cache] [--no-caster-sweep] [--ultra-relief on|off] [--ultra-detail on|off] [--ultra-shadows on|off] [--haze on|off] [--filmic on|off] [--latency 1|2|3] \
-         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--omen by-lot|long-night|dry-year|...] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo] [--apply-update ZIP]"
+         [--render-scale 0.25..1] [--world-scale 0.5..1] [--quality battery|balanced|high|ultra] [--gpu-times] [--no-governor] [--draw all|terrain|blocks|none] [--lod 0..3] [--look noon|golden-hour|overcast|storm|dusk|night] [--weather clear|rain|snow|fog] [--season spring|summer|autumn|winter] [--time-of-day golden-hour|noon|dusk|overcast|night] [--sky fair|changing|rain|snow|fog] [--omen by-lot|long-night|dry-year|...] [--air meadow|forest|fen|highland|waste|valley] [--distance 14..260] [--showroom all|buildings|NAME[,NAME...]] [--showroom-clip idle|walk|attack|shoot|cheer|die|march|look|kill|finish|blows|reel] [--viewer NAME|start] [--watch REPLAY_FILE] [--fx-demo] [--fx-still] [--marks-demo] [--apply-update ZIP] [--update]"
     );
     std::process::exit(2);
 }
