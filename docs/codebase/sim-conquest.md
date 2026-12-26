@@ -107,7 +107,7 @@ sees last tick's.
 ### Data
 - `data/rosters/<faction>.ron` is the source for buildings, units, heroes, engines and meter powers.
 - `tools/gc_bake/src/rosters.rs` parses it, `tools/gc_bake/src/conquest.rs` bakes records,
-  `crates/gc_data/src/conquest.rs` defines and validates them, and `crates/gc_game/src/buildings.rs`
+  `crates/gc_data/src/conquest.rs` defines and validates them, and `crates/gc_game/src/buildings/table.rs`
   (`stats_of`) and `crates/gc_game/src/conquest.rs` (`unit_of`, `power_of`) turn them into sim types.
 - `data/creeps.ron` creeps and Grubfolk, `data/units.ron` Field Battle units, `data/guide/*.ron` Guide prose,
   `data/ai/*.ron` openings and minds.

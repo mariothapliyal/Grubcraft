@@ -6,11 +6,11 @@ Read at main 4827c14, 2026-12-21. This covers everything in `crates/gc_game/src`
 
 `gc_game` is the executable. It opens the window, reads input, runs the simulation (`gc_sim::World`), runs the computer players (`gc_ai::Minds`), pumps the network (`gc_net::Lan`), turns the world into instances for `gc_render`, describes the HUD to `gc_ui`, and plays sound through `gc_audio`. All rules live in `gc_sim`. This crate never changes the world except by handing it commands.
 
-About 118,400 lines in all. `main.rs` was 13,259 lines before the split and is 3,351 now. It keeps `Running` (the struct), `Running::frame`, `Sandbox`, `Input`, `Stats`, `main()` and a few shared helpers and constants. Most of the rest moved, unchanged, into the files below. Roughly a third is tests: golden replay recorders, stress scenarios, soak and balance runs.
+About 118,400 lines in all. `main.rs` was 13,259 lines before the split and is about 1,550 now. It keeps `Running` (the struct), `Sandbox`, `Input`, `Stats`, `main()` and a few shared helpers and constants. Most of the rest moved, unchanged, into the files below. Roughly a third is tests: golden replay recorders, stress scenarios, soak and balance runs.
 
 ## Files split out of `main.rs`
 
-Each file starts with a `//!` line saying what it holds. Functions are named where they are now; `main.rs` is the frame and what is left.
+Each file starts with a `//!` line saying what it holds. Functions are named where they are now; `main.rs` is what is left.
 
 | File | What it holds |
 |---|---|
@@ -43,13 +43,17 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 | `frame_clock.rs` | The processor's side of `--gpu-times`: where a frame's time goes, and the longest frames. |
 | `startup.rs` | `App` and `App::start`, `MemoryTimeline`, and the memory readings taken on the way. |
 | `input.rs` | `window_event` and `about_to_wait` (the `ApplicationHandler` for `App`), `mouse_button`, `menu_key`, `run_menu`, `guide_event`, `viewer_event`. |
-| `main.rs` | `Running` and `Running::frame`, `choose_resolution`, `Sandbox`, `Input`, `Stats`, `main()`, and the constants and drawing helpers the files share. |
+| `frame.rs` | `Running::frame`: one frame, from what came in to the picture and the sound. |
+| `pacing.rs` | How fast frames come (`frame_rate`, `next_frame_due`), the preset and quality in use, `choose_resolution`, `print_gpu_times`. |
+| `block_stance.rs` | `block_of`, `stance_of`, `fighter_of`: what the puppets are told of a regiment. |
+| `standards.rs` | `push_standard`, `push_edges`, `regiment_mark`: standards, edges and marks over the regiments. |
+| `main.rs` | `Running`, `Sandbox`, `Input`, `Stats`, `main()`, and the constants and drawing helpers the files share. |
 
 ## The shape of it
 
 - `App` implements winit's `ApplicationHandler` (in `input.rs`). It holds options and an `Option<Running>`. `App::start` (`startup.rs`) builds everything when the window can open.
 - `Running` is the game: about 170 fields, one instance, all on the main thread. Everything below hangs off it.
-- `Running::frame` (`main.rs`) is the frame. `Running::step` (`turns.rs`) plays one simulation tick with everything that watches a tick. `Running::start_match` (`making.rs`) begins a match, a replay or a restaged battle; `Running::install` (`match_setup.rs`) puts the made one on screen.
+- `Running::frame` (`frame.rs`) is the frame. `Running::step` (`turns.rs`) plays one simulation tick with everything that watches a tick. `Running::start_match` (`making.rs`) begins a match, a replay or a restaged battle; `Running::install` (`match_setup.rs`) puts the made one on screen.
 - `about_to_wait` (`input.rs`) decides pacing: poll and redraw, or wait until the next capped frame, or sleep while the window is hidden.
 
 The frame and the window run on the main thread. Five things run beside it:

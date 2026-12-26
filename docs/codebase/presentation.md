@@ -25,7 +25,7 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 - Effects time (`fx_dt`, `fx_speed`): as puppet time, also still behind the offline menu.
 - `Sounds::observe` runs once a tick, not once a frame. Blow sounds run once a frame (`show_blows`).
 
-## Data flow of a frame (`Running::frame` in `main.rs`)
+## Data flow of a frame (`Running::frame` in `frame.rs`)
 
 1. Run the ticks that are due. After each: `leave_marks` turns events into arrows, standards, crows,
    shaken buildings, bursts and news, and `Sounds::observe` turns them into sound.
@@ -92,9 +92,11 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 - `cocoon.rs`, `army_shape.rs`: sacs for metamorphosing regiments; where an army's standard stands.
 
 ### Buildings and what is laid tile by tile
-- `buildings.rs`: `Table` (building data by id), `Looks` (which model a building shows by stage and
-  damage, tops, wall kits), `push` (boxes), health bars, ghosts, auras, ladders, gate leaves, crews.
-  `WallSides` says which side of a drawn wall is outside. `shown_to` is the one test of whether a side
+- `buildings.rs` and the files in `buildings/`: `Table` (`table.rs`, building data by id), `Looks`
+  (`looks.rs`, which model a building shows by stage and damage, tops, wall kits, crews), `push`
+  (boxes) and health bars, walls and field works tile by tile (`lines.rs`), gate leaves (`gates.rs`),
+  Marrow veins (`veins.rs`), auras and rings (`rings.rs`), ghosts (`ghosts.rs`), men on walls and
+  ladders (`manned.rs`). `WallSides` (`sides.rs`) says which side of a drawn wall is outside. `shown_to` is the one test of whether a side
   is shown a building (it remembers buildings seen before).
 - `known.rs`: `Known`, the buildings as the viewer knows them: those in sight as they are, the rest as
   last seen, even once gone. Draw, pick and mark buildings from it, not from `world.structures()`.

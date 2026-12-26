@@ -15,7 +15,7 @@ Built 2026-12-25 for the graphics revamp (at every setting). Render only: the si
 
 ## Hook-in lines
 
-All in the last commit of the branch, so the renderer's owner can take them as they are: `mod weather`, bindings 27 and 28 in the world's layout and group, the `weather` field, one `draw` call at the start of the frame, `look.flash` in `sky_horizon.w` (all `lib.rs`), `weather::apply` in `rock::world_body`, and the wet-earth lines in `soldier_ultra.wgsl` and `world.wgsl`. Bare earth, rope and raw wood on models went pale in rain because wetness made every surface glossy; porous (rough) ones now darken instead.
+All in the last commit of the branch, so the renderer's owner can take them as they are: `mod weather`, bindings 27 and 28 in the world's layout and group, the `weather` field, one `draw` call at the start of the frame, `look.flash` in `sky_horizon.w` (in `lib.rs` and `frame.rs`), `weather::apply` in `rock::world_body`, and the wet-earth lines in `soldier_ultra.wgsl` and `world.wgsl`. Bare earth, rope and raw wood on models went pale in rain because wetness made every surface glossy; porous (rough) ones now darken instead.
 
 ## Tuning without a rebuild
 
