@@ -10,7 +10,7 @@ use crate::draw::{
 use crate::lobby::{
     AI_LEVELS, COLORS, CONQUEST_MAPS, DEFAULT_CONQUEST_MAP, Faction, LobbySettings, LocalNetwork,
     MAX_PLAYERS, MapSize, MatchStart, Network, SHIPPED_CONQUEST_MAPS, SlotEdit, SlotKind,
-    fresh_map_seed, map_code,
+    fresh_map_seed, made_map, map_code,
 };
 use crate::remember::{SkirmishMemory, hosted_default};
 use crate::skin::{PLAIN, Part};
@@ -336,10 +336,10 @@ impl<N: Network> Menu<N> {
         } else if tall {
             // The land's code, to play it again or share it (Play with
             // friends takes one typed in).
-            let note = if selected < SHIPPED_CONQUEST_MAPS {
-                "Destroy the enemy or hold the Titan's Heart.".to_string()
-            } else {
+            let note = if made_map(selected) {
                 format!("Map code {}. New land every match.", map_code(seed))
+            } else {
+                "Destroy the enemy or hold the Titan's Heart.".to_string()
             };
             let room = go.x - new.right() - 32;
             ui.label(

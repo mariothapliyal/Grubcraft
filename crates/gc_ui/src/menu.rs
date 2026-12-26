@@ -316,9 +316,8 @@ impl<N: Network> Menu<N> {
         // No settings file yet: this is the first launch. The file is written
         // at once, so the card shows this one time.
         let welcome = settings_path.as_ref().is_some_and(|p| !p.exists());
-        let mut host =
+        let host =
             (settings.host.as_ref()).map_or_else(hosted_default, |memory| memory.rules.settings());
-        host.map_seed = fresh_map_seed();
         let mut menu = Menu {
             screen: Screen::Main,
             net,
@@ -326,7 +325,7 @@ impl<N: Network> Menu<N> {
             settings_path,
             version: version.to_string(),
             host,
-            skirmish_seed: fresh_map_seed(),
+            skirmish_seed: 0,
             host_password: String::new(),
             address: String::new(),
             join_password: String::new(),
@@ -358,6 +357,7 @@ impl<N: Network> Menu<N> {
             saves: saves::Shelf::default(),
             no_matches: None,
         };
+        menu.draw_new_land();
         if welcome {
             menu.save_settings();
         }
@@ -371,7 +371,7 @@ impl<N: Network> Menu<N> {
         self.skirmish_seed = seed;
     }
 
-    /// A match has begun: the next one hosted or played as a skirmish is on
+    /// The menu has opened, or a match has begun: the next one hosted or played as a skirmish is on
     /// new land, unless its map code is typed in.
     pub fn draw_new_land(&mut self) {
         self.set_map_seed(fresh_map_seed());

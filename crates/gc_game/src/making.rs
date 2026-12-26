@@ -553,6 +553,8 @@ pub(crate) struct Loading {
     /// Whether the main menu was open when it was asked for, to go back to
     /// if it comes to nothing.
     from_menu: bool,
+    /// Whether it is a new battle, which uses up the menu's map seed.
+    battle: bool,
     /// What is done once it is on screen.
     then: fn(&mut Running),
 }
@@ -620,6 +622,7 @@ impl Running {
         let mut card = card(&brief.kind, colorblind);
         card.tip =
             load_tips::pick(brief.kind.start().map(|s| s.settings.mode), replays::now()).into();
+        let battle = matches!(brief.kind, MatchKind::Battle(_));
         let news = Arc::new(News::default());
         let told = news.clone();
         let worker = spawn_named(Tag::Sim, "loading", move || make(brief, &told));
@@ -633,6 +636,7 @@ impl Running {
             card,
             picture: None,
             from_menu,
+            battle,
             then,
         });
     }
@@ -660,6 +664,9 @@ impl Running {
             Ok(made) => {
                 let began = Instant::now();
                 self.begin(made);
+                if loading.battle {
+                    self.menu.draw_new_land();
+                }
                 (loading.then)(self);
                 logln!(
                     "grubcraft: and put on screen in {:.0} ms",
@@ -675,7 +682,6 @@ impl Running {
         self.install(made);
         self.match_started = true;
         self.menu.set_in_match(true);
-        self.menu.draw_new_land();
         self.close_menu();
     }
 
