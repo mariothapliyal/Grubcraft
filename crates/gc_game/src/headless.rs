@@ -15,6 +15,7 @@ use gc_sim::{
     Capacities, ConquestUnit, MatchSetup, PlayerCommand, TickStats, UnitStats, Victories, World,
 };
 use gc_ui::lobby::Tempo;
+use gc_ui::omens::OmenSetting;
 
 use crate::buildings::Table;
 use crate::conquest;
@@ -180,19 +181,27 @@ impl<'a> Headless<'a> {
     /// The lobby's own Conquest plan at the standard tempo; `living` adds
     /// its living world, Titan Events and the weather through the seasons
     /// (floods and all), as a real match is played.
-    pub fn planned(mut self, living: bool) -> (Self, ConquestRecord) {
+    pub fn planned(self, living: bool) -> (Self, ConquestRecord) {
+        self.planned_under(living.then_some(OmenSetting::None))
+    }
+
+    /// [`Headless::planned`], its living world under `omen` (`None`: no
+    /// living world).
+    pub fn planned_under(mut self, omen: Option<OmenSetting>) -> (Self, ConquestRecord) {
         let lobby = gc_ui::lobby::LobbySettings {
             mode: gc_ui::lobby::GameMode::Conquest,
+            omen: omen.unwrap_or_default(),
             ..Default::default()
         };
         let victories = conquest::victories(lobby.victory);
-        if !living {
+        if omen.is_none() {
             let plan = self.plan(Tempo::Standard, victories);
             return (self, plan);
         }
-        let sky = gc_match::battle::sky_of(&lobby, self.seed, &self.map);
+        let omen = crate::omens::of(&lobby, &self.map, self.seed);
+        let sky = crate::omens::sky(&lobby, self.seed, &self.map, omen);
         self = self.with_sky(sky);
-        let land = conquest::LandOptions::of(&lobby);
+        let land = conquest::LandOptions::of(&lobby, omen);
         let plan = self.plan_with(Tempo::Standard, victories, land);
         (self, plan)
     }

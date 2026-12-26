@@ -1,6 +1,6 @@
 //! For the screens' tests: whether text keeps to its place.
 
-use crate::draw::{DrawList, LIVE_PART, PORTRAIT, Rect, SOLID};
+use crate::draw::{DrawList, LIVE_PART, PORTRAIT, Rect};
 use crate::settings::{MIN_SCREEN, UI_SCALES, scale_for};
 
 /// The windows the screens are checked in, in UI pixels: common sizes at
@@ -64,7 +64,7 @@ fn place(draw: &DrawList, i: usize) -> Rect {
 /// Quad `i`'s place, if it hides what is under it.
 fn solid(draw: &DrawList, i: usize) -> Option<Rect> {
     let q = &draw.quads[i];
-    (q.glyph == SOLID && q.color[3] > 200).then(|| place(draw, i))
+    q.is_filled().then(|| place(draw, i))
 }
 
 /// Check that no button or panel in `draw` is drawn over part of a line of
@@ -92,14 +92,20 @@ pub(crate) fn text_keeps_to_its_place(what: &str, draw: &DrawList, screen: (i32,
     let portraits: Vec<usize> = (0..draw.quads.len())
         .filter(|&i| (PORTRAIT..LIVE_PART).contains(&draw.quads[i].glyph))
         .collect();
+    // The ground of a picture is no box round what lies on it.
+    let on_its_own = |i: &usize| !portraits.contains(&(i + 1));
     let runs = runs(draw);
     for (i, a) in runs.iter().enumerate() {
         let on_screen = a.at.right() <= screen.0 && a.at.bottom() <= screen.1;
         assert!(on_screen, "{what} at {screen:?}: {:?} is cut off", a.text);
-        let boxed = (0..a.quads.0).rev().filter_map(solid).find(|r| {
-            // Not a border, a stitch or a meter.
-            r.h >= 14 && r.w > 6 && r.contains(a.at.x, a.at.y + a.at.h / 2)
-        });
+        let boxed = (0..a.quads.0)
+            .rev()
+            .filter(on_its_own)
+            .filter_map(solid)
+            .find(|r| {
+                // Not a border, a stitch or a meter.
+                r.h >= 14 && r.w > 6 && r.contains(a.at.x, a.at.y + a.at.h / 2)
+            });
         if let Some(r) = boxed {
             assert!(
                 a.at.right() <= r.right() && a.at.bottom() <= r.bottom() + 1,
@@ -114,8 +120,9 @@ pub(crate) fn text_keeps_to_its_place(what: &str, draw: &DrawList, screen: (i32,
             let Some(over) = ink.intersect(place(draw, p)) else {
                 continue;
             };
-            let hidden = (p..a.quads.0)
-                .filter_map(solid)
+            let patch = |i: usize| draw.quads[i].is_patch().then(|| place(draw, i));
+            let hidden = (p + 1..a.quads.0)
+                .filter_map(|i| solid(i).or_else(|| patch(i)))
                 .any(|r| r.intersect(over) == Some(over));
             assert!(
                 hidden || over.w < 2 || over.h < 2,

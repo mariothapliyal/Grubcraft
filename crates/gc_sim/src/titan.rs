@@ -65,6 +65,8 @@ pub const HEARTBEAT_HP: u16 = 1;
 pub const HEARTBEAT_MORALE: i16 = 2 * crate::morale::SCALE;
 
 const MINUTE: u32 = 60 * TICKS_PER_SECOND;
+/// The latest a Tremor may be asked for (a recording may say anything).
+const MOST_MINUTES: u32 = 24 * 60;
 
 /// What a match's Titan Events are given (see the module docs).
 #[derive(Clone, Copy, Debug, Default)]
@@ -144,13 +146,14 @@ impl Titan {
 
     /// The events start for `setup`, the Bloodseeps being nodes from
     /// `first`, in a match of tempo `build_percent` with the Heart at
-    /// `heart`.
+    /// `heart` and the Tremors at `tremor_minutes`.
     pub(crate) fn start(
         &mut self,
         setup: &TitanSetup,
         first: usize,
         heart: Option<FxVec2>,
         build_percent: u32,
+        tremor_minutes: [u32; 3],
     ) {
         // Clamped as production clamps it, and on whole seconds, as the
         // events are looked at once a second.
@@ -171,7 +174,7 @@ impl Titan {
             seeps,
             first: first as u16,
             opened: 0,
-            tremors: TREMOR_MINUTES.map(|m| scale(m * MINUTE)),
+            tremors: tremor_minutes.map(|m| scale(m.min(MOST_MINUTES) * MINUTE)),
             blooms: setup.blooms.iter().take(MAX_BLOOMS).copied().collect(),
             next_bloom,
             heart,
@@ -327,11 +330,12 @@ impl crate::World {
         let out = Fx::from_int(SEEP_TILES + 2);
         for i in 0..self.regiments.alive.len() {
             let regs = &self.regiments;
-            // Only those standing idle: one on the march goes on its way.
+            // Only those standing idle: one on the march goes on its way, and
+            // so does one that waits for the water to let it on.
             if !regs.fit(i) || !near(regs.position[i], at, SEEP_TILES) {
                 continue;
             }
-            if regs.engaged[i].is_some() || !self.free(i) {
+            if regs.engaged[i].is_some() || !self.free(i) || self.held_by_water(i) {
                 continue;
             }
             let away = regs.position[i] - at;

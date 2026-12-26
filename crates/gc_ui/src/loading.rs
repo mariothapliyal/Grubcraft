@@ -25,6 +25,8 @@ pub struct Card {
     pub tip: String,
     /// Whether it can be called off.
     pub cancel: bool,
+    /// Whether it may be played under an Omen: room is kept for it.
+    pub omen: bool,
 }
 
 /// How far along the making is.
@@ -36,6 +38,8 @@ pub struct Along<'a> {
     pub done: f32,
     /// The land, once it is made.
     pub picture: Option<&'a MapPicture>,
+    /// The Omen's name and what it does, once it is known.
+    pub omen: Option<(&'a str, &'a str)>,
 }
 
 /// The height of a team's heading, and of the bar with its Cancel button.
@@ -60,7 +64,7 @@ fn teams(seats: &[Seat]) -> Vec<u8> {
 /// Call between `Ui::begin_frame` and `Ui::end_frame`.
 pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
     let (w, h) = ui.screen;
-    ui.draw.rect(Rect::new(0, 0, w, h), theme::INK);
+    ui.draw.rect(Rect::new(0, 0, w, h), theme::EDGE);
     let panel_w = (w - 48).min(1040);
     let panel_h = (h - 48).min(600);
     let panel = Rect::new((w - panel_w) / 2, (h - panel_h) / 2, panel_w, panel_h);
@@ -68,7 +72,7 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
     let banner_w = text_width(&card.title, 3) + 40;
     ui.banner(
         panel.x + (panel.w - banner_w) / 2,
-        panel.y - 14,
+        panel.y + 10,
         3,
         &card.title,
     );
@@ -108,9 +112,22 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
         Some(map) => ui.draw.picture(picture, map),
         None => ui.draw.rect(picture, theme::FIELD_CLOTH),
     }
-    ui.draw.border(picture, 2, theme::INK);
+    ui.draw.border(picture, 2, theme::EDGE);
     let list_x = picture.right() + 28;
-    let list = Rect::new(list_x, middle.y, middle.right() - list_x, middle.h);
+    let mut list = Rect::new(list_x, middle.y, middle.right() - list_x, middle.h);
+    if card.omen {
+        // Its name and up to three lines, over the players.
+        if let Some((name, tells)) = along.omen {
+            ui.label(list.x, list.y, 2, theme::MADDER, &fit(name, 2, list.w));
+            let top = list.y + text_height(2) + 4;
+            for (k, text) in wrap(tells, 1, list.w).iter().take(3).enumerate() {
+                ui.label(list.x, top + k as i32 * line, 1, theme::INK, text);
+            }
+        }
+        let taken = (text_height(2) + 8 + 3 * line).min(list.h);
+        list.y += taken;
+        list.h -= taken;
+    }
     seat_list(ui, list, &card.seats);
 
     let bar_w = if card.cancel {
@@ -120,9 +137,8 @@ pub fn screen(ui: &mut Ui, card: &Card, along: &Along) -> bool {
     };
     let bar = Rect::new(panel.x + 32, panel.bottom() - 24 - BAR_ROW + 20, bar_w, 14);
     ui.label(bar.x, bar.y - 20, 1, theme::INK, along.doing);
-    ui.draw
-        .meter(bar, along.done, theme::MADDER, theme::FIELD_CLOTH);
-    ui.draw.border(bar, 1, theme::INK);
+    ui.draw.meter(bar, along.done, theme::WELD, theme::FIELD);
+    ui.draw.border(bar, 1, theme::EDGE);
     let mut called_off = card.cancel && ui.input.escape;
     if card.cancel {
         let r = Rect::new(bar.right() + 20, bar.y - 16, 120, BAR_ROW - 6);
@@ -204,11 +220,16 @@ mod tests {
             seats,
             tip: "A tip long enough to run over more than one line of the panel. ".repeat(3),
             cancel,
+            omen: true,
         };
         let along = Along {
             doing: "Raising the land",
             done: 0.4,
             picture: None,
+            omen: Some((
+                "Hungry Rivers",
+                "Words enough that they run over three lines and more, however wide. ",
+            )),
         };
         let called_off = screen(&mut ui, &card, &along);
         ui.end_frame();

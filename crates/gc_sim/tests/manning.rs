@@ -4,16 +4,21 @@
 //! covered by it, and comes down when ordered off or when the wall falls
 //! under it.
 
+mod common;
+
 use gc_fixed::Angle;
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::nav::CELLS_PER_TILE;
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, LINE, Refusal, Role, TowerAttack};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Cover, Formation, Ground,
-    Growth, MAX_PARTIES, MatchSetup, Meter, PlayerCommand, PowerEffect, PowerStats, PowerTarget,
-    RegimentHandle, RegimentView, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    Growth, MAX_PARTIES, MatchSetup, Meter, PowerEffect, PowerStats, PowerTarget, RegimentHandle,
+    RegimentView, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::walls::{man, move_to, spawn, tile};
+use common::{hp, order, spawn_structure};
 
 const WORKER: u16 = 0;
 const FOOT: u16 = 1;
@@ -22,6 +27,7 @@ const PALISADE: u16 = 0;
 const HALL: u16 = 1;
 const STONE: u16 = 2;
 const TOWER: u16 = 3;
+const GATE: u16 = 4;
 const MAP: u32 = 64;
 /// The wall's column: [`STONE`] tiles from y = 10 to 39, facing east.
 const WALL_X: i32 = 20;
@@ -123,6 +129,12 @@ fn world() -> World {
                 }),
                 ..palisade
             },
+            BuildingStats {
+                depth: 2,
+                hp: 625,
+                flags: gc_sim::structures::GATE,
+                ..palisade
+            },
         ],
         units: &[
             ConquestUnit {
@@ -147,66 +159,8 @@ fn world() -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn spawn_structure(w: &mut World, player: u8, building: u16, tile: (i16, i16)) {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile,
-            turn: 0,
-        }
-    ));
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: if player == 0 { NORTH } else { Angle(0x4000) },
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn tile(w: &World, at: (i32, i32)) -> StructureHandle {
-    let s = w.structures().unwrap();
-    s.iter().find(|v| v.tile == at).unwrap().handle
-}
-
-/// Hit points left in regiment `h`, every soldier together.
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().map(|&v| u32::from(v)).sum())
-}
-
 fn view(w: &World, h: RegimentHandle) -> Option<RegimentView> {
     w.regiments.iter().find(|r| r.handle == h)
-}
-
-fn man(w: &mut World, player: u8, r: RegimentHandle, at: (i32, i32)) -> bool {
-    let structure = tile(w, at);
-    order(
-        w,
-        player,
-        Command::ManWall {
-            regiment: r,
-            structure,
-        },
-    )
 }
 
 /// Tick until `r` is on the wall, failing after a minute.
@@ -218,21 +172,6 @@ fn climb(w: &mut World, r: RegimentHandle) {
         w.tick(&[]);
     }
     panic!("it never got onto the wall");
-}
-
-fn move_to(w: &mut World, player: u8, r: RegimentHandle, x: i32, y: i32) -> bool {
-    order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment: r,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        },
-    )
 }
 
 #[test]
@@ -783,4 +722,319 @@ fn climbers_reach_a_defender_that_holds_their_tile_from_afar() {
         fought |= view(&w, theirs).is_some_and(|v| v.engaged);
     }
     assert!(fought, "the climbers met the defender");
+}
+
+/// Tick `w` for `seconds`, or until `done`; whether it was.
+fn until(w: &mut World, seconds: u32, done: impl Fn(&World) -> bool) -> bool {
+    for _ in 0..seconds * TICKS_PER_SECOND {
+        if done(w) {
+            return true;
+        }
+        w.tick(&[]);
+    }
+    done(w)
+}
+
+#[test]
+fn climbers_go_along_the_wall_and_open_the_gate_from_inside() {
+    let mut w = world();
+    spawn_structure(&mut w, 0, GATE, (WALL_X as i16, 40));
+    let gate = tile(&w, (WALL_X, 40));
+    let order_gate = Command::SetGate {
+        structure: gate,
+        mode: gc_sim::gates::GateMode::Locked,
+    };
+    assert!(order(&mut w, 0, order_gate));
+    let theirs = spawn(&mut w, 1, FOOT, 26, 13);
+    let at_gate = FxVec2::new(Fx::from_ratio(41, 2), Fx::from_int(41));
+    assert!(climb_order(&mut w, 1, theirs, (WALL_X, 13)));
+    climb(&mut w, theirs);
+    assert!(!w.nav().walkable(1, at_gate));
+    let up = w.tick_count();
+    let mut seized = 0;
+    while !w.nav().walkable(1, at_gate) && w.tick_count() - up < 40 * TICKS_PER_SECOND {
+        w.tick(&[]);
+        let told = |e: &&gc_sim::events::Event| matches!(e, gc_sim::events::Event::GateSeized { structure } if *structure == gate);
+        seized += w.events().iter().filter(told).count();
+    }
+    assert!(w.nav().walkable(1, at_gate), "winched open");
+    assert!(w.tick_count() - up > 6 * TICKS_PER_SECOND, "not at once");
+    assert_eq!(seized, 1);
+    assert!(view(&w, theirs).unwrap().on_wall);
+    // Off the wall, the gate is its owner's again.
+    assert!(move_to(&mut w, 1, theirs, 30, 30));
+    assert!(until(&mut w, 3, |w| !w.nav().walkable(1, at_gate)));
+}
+
+#[test]
+fn a_wall_is_taken_from_its_defenders_section_by_section() {
+    let mut w = world();
+    for y in 40..58 {
+        spawn_structure(&mut w, 0, STONE, (WALL_X as i16, y));
+    }
+    let ours = spawn(&mut w, 0, FOOT, 14, 55);
+    assert!(man(&mut w, 0, ours, (WALL_X, 57)));
+    climb(&mut w, ours);
+    // (Told to hold, or it would go along to meet them.)
+    let hold = Command::Hold {
+        regiment: ours,
+        on: true,
+    };
+    assert!(order(&mut w, 0, hold));
+    let held = w.wall_tiles(ours).len();
+    let mut theirs = Vec::new();
+    for x in [26, 30, 34] {
+        let r = spawn(&mut w, 1, FOOT, x, 11);
+        assert!(climb_order(&mut w, 1, r, (WALL_X, 11)));
+        theirs.push(r);
+    }
+    // They meet along the wall and fight there, on the wall.
+    let fought = until(&mut w, 60, |w| view(w, ours).is_some_and(|v| v.engaged));
+    assert!(fought);
+    assert!(view(&w, ours).unwrap().on_wall);
+    // Pieces change hands one at a time, and three regiments one after the
+    // other clear one off.
+    let gave = until(&mut w, 200, |w| w.wall_tiles(ours).len() < held);
+    assert!(gave && view(&w, ours).unwrap().on_wall);
+    let cleared = until(&mut w, 400, |w| view(w, ours).is_none_or(|v| !v.on_wall));
+    assert!(cleared, "{:?}", view(&w, ours));
+}
+
+fn gate_mode(w: &World, at: (i32, i32)) -> gc_sim::gates::GateMode {
+    let s = w.structures().unwrap();
+    s.iter().find(|v| v.tile == at).unwrap().gate.unwrap()
+}
+
+#[test]
+fn one_order_sends_a_wall_back_to_the_next_and_shuts_the_gate() {
+    use gc_sim::gates::GateMode;
+    use gc_sim::manning::withdraw::Refuge;
+    let mut w = world();
+    for y in 10..40 {
+        spawn_structure(&mut w, 0, STONE, (10, y));
+    }
+    spawn_structure(&mut w, 0, GATE, (10, 40));
+    let a = spawn(&mut w, 0, FOOT, 14, 20);
+    let b = spawn(&mut w, 0, ARCHERS, 14, 34);
+    let ground = spawn(&mut w, 0, FOOT, 24, 50);
+    for (r, y) in [(a, 20), (b, 36)] {
+        assert!(man(&mut w, 0, r, (WALL_X, y)));
+        climb(&mut w, r);
+    }
+    let from = tile(&w, (WALL_X, 24));
+    let (men, refuge) = w.fall_back_from(0, from).unwrap();
+    assert_eq!(men, [a, b]);
+    assert!(matches!(refuge, Refuge::Wall(_)), "{refuge:?}");
+    let leave = Command::LeaveWall { structure: from };
+    assert!(!order(&mut w, 1, leave), "only its owner's");
+    assert!(order(&mut w, 0, leave));
+    let inner = |w: &World, r| {
+        view(w, r).unwrap().on_wall && view(w, r).unwrap().position.x < Fx::from_int(12)
+    };
+    let mut open = true;
+    let both = until(&mut w, 60, |w| inner(w, a) && inner(w, b));
+    open &= gate_mode(&w, (10, 40)) == GateMode::Auto;
+    assert!(both, "{:?} {:?}", view(&w, a), view(&w, b));
+    assert!(open, "not shut on the last man");
+    assert!(until(&mut w, 3, |w| gate_mode(w, (10, 40)) == GateMode::Locked));
+    assert!(!view(&w, ground).unwrap().on_wall);
+    // No one is left up there to send.
+    assert!(!order(&mut w, 0, leave));
+    // From the last wall it is back to the keep.
+    let last = tile(&w, (10, 20));
+    let (_, refuge) = w.fall_back_from(0, last).unwrap();
+    assert!(matches!(refuge, Refuge::Keep(_)), "{refuge:?}");
+    assert!(order(&mut w, 0, Command::LeaveWall { structure: last }));
+    let home = FxVec2::from_ints(3, 3);
+    let near = |w: &World, r| {
+        let v = view(w, r).unwrap();
+        !v.on_wall && (v.position - home).length() < Fx::from_int(14)
+    };
+    let back = until(&mut w, 60, |w| near(w, a) && near(w, b));
+    assert!(back, "{:?} {:?}", view(&w, a), view(&w, b));
+}
+
+/// `n` regiments of side 1 sent up side 0's wall, from tile (20, 11).
+fn storm(w: &mut World, n: i32) -> Vec<RegimentHandle> {
+    (0..n)
+        .map(|k| {
+            let r = spawn(w, 1, FOOT, 26 + 4 * k, 11);
+            assert!(climb_order(w, 1, r, (WALL_X, 11)));
+            r
+        })
+        .collect()
+}
+
+/// Those already up when the defenders man the wall push them off it all
+/// the same (their holds come first in the list).
+#[test]
+fn defenders_who_come_after_the_climbers_are_pushed_off_too() {
+    let mut w = world();
+    let theirs = storm(&mut w, 1);
+    climb(&mut w, theirs[0]);
+    let more = storm(&mut w, 2);
+    let ours = spawn(&mut w, 0, ARCHERS, 14, 38);
+    assert!(man(&mut w, 0, ours, (WALL_X, 39)));
+    climb(&mut w, ours);
+    let cleared = until(&mut w, 400, |w| view(w, ours).is_none_or(|v| !v.on_wall));
+    assert!(cleared, "{:?} {more:?}", view(&w, ours));
+}
+
+/// A regiment that went along the wall comes down where it is, inside.
+#[test]
+fn one_gone_along_the_wall_comes_down_beside_where_it_is() {
+    let mut w = world();
+    let theirs = storm(&mut w, 1)[0];
+    climb(&mut w, theirs);
+    let far = Command::Climb {
+        regiment: theirs,
+        structure: tile(&w, (WALL_X, 39)),
+    };
+    assert!(order(&mut w, 1, far));
+    let last = tile(&w, (WALL_X, 39));
+    assert!(until(&mut w, 60, |w| w.wall_tiles(theirs).contains(&last)));
+    let up = view(&w, theirs).unwrap().position;
+    assert!(move_to(&mut w, 1, theirs, 5, 38));
+    w.tick(&[]);
+    let down = view(&w, theirs).unwrap();
+    assert!(!down.on_wall);
+    let from = down.position - up;
+    assert!(from.x < Fx::ZERO, "inside: {from:?}");
+    assert!(from.length() < Fx::from_int(16), "{from:?}");
+}
+
+/// Climbers whose goal along the wall is gone go on by themselves.
+#[test]
+fn climbers_sent_to_a_piece_that_falls_go_on() {
+    let mut w = world();
+    let theirs = storm(&mut w, 1)[0];
+    climb(&mut w, theirs);
+    let structure = tile(&w, (WALL_X, 38));
+    let far = Command::Climb {
+        regiment: theirs,
+        structure,
+    };
+    assert!(order(&mut w, 1, far));
+    until(&mut w, 2, |_| false);
+    assert!(order(&mut w, 0, Command::RemoveStructure { structure }));
+    spawn_structure(&mut w, 0, GATE, (WALL_X as i16, 8));
+    let first = tile(&w, (WALL_X, 10));
+    let back = until(&mut w, 60, |w| w.wall_tiles(theirs).contains(&first));
+    assert!(back, "to the gate: {:?}", w.wall_tiles(theirs).len());
+}
+
+/// Those fighting on the wall fall back to the next one with the rest.
+#[test]
+fn men_fighting_on_the_wall_fall_back_to_the_next() {
+    let mut w = world();
+    for y in 10..40 {
+        spawn_structure(&mut w, 0, STONE, (8, y));
+    }
+    let ours = spawn(&mut w, 0, FOOT, 14, 34);
+    assert!(man(&mut w, 0, ours, (WALL_X, 34)));
+    climb(&mut w, ours);
+    storm(&mut w, 1);
+    assert!(until(&mut w, 60, |w| view(w, ours).unwrap().engaged));
+    let leave = Command::LeaveWall {
+        structure: tile(&w, (WALL_X, 34)),
+    };
+    assert!(order(&mut w, 0, leave));
+    let inner =
+        |w: &World| view(w, ours).is_some_and(|v| v.on_wall && v.position.x < Fx::from_int(10));
+    assert!(until(&mut w, 60, inner), "{:?}", view(&w, ours));
+}
+
+#[test]
+fn men_on_a_wall_throw_stones_on_whoever_is_at_its_foot() {
+    // A foot regiment 11 tiles out, or hacking at the wall, for 40 seconds,
+    // with foot of the owner's on the wall over it or nobody.
+    let lost = |held: bool, hacks: bool| {
+        let mut w = world();
+        if held {
+            let ours = spawn(&mut w, 0, FOOT, 14, 25);
+            assert!(man(&mut w, 0, ours, (WALL_X, 25)));
+            climb(&mut w, ours);
+        }
+        let foe = spawn(&mut w, 1, FOOT, if hacks { 26 } else { 32 }, 25);
+        let whole = hp(&w, foe);
+        if hacks {
+            let structure = tile(&w, (WALL_X, 25));
+            let regiment = foe;
+            assert!(order(
+                &mut w,
+                1,
+                Command::AttackStructure {
+                    regiment,
+                    structure
+                }
+            ));
+        }
+        for _ in 0..40 * TICKS_PER_SECOND {
+            w.tick(&[]);
+        }
+        whole - hp(&w, foe)
+    };
+    assert_eq!(lost(false, true), 0, "nobody up there");
+    assert_eq!(lost(true, false), 0, "out of a stone's reach");
+    let stoned = lost(true, true);
+    assert!((60..200).contains(&stoned), "{stoned} hit points");
+}
+
+#[test]
+fn foot_on_a_wall_go_along_it_to_where_it_is_climbed_unless_told_to_hold() {
+    // Ours hold the south end of the wall; the ladders go up at the north.
+    let goes = |hold: bool| {
+        let mut w = world();
+        let ours = spawn(&mut w, 0, FOOT, 14, 36);
+        assert!(man(&mut w, 0, ours, (WALL_X, 38)));
+        climb(&mut w, ours);
+        if hold {
+            assert!(order(
+                &mut w,
+                0,
+                Command::Hold {
+                    regiment: ours,
+                    on: true
+                }
+            ));
+        }
+        let before = w.wall_tiles(ours).to_vec();
+        for _ in 0..5 * TICKS_PER_SECOND {
+            w.tick(&[]);
+        }
+        assert_eq!(w.wall_tiles(ours), before, "nobody comes: it stays put");
+        storm(&mut w, 1);
+        assert!(until(&mut w, 40, |w| view(w, ours).is_some_and(|v| v.engaged)));
+        w.wall_tiles(ours) != before
+    };
+    assert!(goes(false), "it went to meet them");
+    assert!(!goes(true), "told to hold, it kept its place");
+}
+
+#[test]
+fn hold_stops_a_regiment_going_along_a_wall_and_lasts_till_its_next_order() {
+    let mut w = world();
+    let ours = spawn(&mut w, 0, FOOT, 14, 36);
+    assert!(man(&mut w, 0, ours, (WALL_X, 38)));
+    climb(&mut w, ours);
+    let start = w.wall_tiles(ours).to_vec();
+    // Sent to the far end, it is told to hold on the way.
+    assert!(man(&mut w, 0, ours, (WALL_X, 10)));
+    for _ in 0..2 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    let on = Command::Hold {
+        regiment: ours,
+        on: true,
+    };
+    assert!(order(&mut w, 0, on));
+    let there = w.wall_tiles(ours).to_vec();
+    assert_ne!(there, start, "it was on its way");
+    for _ in 0..5 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    assert_eq!(w.wall_tiles(ours), there, "it holds where it was told to");
+    assert!(view(&w, ours).is_some_and(|v| v.hold));
+    assert!(man(&mut w, 0, ours, (WALL_X, 10)));
+    assert!(!view(&w, ours).is_some_and(|v| v.hold), "an order lifts it");
 }

@@ -1,12 +1,14 @@
 //! Marks on the ground, as the field shows them (docs/35-ground-marks.md):
 //! turned earth where trees were felled (`Event::Cleared`) and bare tracks
-//! worn by regiments marching and fighting. A few times a second this fills
+//! worn by regiments marching and fighting, and the scorch round buildings
+//! that burn or fall. A few times a second this fills
 //! a grid for the renderer, four bytes a tile: felled, scorched, worn, and
 //! soaked (ground the rain has turned to mud). The shader draws the marks; this
 //! decides only where. Wear builds where a regiment the viewing side can see moves or fights, and
 //! heals over minutes as the grass comes back. Presentation only: it reads
 //! the world and writes nothing to it, and it is not part of any replay.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use gc_render::Renderer;
@@ -16,6 +18,8 @@ use gc_sim::{Growth, PlayerId, World};
 use glam::{Vec2, Vec3};
 
 use crate::scenery::{self, Extra, Model, Stood};
+use crate::siege::Look;
+use crate::tracks::{Eyes, Tracks};
 
 /// Wear builds this often.
 const EVERY: Duration = Duration::from_millis(250);
@@ -27,11 +31,24 @@ const FIGHT: f32 = 0.15;
 const HEAL: f32 = 0.004;
 /// Wear heals this often (the whole map is walked, and sent, to do it).
 const HEAL_EVERY: Duration = Duration::from_secs(5);
+/// In the realistic look: the share of its wear a track shows, and the most
+/// it comes up by each time the tracks are looked at (four times a second).
+const TRODDEN: f32 = 0.45;
+const TRACK_RISE: u8 = 6;
 /// How strongly felled ground is marked, by what stood on it.
 const SCRUB: u8 = 150;
 const WOODS: u8 = 255;
 /// How strongly ground the Concord burnt is scorched.
 const SCORCH: u8 = 255;
+/// How strongly the ground round a burnt or fallen building is scorched (less
+/// than burnt woods, which `ScarView::burnt` tells by their full mark), how
+/// far from its walls, in tiles, and how much of that heals a second.
+const CHAR: f32 = 0.94;
+const CHAR_REACH: f32 = 2.4;
+const CHAR_HEAL: f32 = 0.0035;
+/// A building with less of its hit points left than this chars the ground
+/// round it.
+const BURNING: f32 = 0.5;
 /// Stumps are kept for this many felled trees (the oldest go first) and at
 /// most `MAX_SHOWN` are drawn a frame, so a wide view of a big clearing
 /// cannot crowd out the rest of the scenery.
@@ -47,11 +64,97 @@ struct Stump {
     tint: [u8; 3],
 }
 
+/// A tile scorched round a building, which heals.
+struct Char {
+    /// The other scorch it has, which stays.
+    under: u8,
+    level: f32,
+}
+
+/// How worn each tile of a map is, 0 to 1.
+#[derive(Clone, Default)]
+pub struct Wear {
+    tiles: usize,
+    worn: Vec<f32>,
+}
+
+impl Wear {
+    pub fn new(tiles: usize) -> Wear {
+        Wear {
+            tiles,
+            worn: vec![0.0; tiles * tiles],
+        }
+    }
+
+    /// Wear the ground under the regiments that move or fight and `seen`
+    /// allows, for `EVERY` at `pace` times the normal speed, and tell `worn`
+    /// each tile's place and new wear.
+    fn tread(
+        &mut self,
+        world: &World,
+        pace: f32,
+        seen: impl Fn(gc_sim::RegimentHandle) -> bool,
+        mut worn: impl FnMut(usize, f32),
+    ) {
+        for r in world.regiments.iter() {
+            let amount = match (r.engaged, r.still) {
+                (true, _) => FIGHT,
+                (false, false) => MARCH,
+                _ => continue,
+            };
+            if seen(r.handle) {
+                let at = crate::from_fx_vec(r.position);
+                let radius = 0.6 + 0.12 * f32::from(r.models).sqrt();
+                self.stamp(at, radius, amount * pace, &mut worn);
+            }
+        }
+    }
+
+    /// Take in a tick `world` has played away from the screen, as `update`
+    /// would have shown it.
+    pub fn note(&mut self, world: &World, seen: impl Fn(gc_sim::RegimentHandle) -> bool) {
+        let tick = world.tick_count();
+        if tick.is_multiple_of(gc_sim::TICKS_PER_SECOND / 4) {
+            self.tread(world, 1.0, seen, |_, _| {});
+        }
+        let heal = HEAL_EVERY.as_secs() as u32;
+        if tick.is_multiple_of(gc_sim::TICKS_PER_SECOND * heal) {
+            let by = HEAL * heal as f32;
+            self.worn.iter_mut().for_each(|w| *w = (*w - by).max(0.0));
+        }
+    }
+
+    /// Add `amount` of wear to the tiles within `radius` of `at`, most at
+    /// the middle, and tell `worn` of each.
+    fn stamp(&mut self, at: Vec2, radius: f32, amount: f32, mut worn: impl FnMut(usize, f32)) {
+        let tiles = self.tiles;
+        let lo = (at - Vec2::splat(radius)).max(Vec2::ZERO);
+        let hi = (at + Vec2::splat(radius)).min(Vec2::splat(tiles as f32));
+        for y in lo.y as usize..(hi.y.ceil() as usize).min(tiles) {
+            for x in lo.x as usize..(hi.x.ceil() as usize).min(tiles) {
+                let gap = Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(at);
+                let share = 1.0 - (gap / radius).clamp(0.0, 1.0);
+                if share > 0.0 {
+                    let i = y * tiles + x;
+                    self.worn[i] = (self.worn[i] + amount * share).min(1.0);
+                    worn(i, self.worn[i]);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ScarView {
     tiles: usize,
     /// Wear per tile, 0 to 1.
-    wear: Vec<f32>,
+    wear: Wear,
+    /// The tracks in sight, as [`Tracks::paint`] gave them, and those asked
+    /// for now: they show as wear while the tile is in sight and no longer.
+    shown: Vec<(u32, u8)>,
+    seen: Vec<(u32, u8)>,
+    /// The tracks' stamp round and the viewer they were last asked for.
+    asked: Option<(u32, PlayerId, bool)>,
     /// What the renderer is given.
     grid: Vec<u8>,
     /// When wear was last added and last healed.
@@ -62,6 +165,8 @@ pub struct ScarView {
     /// How many tiles were soaked when last looked.
     soaked: u32,
     stumps: Vec<Stump>,
+    /// The tiles scorched round buildings, by their place in the grid.
+    chars: BTreeMap<usize, Char>,
 }
 
 impl ScarView {
@@ -78,6 +183,46 @@ impl ScarView {
     pub fn burnt(&self, x: i32, y: i32) -> bool {
         let at = (y as usize * self.tiles + x as usize) * 4;
         (self.grid.get(at..at + 2)).is_some_and(|t| t[0] > 0 && t[1] == SCORCH)
+    }
+
+    /// Scorch the ground round a building standing from `min` to `max`, most
+    /// at its walls: `much` of full.
+    pub fn scorch(&mut self, min: Vec2, max: Vec2, much: f32) {
+        let tiles = self.tiles;
+        let reach = CHAR_REACH * (0.4 + 0.6 * much);
+        let lo = (min - reach).max(Vec2::ZERO);
+        let hi = (max + reach).min(Vec2::splat(tiles as f32));
+        for y in lo.y as usize..(hi.y.ceil() as usize).min(tiles) {
+            for x in lo.x as usize..(hi.x.ceil() as usize).min(tiles) {
+                let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let out = (min - p).max(p - max).max(Vec2::ZERO).length();
+                let level = CHAR * much.min(1.0) * (1.0 - out / reach).clamp(0.0, 1.0).sqrt();
+                if level <= 0.0 {
+                    continue;
+                }
+                let at = (y * tiles + x) * 4 + 1;
+                let under = self.grid[at];
+                let char = (self.chars.entry(at)).or_insert(Char { under, level });
+                char.level = char.level.max(level);
+                self.grid[at] = self.grid[at].max((level * 255.0) as u8);
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// Let every scorched tile heal by `by`.
+    fn heal_scorch(&mut self, by: f32) {
+        let grid = &mut self.grid;
+        self.dirty |= !self.chars.is_empty();
+        self.chars.retain(|&at, c| {
+            // Woods burnt since keep their own mark.
+            if grid[at] == SCORCH {
+                return false;
+            }
+            c.level = (c.level - by).max(0.0);
+            grid[at] = c.under.max((c.level * 255.0) as u8);
+            c.level > 0.0
+        });
     }
 
     /// Leave a stump for each of `trees`, the ones about to come down,
@@ -158,25 +303,21 @@ impl ScarView {
         renderer: &mut Renderer,
         world: &World,
         (side, reveal_all): (PlayerId, bool),
-        tiles: u32,
-        pace: f32,
+        (tiles, pace): (u32, f32),
+        (tracks, eyes, looks): (&Tracks, &Eyes, impl Iterator<Item = Look>),
     ) {
         if self.last.is_some_and(|t| now.duration_since(t) < EVERY) {
             return;
         }
         self.last = Some(now);
         self.size(tiles as usize);
-        for r in world.regiments.iter().filter(|_| pace > 0.0) {
-            let amount = match (r.engaged, r.still) {
-                (true, _) => FIGHT,
-                (false, false) => MARCH,
-                _ => continue,
-            };
-            if reveal_all || world.sees(side, r.handle) {
-                let at = crate::from_fx_vec(r.position);
-                let radius = 0.6 + 0.12 * f32::from(r.models).sqrt();
-                self.stamp(at, radius, amount * pace);
-            }
+        if pace > 0.0 {
+            let (grid, dirty) = (&mut self.grid, &mut self.dirty);
+            let seen = |h| reveal_all || world.sees(side, h);
+            self.wear.tread(world, pace, seen, |i, w| {
+                grid[i * 4 + 2] = (w * 255.0).round() as u8;
+                *dirty = true;
+            });
         }
         if self
             .healed
@@ -187,10 +328,26 @@ impl ScarView {
                 .map_or(0.0, |t| now.duration_since(t).as_secs_f32());
             self.healed = Some(now);
             self.heal(HEAL * secs);
+            self.heal_scorch(CHAR_HEAL * secs);
+            for l in looks.filter(|l| l.takes_fire && l.finished && l.hp < BURNING) {
+                self.scorch(l.min, l.max, 1.0 - 0.8 * l.hp / BURNING);
+            }
         }
         self.soak(world.terrain());
+        // Neither the tracks nor what is in sight change between rounds.
+        let ask = Some((tracks.round, side, reveal_all));
+        if self.asked != ask {
+            self.asked = ask;
+            tracks.paint(|tile| eyes.see(tile), &mut self.seen);
+            if Renderer::realistic() {
+                self.ease_tracks();
+            }
+            self.show_tracks();
+        }
         if self.dirty {
             self.dirty = false;
+            // Stamping and healing write the plain wear.
+            self.lay_tracks();
             let marked = self.grid.iter().any(|&b| b != 0);
             renderer.set_scars(marked.then_some(self.grid.as_slice()));
         }
@@ -223,29 +380,69 @@ impl ScarView {
         if self.tiles != tiles {
             self.tiles = tiles;
             self.soaked = 0;
-            self.wear = vec![0.0; tiles * tiles];
+            self.shown.clear();
+            self.chars.clear();
+            self.wear = Wear::new(tiles);
             self.grid = vec![0; tiles * tiles * 4];
         }
     }
 
-    /// Add `amount` of wear to the tiles within `radius` of `at`, most at
-    /// the middle.
-    fn stamp(&mut self, at: Vec2, radius: f32, amount: f32) {
-        let tiles = self.tiles;
-        let lo = (at - Vec2::splat(radius)).max(Vec2::ZERO);
-        let hi = (at + Vec2::splat(radius)).min(Vec2::splat(tiles as f32));
-        for y in lo.y as usize..(hi.y.ceil() as usize).min(tiles) {
-            for x in lo.x as usize..(hi.x.ceil() as usize).min(tiles) {
-                let gap = Vec2::new(x as f32 + 0.5, y as f32 + 0.5).distance(at);
-                let share = 1.0 - (gap / radius).clamp(0.0, 1.0);
-                if share > 0.0 {
-                    let i = y * tiles + x;
-                    self.wear[i] = (self.wear[i] + amount * share).min(1.0);
-                    self.grid[i * 4 + 2] = (self.wear[i] * 255.0).round() as u8;
-                    self.dirty = true;
-                }
+    /// Have the tracks in `seen` come up over some seconds from what is shown
+    /// now, and only as trodden grass: a whole army's tracks turn up at once
+    /// (`tracks::HELD_BACK`), and bare earth all at once reads as a fault.
+    fn ease_tracks(&mut self) {
+        self.seen.sort_unstable_by_key(|&(i, _)| i);
+        for (i, worn) in &mut self.seen {
+            let was = (self.shown)
+                .binary_search_by_key(i, |&(i, _)| i)
+                .map_or(0, |k| self.shown[k].1);
+            let full = (f32::from(*worn) * TRODDEN) as u8;
+            *worn = full.min(was.saturating_add(TRACK_RISE));
+        }
+    }
+
+    /// Have the tracks in `seen` in place of those shown before, for
+    /// [`ScarView::lay_tracks`] to lay.
+    fn show_tracks(&mut self) {
+        if self.seen == self.shown {
+            return;
+        }
+        for &(i, _) in &self.shown {
+            let i = i as usize;
+            self.grid[i * 4 + 2] = (self.wear.worn[i] * 255.0).round() as u8;
+        }
+        std::mem::swap(&mut self.shown, &mut self.seen);
+        self.dirty = true;
+    }
+
+    /// Lay the shown tracks over the wear, whichever is deeper.
+    fn lay_tracks(&mut self) {
+        for &(i, worn) in &self.shown {
+            let at = i as usize * 4 + 2;
+            if let Some(b) = self.grid.get_mut(at) {
+                *b = (*b).max(worn);
             }
         }
+    }
+
+    /// The wear as it is, to go on from away from the screen.
+    pub fn wear(&self) -> Wear {
+        self.wear.clone()
+    }
+
+    /// Take `wear`, which went on from here, or began with the match, away
+    /// from the screen for `secs`.
+    pub fn take_wear(&mut self, wear: Wear, tiles: u32, secs: f32) {
+        self.size(tiles as usize);
+        self.heal_scorch(CHAR_HEAL * secs);
+        if wear.tiles != self.tiles {
+            return;
+        }
+        self.wear = wear;
+        for (texel, w) in self.grid.chunks_exact_mut(4).zip(&self.wear.worn) {
+            texel[2] = (w * 255.0).round() as u8;
+        }
+        self.dirty = true;
     }
 
     /// Carry what the ground marks map (High and Ultra) holds of the tiles
@@ -263,13 +460,17 @@ impl ScarView {
             }
             let i = y * self.tiles + x;
             if m.worn > 0.02 {
-                self.wear[i] = (self.wear[i] + m.worn * 0.8).min(1.0);
-                self.grid[i * 4 + 2] = (self.wear[i] * 255.0).round() as u8;
+                let worn = &mut self.wear.worn[i];
+                *worn = (*worn + m.worn * 0.8).min(1.0);
+                self.grid[i * 4 + 2] = (*worn * 255.0).round() as u8;
                 self.dirty = true;
             }
             if m.scorch > 0.15 {
                 let char = (m.scorch.min(1.0) * f32::from(SCORCH)).round() as u8;
                 self.grid[i * 4 + 1] = self.grid[i * 4 + 1].max(char);
+                if let Some(c) = self.chars.get_mut(&(i * 4 + 1)) {
+                    c.under = c.under.max(char);
+                }
                 self.dirty = true;
             }
         }
@@ -277,7 +478,13 @@ impl ScarView {
 
     /// Let every worn tile heal by `by`.
     fn heal(&mut self, by: f32) {
-        for (i, w) in self.wear.iter_mut().enumerate().filter(|(_, w)| **w > 0.0) {
+        for (i, w) in self
+            .wear
+            .worn
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, w)| **w > 0.0)
+        {
             *w = (*w - by).max(0.0);
             self.grid[i * 4 + 2] = (*w * 255.0).round() as u8;
             self.dirty = true;
@@ -295,6 +502,14 @@ mod tests {
         v
     }
 
+    fn stamp(v: &mut ScarView, at: Vec2, radius: f32, amount: f32) {
+        let grid = &mut v.grid;
+        (v.wear).stamp(at, radius, amount, |i, w| {
+            grid[i * 4 + 2] = (w * 255.0).round() as u8;
+        });
+        v.dirty = true;
+    }
+
     fn worn(v: &ScarView, x: usize, y: usize) -> u8 {
         v.grid[(y * v.tiles + x) * 4 + 2]
     }
@@ -302,27 +517,75 @@ mod tests {
     #[test]
     fn a_stamp_wears_most_at_its_middle_and_nothing_beyond_its_radius() {
         let mut v = view();
-        v.stamp(Vec2::new(10.5, 10.5), 2.0, 0.5);
+        stamp(&mut v, Vec2::new(10.5, 10.5), 2.0, 0.5);
         assert!(v.dirty);
         let (middle, beside, far) = (worn(&v, 10, 10), worn(&v, 11, 10), worn(&v, 14, 10));
         assert!(middle > beside && beside > 0, "{middle} {beside}");
         assert_eq!(far, 0);
         // Wear stops at 1, and the edges of the map are safe.
         for _ in 0..10 {
-            v.stamp(Vec2::new(0.0, 0.0), 3.0, 0.5);
+            stamp(&mut v, Vec2::new(0.0, 0.0), 3.0, 0.5);
         }
         assert_eq!(worn(&v, 0, 0), 255);
-        v.stamp(Vec2::new(40.0, 40.0), 3.0, 0.5);
+        stamp(&mut v, Vec2::new(40.0, 40.0), 3.0, 0.5);
+    }
+
+    #[test]
+    fn a_track_shows_as_wear_only_while_it_is_given() {
+        let mut v = view();
+        stamp(&mut v, Vec2::new(10.5, 10.5), 2.0, 0.2);
+        let (own, at) = (worn(&v, 10, 10), 10 * 32 + 10);
+        v.seen = vec![(at, 240)];
+        v.show_tracks();
+        v.lay_tracks();
+        assert_eq!(worn(&v, 10, 10), 240);
+        v.seen.clear();
+        v.show_tracks();
+        v.lay_tracks();
+        assert_eq!(worn(&v, 10, 10), own);
+    }
+
+    #[test]
+    fn a_track_comes_up_slowly_in_the_realistic_look() {
+        let mut v = view();
+        let mut last = 0;
+        for _ in 0..40 {
+            v.seen = vec![(330, 240), (12, 176)];
+            v.ease_tracks();
+            v.show_tracks();
+            v.lay_tracks();
+            let now = worn(&v, 10, 10);
+            assert!(now >= last && now - last <= TRACK_RISE, "{last} {now}");
+            last = now;
+        }
+        assert_eq!(last, (240.0 * TRODDEN) as u8);
+        assert_eq!(worn(&v, 12, 0), (176.0 * TRODDEN) as u8);
     }
 
     #[test]
     fn worn_ground_heals_to_nothing() {
         let mut v = view();
-        v.stamp(Vec2::new(10.5, 10.5), 2.0, 1.0);
+        stamp(&mut v, Vec2::new(10.5, 10.5), 2.0, 1.0);
         v.heal(0.5);
         assert!(worn(&v, 10, 10) > 0 && worn(&v, 10, 10) < 255);
         v.heal(1.0);
         assert!((0..32 * 32).all(|i| v.grid[i * 4 + 2] == 0));
+    }
+
+    #[test]
+    fn a_fallen_building_scorches_its_ground_for_some_minutes() {
+        let mut v = view();
+        let char = |v: &ScarView, x: usize, y: usize| v.grid[(y * v.tiles + x) * 4 + 1];
+        v.scorch(Vec2::splat(10.0), Vec2::splat(13.0), 1.0);
+        assert!(char(&v, 11, 11) > 200 && char(&v, 13, 11) > 100);
+        assert_eq!(char(&v, 17, 11), 0);
+        // It is no burnt wood, though trees were felled there.
+        v.grid[(11 * 32 + 11) * 4] = WOODS;
+        assert!(!v.burnt(11, 11));
+        v.heal_scorch(CHAR_HEAL * 120.0);
+        assert!(char(&v, 11, 11) > 60);
+        v.heal_scorch(CHAR_HEAL * 240.0);
+        assert!((0..32 * 32).all(|i| v.grid[i * 4 + 1] == 0) && v.chars.is_empty());
     }
 
     #[test]
@@ -338,7 +601,7 @@ mod tests {
                 let mut along = 0.0;
                 while along < 12.0 {
                     let x = if pass == 0 { 4.5 + along } else { 16.5 - along };
-                    v.stamp(Vec2::new(x, 10.5), radius, MARCH);
+                    stamp(v, Vec2::new(x, 10.5), radius, MARCH);
                     along += speed * every;
                 }
             }

@@ -4,7 +4,8 @@ use gc_sim::{PlayerId, RegimentHandle, StructureHandle, StructureView};
 use glam::{Vec2, Vec3};
 
 use crate::camera::{ActiveCamera, RtsCamera};
-use crate::convert::{drawn_pose, drawn_position, fx_to_f32};
+use crate::convert::{banner_model, drawn_pose, drawn_position, fx_to_f32};
+use crate::standing::Standing;
 use crate::{
     ATTACK_PICK_TILES, BANNER_LIFT, BANNER_SIZE, COMMANDER_IN, COMMANDER_POLE, MIN_BOX_PIXELS,
     RIDE_PICK_HEIGHT, RIDE_PICK_MARGIN, Running, buildings, camera, puppets,
@@ -37,10 +38,24 @@ impl Running {
     /// The camera in use: the ride camera while riding, else the bird's-eye
     /// one.
     pub(crate) fn active_camera(&self) -> ActiveCamera<'_> {
+        if let Some(shot) = self.opening_shot() {
+            return ActiveCamera::Film(shot, self.camera.aspect);
+        }
         match &self.ride {
             Some(ride) => ActiveCamera::Ride(&ride.camera, self.camera.aspect),
             None => ActiveCamera::Rts(&self.camera),
         }
+    }
+
+    /// Whether every building is drawn: with the fog lifted, and on a
+    /// Siege's opening flight, which shows the stronghold the story is about.
+    pub(crate) fn walls_revealed(&self) -> bool {
+        self.reveal_all || self.opening.is_some()
+    }
+
+    /// The opening flight's camera, while it flies.
+    pub(crate) fn opening_shot(&self) -> Option<crate::camera::FilmShot> {
+        (self.opening.as_ref()).map(|o| o.shot(&self.heightmap, &self.camera))
     }
 
     /// The bird's-eye camera, for moving the view: any move of it takes the
@@ -106,13 +121,12 @@ impl Running {
     ) -> Option<StructureHandle> {
         let ray = self.cursor_ray()?;
         let hm = &self.heightmap;
-        let shown = buildings::shown_to(&self.buildings, self.sandbox.side, self.reveal_all);
         buildings::pick(
-            &self.world,
+            self.known.iter(),
             &self.buildings,
             |x, z| hm.surface_at(x, z),
             ray,
-            |s| shown(s) && accept(s),
+            accept,
             &self.decks,
         )
     }
@@ -284,7 +298,7 @@ impl Running {
             return Vec::new();
         };
         let looks = self.art.as_ref().map(|a| &a.looks);
-        let mut sides = buildings::WallSides::new(&self.world, &self.buildings);
+        let mut sides = buildings::WallSides::new(&self.world, &self.buildings, self.known.gone());
         (self.world.wall_tiles(h).iter())
             .filter_map(|&t| structures.get(t))
             .map(|s| {
@@ -301,6 +315,11 @@ impl Running {
         Some(art.looks.top(art.looks.wall_kit_for(s.building)?.run()))
     }
 
+    /// How high what stands on the map is drawn.
+    pub(crate) fn standing(&self) -> Standing<'_> {
+        standing!(self)
+    }
+
     /// How far up a regiment's marks sit: the wall top (or deck) it stands
     /// on, else the ground.
     pub(crate) fn mark_lift(&self, r: &gc_sim::RegimentView) -> f32 {
@@ -312,15 +331,22 @@ impl Running {
     }
 
     /// The world point just over a regiment's banner (the Commander View's
-    /// flag pole), where the HUD hangs its order tab.
+    /// flag pole), where the HUD hangs its plate or order tab: clear of the
+    /// standard a shaken one has planted.
     pub(crate) fn banner_top(&self, r: &gc_sim::RegimentView) -> Vec3 {
         let p = drawn_position(&self.prev_positions, self.alpha, r);
+        // Over a bridge or a frozen river, clear of its deck or ice too.
+        let foot = self.standing().height(p);
         let lift = if self.commander {
             COMMANDER_POLE[1] * self.banner_zoom() + 1.0
         } else {
-            BANNER_LIFT + self.mark_lift(r) + BANNER_SIZE[1] + 0.6
+            let banner = BANNER_LIFT + self.mark_lift(r) + BANNER_SIZE[1] + 0.6;
+            let standard = banner_model(r.morale)
+                .filter(|_| !self.world.is_worker(r.handle))
+                .map_or(0.0, |m| self.scenery.height_of(m) + 0.3);
+            banner.max(standard)
         };
-        Vec3::new(p.x, self.heightmap.height_at(p.x, p.y) + lift, p.y)
+        Vec3::new(p.x, foot + lift, p.y)
     }
 
     fn nearest_own(&self, p: Vec2, radius: f32) -> Option<RegimentHandle> {

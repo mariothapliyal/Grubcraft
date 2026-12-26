@@ -48,14 +48,6 @@ impl Class {
             Class::Line
         }
     }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Class::Line => "line",
-            Class::Shock => "shock",
-            Class::Ranged => "ranged",
-        }
-    }
 }
 
 /// A regiment type as the AI reads it.
@@ -124,6 +116,8 @@ pub struct Seen {
     pub morale_points: u8,
     /// Its veteran rank, 0 to 3 (see [`gc_sim::veterancy`]).
     pub rank: u8,
+    /// What it fights with of its side's research.
+    pub lore: gc_sim::research::Lore,
     /// No enemy sees it (in cover, unspotted). Always false for enemies a
     /// mind sees, of course.
     pub hidden: bool,
@@ -176,6 +170,7 @@ impl Seen {
             morale: MoraleState::Steady,
             morale_points: 100,
             rank: 0,
+            lore: Default::default(),
             hidden: false,
             torches: false,
             hold: false,
@@ -292,6 +287,9 @@ pub struct Perception {
     pub stances: Stances,
     /// The two parties whose champions are fighting between the lines now.
     pub champions: Option<[PlayerId; 2]>,
+    /// An enemy regiment that hasn't broken is on the field, seen or not. A
+    /// side knows as much: the battle would be over otherwise.
+    pub enemy_stands: bool,
     /// Index into `regiments` by pool index, for handle lookups.
     by_index: Vec<u32>,
     /// Every enemy seen and still on the field, as last seen, and the tick
@@ -309,7 +307,7 @@ pub struct Perception {
     /// The creep camps as the side last saw them ([`Perception::camps`]).
     camps: Vec<CampView>,
     /// Where the side sees, a scratch list for the camps.
-    sight: Vec<(gc_fixed::FxVec2, gc_fixed::Fx)>,
+    looks: Vec<gc_sim::lines::Look>,
 }
 
 /// How often a mind hears again where an enemy hidden in the dark is.
@@ -362,6 +360,9 @@ impl Perception {
             .challenge()
             .filter(|c| c.outcome(self.tick) == Outcome::Fighting)
             .map(|c| c.sides);
+        self.enemy_stands = party.is_some_and(|p| {
+            (world.regiments.iter()).any(|r| world.hostile(p, r.owner) && !r.morale.broken())
+        });
         self.regiments.clear();
         self.by_index.clear();
         self.by_index.resize(world.regiments.capacity(), NONE);
@@ -417,6 +418,7 @@ impl Perception {
                 morale: r.morale,
                 morale_points: r.morale_points,
                 rank: r.rank,
+                lore: r.lore,
                 hidden: world.hidden(r.handle),
                 torches: r.torches,
                 hold: r.hold,
@@ -448,15 +450,11 @@ impl Perception {
     fn see_camps(&mut self, world: &World, party: Option<PlayerId>) {
         let watched = party.filter(|_| world.fog());
         if let Some(p) = watched {
-            world.sight(p, &mut self.sight);
+            world.looks(p, &mut self.looks);
         }
-        let sight = &self.sight;
-        let in_sight = |at: gc_fixed::FxVec2| {
-            watched.is_none()
-                || sight
-                    .iter()
-                    .any(|&(c, r)| (at - c).length_sq_raw() <= (r.raw() as u64).pow(2))
-        };
+        let (looks, ground) = (&self.looks, world.terrain());
+        let in_sight =
+            |at: gc_fixed::FxVec2| watched.is_none() || looks.iter().any(|l| l.sees(ground, at));
         for (k, live) in world.camps().enumerate() {
             let seen = if in_sight(live.at) {
                 live
@@ -563,6 +561,16 @@ impl Perception {
         out.memory.clear();
         out.memory
             .extend(self.memory.iter().filter(|(m, _)| keep(m)).copied());
+    }
+
+    /// A view of `regiments`, whose pool indices count up from 0, at `tick`.
+    #[cfg(test)]
+    pub(crate) fn stub(tick: u32, regiments: Vec<Seen>) -> Perception {
+        let mut view = Perception::new();
+        view.tick = tick;
+        view.by_index = (0..regiments.len() as u32).collect();
+        view.regiments = regiments;
+        view
     }
 
     /// The regiment a handle refers to, if it is still on the field.

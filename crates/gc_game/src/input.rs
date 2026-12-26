@@ -18,15 +18,17 @@ use winit::window::WindowId;
 use gc_sim::formation::GroupOrder;
 use glam::Vec2;
 
+use crate::bound_keys::is_modifier;
 use crate::coach::Tutorial;
 use crate::convert::{digit, mb, wheel_lines, wheel_rows};
 use crate::map_keys::print_memory;
 use crate::match_setup::MatchKind;
 use crate::sandbox_tools::sandbox_tool;
+use crate::site_ui::Loot;
 use crate::startup::{App, GPU_TIMES_FROM};
 use crate::{
-    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, models,
-    replays, selection, sounds, viewer,
+    DOUBLE_TAP, GRID_CODES, Running, SPEEDS, SandboxPage, faction_powers, guide_data, hud, replays,
+    selection, sounds, viewer,
 };
 
 /// What P leaves `paused` as offline. A replay played to its end stays
@@ -41,6 +43,7 @@ impl ApplicationHandler for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         if let Some(r) = self.running.as_mut() {
             r.save_recording_now();
+            r.menu.keep_letters();
             // Never quit halfway through swapping in an update.
             r.updater.shut_down();
         }
@@ -89,6 +92,13 @@ impl ApplicationHandler for App {
             r.person_release_eaten(&event);
             return;
         }
+        if r.opening_event(&event) {
+            return;
+        }
+        if r.reading_scroll() && !r.menu_open && r.war_scroll_event(&event) {
+            r.person_release_eaten(&event);
+            return;
+        }
         if r.menu_open {
             if r.viewer_event(&event) {
                 r.person_release_eaten(&event);
@@ -123,6 +133,16 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(f) => {
                 r.input.focused = f;
+                // A skipping click's release may never come.
+                r.skip_release = None;
+                // So are Alt (as in Alt+Tab), Shift and the rest: plates and
+                // orders must not go by a key nobody holds.
+                if !f {
+                    r.input.alt = false;
+                    r.input.shift = false;
+                    r.input.command = false;
+                    r.input.ctrl_cmd = false;
+                }
                 // Whatever was down is let go outside the window, unseen;
                 // and the click that comes back in is not an order.
                 r.person_buttons_reset();
@@ -213,6 +233,7 @@ impl ApplicationHandler for App {
                     r.chat_key(&event);
                     return;
                 }
+                r.learn_letter(&event);
                 // First person takes its keys ahead of the grid.
                 if r.in_person() && r.person_key(&event) {
                     return;
@@ -230,10 +251,18 @@ impl ApplicationHandler for App {
                     if down && r.tuning_shown() && r.tune_key(code) {
                         return;
                     }
+                    // From here on `code` is the key the handler knows the
+                    // action by, wherever the player has put it. `raw` is
+                    // the key pressed, for what can't be moved.
+                    let raw = code;
+                    let code = r.bound_code(raw);
+                    if !down {
+                        r.let_go(raw);
+                    }
                     let reload_key = code == KeyCode::KeyR && r.input.shift;
                     // R turns the building being placed (Shift+R the other
                     // way), ahead of the grid's R and the dev reload.
-                    if code == KeyCode::KeyR
+                    if raw == KeyCode::KeyR
                         && down
                         && !event.repeat
                         && !r.input.command
@@ -260,7 +289,7 @@ impl ApplicationHandler for App {
                         && r.input.shift
                         && !r.input.alt
                         && !r.in_person()
-                        && let Some(view) = faction_powers::key_slot(code)
+                        && let Some(view) = faction_powers::key_slot(raw)
                     {
                         if r.input.command {
                             r.save_view(view);
@@ -313,7 +342,7 @@ impl ApplicationHandler for App {
                     // (a bridge's or dam's width) and Enter while it is armed,
                     // ahead of the sandbox's tools and their refusals, the
                     // build menu's B and the army shape's O.
-                    if grid_key && r.wall_key(code) {
+                    if grid_key && r.wall_key(raw) {
                         return;
                     }
                     let off = if r.online.is_some() && (clock || tool) {
@@ -477,8 +506,8 @@ impl ApplicationHandler for App {
                             r.input.arrows = [false; 4];
                             r.sandbox.dirty = true;
                         }
-                        KeyCode::KeyC if down && !event.repeat && r.sandbox_tools() => {
-                            r.sandbox.page.toggle(SandboxPage::Credits);
+                        _ if raw == KeyCode::KeyC && down && !event.repeat && r.sandbox_tools() => {
+                            r.sandbox.page.turn_credits();
                             r.sandbox.dirty = true;
                         }
                         KeyCode::KeyH
@@ -522,6 +551,7 @@ impl ApplicationHandler for App {
                                 s.toggle_music();
                             }
                         }
+                        KeyCode::Escape if down && r.hud.close_orders() => {}
                         KeyCode::Escape if down && r.hud.news.log_open() => {
                             r.hud.news.close_log();
                         }
@@ -570,6 +600,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 r.frame();
+                // From the end of the frame, so that a slow frame is not
+                // taken for a window nobody draws.
+                r.played_at = Instant::now();
                 if r.quit {
                     event_loop.exit();
                 }
@@ -603,6 +636,7 @@ impl ApplicationHandler for App {
                 // first uploads.
                 if r.opts_gpu_times && r.stats.frames == GPU_TIMES_FROM {
                     r.renderer.reset_gpu_times();
+                    r.stats.clock.clear();
                 }
                 if limit.is_some_and(|n| r.stats.frames >= n) {
                     // Log what the driver said about the last frame too: the
@@ -635,6 +669,7 @@ impl ApplicationHandler for App {
             if r.quit {
                 event_loop.exit();
             }
+            let unseen = r.play_unseen(Instant::now());
             // The next frame waits for the later of the pause after a
             // skipped frame and Settings' frame cap (no frames nobody asked
             // for).
@@ -642,7 +677,10 @@ impl ApplicationHandler for App {
                 .max()
                 .filter(|&at| Instant::now() < at);
             match wait {
-                Some(at) => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
+                Some(at) => {
+                    let at = unseen.map_or(at, |u| at.min(u));
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(at));
+                }
                 None => {
                     r.resume_at = None;
                     event_loop.set_control_flow(ControlFlow::Poll);
@@ -781,6 +819,7 @@ impl Running {
                 self.finish_ping();
             }
             (MouseButton::Left, ElementState::Pressed) => {
+                self.hud.close_orders();
                 // A release missed (focus lost mid-press) is not waited for.
                 self.input.alt_left = false;
                 self.input.left_down = self.input.cursor;
@@ -809,6 +848,7 @@ impl Running {
             }
             (MouseButton::Left, ElementState::Released) => {
                 let before = self.selected.structures().to_vec();
+                let grain = self.grain_clicked();
                 if self.input.shift {
                     self.selected.drop_structure();
                 } else {
@@ -843,36 +883,51 @@ impl Running {
                     let reach = if building.is_some() { 1.5 } else { 6.0 };
                     // A click on a lost caravan's own block offers to rob
                     // it, though the regiment come to rob it stands close.
-                    let caravan = self.caravan_at_cursor();
+                    // So does one on the grain a hamlet asked for (see
+                    // `grain_clicked`).
+                    let loot = if grain {
+                        Some(Loot::Grain)
+                    } else {
+                        self.caravan_at_cursor().map(Loot::Caravan)
+                    };
                     // A click on a company's block that is not yours opens
                     // its card.
-                    let company = caravan
-                        .is_none()
-                        .then(|| self.company_at_cursor())
+                    let company = loot.is_none().then(|| self.company_at_cursor()).flatten();
+                    // So is a villager, unless it stands in among your
+                    // soldiers.
+                    let side_at = |h| self.world.regiments.get(h).map(|r| r.owner);
+                    let free = loot.is_none() && company.is_none();
+                    let villager = (building.is_none() && free)
+                        .then(|| self.ground_under_cursor())
+                        .flatten()
+                        .and_then(|p| self.villager_at(p))
+                        .filter(|_| {
+                            self.regiment_containing_cursor().and_then(side_at) != Some(side)
+                        });
+                    let own = (free && villager.is_none())
+                        .then(|| self.own_regiment_at_cursor(reach))
                         .flatten();
-                    let own = match caravan.or(company) {
-                        Some(_) => None,
-                        None => self.own_regiment_at_cursor(reach),
-                    };
                     match own {
                         Some(h) => self.click_troop(h),
                         None => {
                             if building.is_none() {
                                 self.hands.clicks.forget();
                             }
-                            if let Some(k) = caravan {
-                                self.open_rob(k);
+                            if let Some(loot) = loot {
+                                self.offer(loot);
                             } else if let Some(k) = company {
                                 self.open_company(k);
                             } else if let Some(b) = building {
                                 self.click_building(b, before);
+                            } else if let Some((k, v)) = villager {
+                                self.talk_to(k, v.who);
                             } else if let Some(k) = self.hamlet_under_cursor() {
                                 // Nothing of yours there: the hamlet's
                                 // garrison or green opens its parley panel.
                                 self.open_parley(k);
                             } else if let Some(k) = self.site_under_cursor() {
                                 // A lost caravan offers to be robbed.
-                                self.open_rob(k);
+                                self.offer(Loot::Caravan(k));
                             }
                         }
                     }
@@ -889,24 +944,31 @@ impl Running {
                 self.road_preview = None;
                 // While the armies deploy an order places, and a power or
                 // wall being aimed takes the right button: no road then.
-                let aiming = matches!(
-                    self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
-                );
+                let aiming = self
+                    .hud
+                    .armed
+                    .is_some_and(hud::Armed::put_down_by_right_click);
                 self.road_on = self.input.command && !aiming && !self.world.deploying();
             }
             (MouseButton::Right, ElementState::Released) => {
                 // A right-click puts down a power being aimed, and orders
                 // nothing; any other armed order it takes the place of.
-                if matches!(
-                    self.hud.armed,
-                    Some(hud::Armed::Power(_) | hud::Armed::Wall(..) | hud::Armed::Rumour(_))
-                ) {
+                if self
+                    .hud
+                    .armed
+                    .is_some_and(hud::Armed::put_down_by_right_click)
+                {
                     self.hud.armed = None;
                     self.input.right_down = None;
                     return;
                 }
                 self.hud.armed = None;
+                // A replay takes no orders, nor turns any down.
+                if self.watching.is_some() {
+                    self.road.clear();
+                    self.input.right_down = None;
+                    return;
+                }
                 // Ctrl+right-drag: the army goes by the road drawn.
                 if self.drawing_road() {
                     self.record_road();
@@ -959,6 +1021,7 @@ impl Running {
         self.menu_open = true;
         // The menu takes the screen; the report can be opened again after.
         self.post_game = None;
+        self.close_war_scroll();
         if !self.in_person() {
             self.leave_ride();
         }
@@ -982,6 +1045,22 @@ impl Running {
 
     fn menu_key(&mut self, key: &winit::event::KeyEvent) {
         if key.state != ElementState::Pressed {
+            return;
+        }
+        self.learn_letter(key);
+        // The Controls page is waiting for a key: Esc is its way out, and
+        // nothing is typed.
+        if self.menu.capturing_key() {
+            if let PhysicalKey::Code(code) = key.physical_key
+                && !key.repeat
+                && !is_modifier(code)
+            {
+                if code == KeyCode::Escape {
+                    self.ui_input.escape = true;
+                } else {
+                    self.ui_input.key = Some(gc_ui::keys::known(&format!("{code:?}")));
+                }
+            }
             return;
         }
         if !self.input.command
@@ -1064,7 +1143,7 @@ impl Running {
                 }
             }
             MenuAction::Resume => self.close_menu(),
-            MenuAction::Continue => self.continue_match(),
+            MenuAction::Continue { path, online } => self.continue_match(path, online),
             MenuAction::Surrender => self.surrender_now(),
             MenuAction::Quit => self.quit = true,
             MenuAction::Update => self.updater.install(),
@@ -1095,18 +1174,16 @@ impl Running {
                 }
             }
             MenuAction::WatchReplay(path) => match gc_replay::Replay::load(&path) {
-                Ok(r) => {
-                    match replays::unplayable(&r.info(), &self.unit_types(), self.capacities) {
-                        None => {
-                            logln!("grubcraft: watching {}", path.display());
-                            self.start_match(MatchKind::Replay {
-                                replay: Arc::new(r),
-                                from: None,
-                            });
-                        }
-                        Some(why) => self.menu.tell(why),
+                Ok(r) => match self.cannot_show(&r) {
+                    None => {
+                        logln!("grubcraft: watching {}", path.display());
+                        self.start_match(MatchKind::Replay {
+                            replay: Arc::new(r),
+                            from: None,
+                        });
                     }
-                }
+                    Some(why) => self.menu.tell(why),
+                },
                 Err(e) => self.menu.tell(format!("Can't open that replay: {e}")),
             },
             MenuAction::StartMatch(setup) => {
@@ -1138,21 +1215,15 @@ impl Running {
     /// Open the unit viewer over the menu, on the unit called `unit` (or the
     /// first one with a model, for "start").
     pub(crate) fn open_viewer(&mut self, unit: &str) {
-        let models = match models::load() {
-            Ok(m) if self.art.is_some() => m,
-            result => {
-                if let Err(e) = result {
-                    logln!("grubcraft: unit viewer: {e}");
-                }
-                self.menu
-                    .tell("The unit viewer needs the 3D models, which did not load.".into());
-                return;
-            }
+        let Some(entries) = self.viewer_entries.clone() else {
+            self.menu
+                .tell("The unit viewer needs the 3D models, which did not load.".into());
+            return;
         };
         self.leave_ride();
         let heightmap = &self.heightmap;
         let mut viewer = viewer::Viewer::new(
-            &models,
+            entries,
             heightmap.tiles as f32,
             |p| heightmap.height_at(p.x, p.y),
             &self.camera,
@@ -1251,7 +1322,11 @@ impl Running {
                     PhysicalKey::Code(KeyCode::ArrowDown) => self.ui_input.down = true,
                     PhysicalKey::Code(KeyCode::ArrowLeft) => self.ui_input.left = true,
                     PhysicalKey::Code(KeyCode::ArrowRight) => self.ui_input.right = true,
-                    PhysicalKey::Code(KeyCode::Escape | KeyCode::KeyU) if !key.repeat => {
+                    PhysicalKey::Code(code)
+                        if !key.repeat
+                            && (code == KeyCode::Escape
+                                || self.bound_code(code) == KeyCode::KeyU) =>
+                    {
                         self.ui_input.escape = true;
                     }
                     _ => {}
@@ -1351,6 +1426,55 @@ impl Running {
         self.renderer.clear_ui();
         self.input.left_down = None;
         self.input.right_down = None;
+    }
+}
+
+impl Running {
+    /// While a Siege's opening flies, any key or click skips it and gives no
+    /// order: whether `event` was taken.
+    fn opening_event(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::MouseInput {
+            state: ElementState::Released,
+            button,
+            ..
+        } = event
+            && self.skip_release == Some(*button)
+        {
+            self.skip_release = None;
+            return true;
+        }
+        // Its release was lost if the button goes down again.
+        if let WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button,
+            ..
+        } = event
+            && self.skip_release == Some(*button)
+        {
+            self.skip_release = None;
+        }
+        if self.opening.is_none() || self.menu_open {
+            return false;
+        }
+        match event {
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                if key.state == ElementState::Pressed && !key.repeat {
+                    self.opening = None;
+                }
+                true
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if *state == ElementState::Pressed {
+                    self.opening = None;
+                    self.skip_release = Some(*button);
+                }
+                true
+            }
+            WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::RotationGesture { .. } => true,
+            _ => false,
+        }
     }
 }
 

@@ -61,7 +61,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 - `reading.rs`: guesses an enemy commander's plan by running "shadow" Captains and seeing which moves like him.
 
 **Fighting (both modes)**
-- `captain/mod.rs`: the battle's state and `Captain::think`. `doctrine.rs`: which plan, and laying the line out. `posture.rs`: form, advance, hold, withdraw. `roles.rs`: what each regiment does by `Role`. `site.rs`: choosing ground, bridgeheads, waiting for floods. `ambush.rs`: hiding regiments. `team.rs`: several armies on one field. `hunt.rs`: chasing a beaten army.
+- `captain/mod.rs`: the battle's state and `Captain::think`. `doctrine.rs`: which plan, and laying the line out. `posture.rs`: form, advance, hold, withdraw. `roles.rs`: what each regiment does by `Role`. `site.rs`: choosing ground, bridgeheads, waiting for floods. `ambush.rs`: hiding regiments in cover or behind hills. `team.rs`: several armies on one field. `hunt.rs`: chasing a beaten army, and looking for one out of sight.
 - `estimator.rs`: a formula that says who wins a fight and by how much. A test holds it to calling at least 80 percent of drill battles.
 - `rehearsal.rs`: the Warlord copies the battle into scratch worlds on worker threads and plays plans forward. Field Battles only.
 - `stances.rs`, `casting.rs`, `firing.rs`: hold, skirmish, run, column and wedge; hero casts; burning woods an enemy stands in.
@@ -74,19 +74,21 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 
 **Conquest strategy**
 - `conquest/strategy.rs`: `Strategy` per level (economy, scouting, raids, pushes, forts) and the answers to scouted builds.
+- `conquest/pace.rs`: `Pace` per level, what the player opposite meets: how fast it raises an army, when it first attacks, how big and how often. The same whatever the faction.
 - `conquest/sovereign.rs`: which enemy first, and timing pushes. `conquest/spymaster.rs`: belief about enemy armies, odds against a base, enemy build reads.
 - `conquest/opening.rs`: opening build orders, from `data/ai/openings.ron`. `conquest/kit.rs`: the faction's menu.
 
 **Conquest army**
-- `conquest/marshal.rs`: goals (`Gather`, `Attack`, `Aid`, `Defend`, `Heart`, `Seep`, `Withdraw`), the one battle under way, the guard that meets a raid, wall storming, siege approach, refilling.
+- `conquest/marshal.rs`: goals (`Gather`, `Attack`, `Aid`, `Defend`, `Heart`, `Seep`, `Withdraw`), the one battle under way, the guard that meets a raid. `marshal/`: `aims.rs` (what to attack and with what odds), `siege.rs`, `wall_men.rs`, `heart.rs`, `threat.rs`, `mending.rs` (refilling), `answer.rs` (allies' calls).
 - `conquest/calls.rs` and `conquest/marshal/answer.rs`: an ally's pings (`Minds::hear`), weighed and answered, and what it tells its allies (`Minds::words`).
 - `conquest/withdraw.rs`: when a fight is lost, and who is told what on the way home.
-- Parties the Marshal lends out, each its own file: `scout.rs` (one fast regiment looks at starts), `raider.rs` (two fast regiments hunt workers, Warlord only), `creeper.rs` (clears creep camps or sacks a hamlet), `pilgrim.rs` (takes Shrines, pays hermits). `fordwatch.rs` holds a march short of a ford a flood will reach.
+- Parties the Marshal lends out, each its own file: `scout.rs` (one fast regiment looks at starts), `raider.rs` (two fast regiments hunt workers, Warlord only), `creeper.rs` (clears creep camps or sacks a hamlet), `pilgrim.rs` (takes Shrines, pays hermits), `saboteurs.rs` (two fast regiments break a dam or fill in the head of a moat). `fordwatch.rs` holds a march short of a ford a flood will reach; `loads.rs` takes out of a wave what a high ford or thick ice won't bear; `crossings.rs` moves the rally point behind a crossing a dam or the frost has opened; `moats.rs` gets an attack over a moat; `floodland.rs` reads which land a flood would reach past the walls and banks.
 
 **Conquest economy**
-- `conquest/steward.rs`: workers, caravans, buildings, tiers, training. `conquest/placing.rs`: where a building goes.
+- `conquest/steward.rs` and `steward/`: `workers.rs`, `caravans.rs`, `building.rs`, `growing.rs` (expanding, tiers), `training.rs`; `steward/study.rs` picks what to research. `conquest/placing.rs`: where a building goes.
 - `steward/engineer.rs`: stakes, barricades, traps, the town wall, bridges and thicket paths. `ringwork.rs` finds the cheapest wall ring as a minimum cut.
-- `steward/damwork.rs`, `riverwork.rs`, `bridgework.rs`: dams and spillways; rafts and felled wood sent at enemy bridges, bracing its own; clearing jams and mending decks.
+- `storm.rs` says who climbs an enemy wall, who waits and who knocks where; `wallwatch.rs` holds its own: posts behind holes, retaking a stretch, falling back; `walls.rs` is what both read (pieces, holes, what can be reached). `steward/wallwork.rs` mends walls and bars holes.
+- `steward/damwork.rs`, `riverwork.rs`, `bridgework.rs`: dams and spillways; rafts and felled wood sent at enemy bridges, bracing its own; clearing jams and mending decks. `damsites.rs` picks where to dam and mends a broken dam, `dikework.rs` raises walls and banks against floods, `moatwork.rs` digs the moat before the gate.
 - `steward/heroes.rs`, `companies.rs`, `ransom.rs`, `envoy.rs`, `frontier.rs`: heroes and shops, mercenaries, prisoners, hamlet trade, caches and scars.
 - `steward/meters.rs`: Brood evolutions and Concord contracts. `steward/powers.rs`: the Clans' and the Choir's meter powers. `steward/chords.rs`: where a Resonator makes a chord.
 - `steward/shelter.rs`: workers run from raiders. `steward/watch.rs`: towers aimed together, gates locked.
@@ -127,7 +129,7 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 ## Gotchas that cost time
 
 - The Marshal strips its own wishes for every regiment inside the battle's view (60 tiles round the enemy) and leaves them to the Captain. A plan made in `decide` therefore does nothing to troops near a fight. A retreat works because `Goal::Withdraw` takes the regiments out of the battle first (`passes_by`), as it does a guard on its way to a raid.
-- The battle's Captain sees regiments, and towers since 2026-12-23 (`Perception::towers`). It does not know about walls or other buildings.
+- The battle's Captain sees regiments, and towers since 2026-12-23 (`Perception::towers`). It does not know about walls or other buildings. So those the Marshal's `wallwatch` has in hand are kept out of its battle.
 - Conquest marches are plain moves on purpose, not attack-moves: troops that stop for everything on the way never arrive. `march` takes `hunt` for the few that should.
 - `Ledger::saving` is a single purse. Whatever saves first in the Steward's order (heroes, company, dam, building, tier) starves what comes later. Moving a call in `Steward::think` changes the balance of whole matches.
 - Conquest forces `team_play` off for the Captain. The "let two others fight first" rules are for Field Battles.
@@ -141,9 +143,9 @@ The Conquest planners each keep a `Beat` (`conquest/beat.rs`) at their party's p
 
 - `gc_ai/tests/drills.rs`: small set battles with one right answer (hold the ford, use the hill, do not chase). The best place for a new battle behaviour.
 - `gc_ai/tests/versus.rs`: levels against each other and against `ChargeBot` on a flat field, equal armies. Also: the same battle twice is identical, and no mind ever steers a hero by hand. Hand-run sweeps and knob studies are here too.
-- `gc_ai/tests/estimator.rs`: the estimator against real battles. `ambush.rs`, `fire.rs`, `weather.rs`, `waterways.rs`, `cleared_ground.rs`: one subject each.
+- `gc_ai/tests/estimator.rs`: the estimator against real battles. `ambush.rs`, `ridge.rs`, `fire.rs`, `weather.rs`, `waterways.rs`, `cleared_ground.rs`: one subject each.
 - `gc_ai/tests/placing.rs`: every spot picked is legal and never walls workers in.
-- `gc_game/src/conquest_ai.rs`: whole Conquest matches. CI runs the tests named `ai_only...` in release (the filter is the name, so the name matters). Hand-run measuring tools: `conquest_ai_watch` (trace one match), `conquest_arena` (level against level), `tier_survey` (tier and finish times), `match_speed` (cost a tick).
+- `gc_game/src/conquest_ai.rs`: whole Conquest matches. CI runs the tests named `ai_only...` in release (the filter is the name, so the name matters). Hand-run measuring tools: `conquest_ai_watch` (trace one match), `conquest_arena` (level against level), `tier_survey` (tier and finish times), `level_survey` (what a level does to the player opposite: army, first attack, works; `SURVEY_MIRROR=1 SURVEY_YARDSTICK=2 SURVEY_LEVELS=3` plays Warlords against Generals of the same faction), `match_speed` (cost a tick).
 - `gc_game/src/balance_gate.rs`: the balance tournament between factions, in the batch run and on PRs that touch balance paths. `field_balance.rs`: the Field Battle table on full rosters, by hand.
 - Unit tests sit beside the code in `strategy`, `ringwork`, `terrain`, `ground`, `orders`, `estimator`, `placing`, `scout`, `raider`, `fordwatch`, `hazards`, `river`, `engineer`, `meters`, `casting`, `withdraw`, `powers`, `chords` and `watch`. The Marshal has five small ones; the Sovereign and the Spymaster have none.
 - Not guarded on a PR: time a tick (the batch holds the worst to a ceiling). Not guarded at all: Conquest strength between levels, troops in burning woods in Conquest. The `ai-home` stress scenario stages the powers, towers, gate and workers; `ai_only_a_beaten_army_gets_home` counts who gets home.

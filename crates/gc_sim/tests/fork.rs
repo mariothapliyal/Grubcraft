@@ -1,6 +1,6 @@
 //! Copies of a battle (engine hooks 5 and 6, docs/18-ai.md): scratch worlds
-//! on the same map, regiments put on the field as they stand, and copies of
-//! an area that play on exactly like the original.
+//! on the same map and regiments put on the field as they stand; and copies
+//! of a whole world, which play on exactly like the original.
 
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, Drill, NORTH, ribs_map};
@@ -32,23 +32,6 @@ fn scratch_on(nav: &[u8]) -> World {
     world_on(nav).scratch(64, 1)
 }
 
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
 /// Everything public about every regiment, with its soldiers' hit points
 /// and the route ahead of it.
 fn field(w: &World) -> Vec<(RegimentView, Vec<u16>, Vec<FxVec2>)> {
@@ -61,9 +44,8 @@ fn field(w: &World) -> Vec<(RegimentView, Vec<u16>, Vec<FxVec2>)> {
         .collect()
 }
 
-/// The four-army drill on the ridged map (no archers, whose arrows in the
-/// air a copy leaves out), forked part way through: the copy plays on
-/// exactly as the original does, given the same orders.
+/// The four-army drill on the ridged map, copied part way through: the copy
+/// plays on exactly as the original does, given the same orders.
 #[test]
 fn a_copy_of_the_whole_field_plays_on_exactly_like_the_original() {
     let nav = ribs_map(256);
@@ -76,8 +58,7 @@ fn a_copy_of_the_whole_field_plays_on_exactly_like_the_original() {
         drill.commands_for(&world, &mut commands);
         world.tick(&commands);
     }
-    let everywhere = Fx::from_int(1000);
-    let mut copy = world.fork_region(FxVec2::from_ints(128, 128), everywhere);
+    let mut copy = world.clone();
     assert_eq!(copy.tick_count(), world.tick_count());
     assert_eq!(field(&copy), field(&world));
     let mut fights = 0;
@@ -92,19 +73,6 @@ fn a_copy_of_the_whole_field_plays_on_exactly_like_the_original() {
     }
     assert_eq!(field(&copy), field(&world));
     assert!(fights > 0, "nobody fought, so the test shows little");
-}
-
-#[test]
-fn a_copy_of_an_area_holds_only_the_regiments_in_it() {
-    let mut world = world_on(&[]);
-    let near = spawn(&mut world, 0, 0, 100, 100, NORTH);
-    let edge = spawn(&mut world, 1, 0, 100, 120, SOUTH);
-    let far = spawn(&mut world, 1, 0, 200, 100, SOUTH);
-    let copy = world.fork_region(FxVec2::from_ints(100, 100), Fx::from_int(20));
-    let handles: Vec<_> = copy.regiments.iter().map(|r| r.handle).collect();
-    assert_eq!(handles, vec![near, edge]);
-    assert!(copy.regiments.get(far).is_none());
-    assert_eq!(copy.regiments.get(edge), world.regiments.get(edge));
 }
 
 #[test]
@@ -138,6 +106,7 @@ fn a_scratch_world_shares_the_map() {
         models: 24,
         morale_points: 60,
         rank: 0,
+        lore: Default::default(),
         morale: MoraleState::Steady,
         hidden: false,
         torches: false,
@@ -179,6 +148,7 @@ fn a_regiment_goes_on_the_field_as_it_stands() {
         morale_points: 20,
         morale: MoraleState::Wavering,
         rank: 0,
+        lore: Default::default(),
         hidden: false,
         torches: false,
     };
@@ -248,6 +218,7 @@ fn morale_carries_over() {
             morale_points: points,
             morale: state,
             rank: 0,
+            lore: Default::default(),
             hidden: false,
             torches: false,
         };
@@ -296,6 +267,7 @@ fn morale_carries_over() {
         morale_points: 0,
         morale: MoraleState::Routing,
         rank: 0,
+        lore: Default::default(),
         hidden: false,
         torches: false,
     };
@@ -341,6 +313,7 @@ fn a_match_world_takes_no_regiments_from_outside() {
         morale_points: 20,
         morale: MoraleState::Steady,
         rank: 0,
+        lore: Default::default(),
         hidden: false,
         torches: false,
     };

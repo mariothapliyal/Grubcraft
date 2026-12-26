@@ -1,9 +1,13 @@
 //! Melee, charges, flanks and volleys.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::combat::{CHARGE_TICKS, RUN_UP_TICKS};
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::NORTH;
 use gc_sim::{Capacities, Command, MatchSetup, PlayerCommand, RegimentHandle, UnitStats, World};
+
+use common::{fearless, run, spawn};
 
 const SOUTH: Angle = Angle(0x4000);
 const EAST: Angle = Angle(0);
@@ -11,12 +15,6 @@ const EAST: Angle = Angle(0);
 const SPEARS: u16 = 0;
 /// Drill unit 2: 12 archers with a 25-tile range.
 const ARCHERS: u16 = 2;
-
-/// The drill's units with morale switched off (they never rout), so these
-/// tests measure the fighting alone; tests/morale.rs covers breaking.
-fn fearless() -> [UnitStats; 4] {
-    DRILL_UNITS.map(|u| UnitStats { morale: 0, ..u })
-}
 
 fn world() -> World {
     world_with(&fearless())
@@ -39,32 +37,8 @@ fn world_with(units: &[UnitStats]) -> World {
     })
 }
 
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
 fn models(w: &World, h: RegimentHandle) -> u16 {
     w.regiments.get(h).map_or(0, |r| r.models)
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 fn until_engaged(w: &mut World, h: RegimentHandle) {

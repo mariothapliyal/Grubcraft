@@ -1,15 +1,19 @@
 //! Hidden traps (docs/26-fortifications.md, "Field works"): only their
 //! owner sees them, and the first enemy regiment onto one springs it.
 
-use gc_fixed::{Angle, Fx, FxVec2};
+mod common;
+
+use gc_fixed::{Angle, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, Refusal, Role, Trap, WallTwist};
 use gc_sim::traps::{HANDS_TICKS, MINE_TICKS, NEST_TICKS};
 use gc_sim::{
-    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, PlayerCommand,
-    RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
+    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, RegimentHandle,
+    TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::order;
 
 const SWORDS: u16 = 0;
 const SKITTERS: u16 = 1;
@@ -102,26 +106,8 @@ fn world() -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: Angle(0x4000),
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, unit, x, y, Angle(0x4000))
 }
 
 fn lay(w: &mut World, building: u16) {
@@ -137,18 +123,7 @@ fn lay(w: &mut World, building: u16) {
 }
 
 fn move_to(w: &mut World, player: u8, r: RegimentHandle, x: i32, y: i32) {
-    assert!(order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment: r,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        }
-    ));
+    assert!(order(w, player, common::move_to(r, x, y)));
 }
 
 fn traps(w: &World) -> usize {
@@ -218,7 +193,7 @@ fn a_spike_pit_hurts_the_first_enemy_onto_it_and_is_gone() {
 
 #[test]
 fn grave_hands_hold_a_regiment_and_a_shard_mine_stuns_one() {
-    for (trap, ticks, halts) in [(HANDS, HANDS_TICKS, false), (MINE, MINE_TICKS, true)] {
+    for (trap, ticks) in [(HANDS, HANDS_TICKS), (MINE, MINE_TICKS)] {
         let mut w = world();
         lay(&mut w, trap);
         let foe = spawn(&mut w, 1, SWORDS, i32::from(AT.0), i32::from(AT.1) - 8);
@@ -232,8 +207,7 @@ fn grave_hands_hold_a_regiment_and_a_shard_mine_stuns_one() {
             w.tick(&[]);
         }
         let r = w.regiments.iter().find(|v| v.handle == foe).unwrap();
-        // The hands let it go on its way; the mine left it standing.
-        assert_eq!(r.position != held, !halts, "trap {trap}");
+        assert_ne!(r.position, held, "trap {trap}: it goes on its way after");
     }
 }
 

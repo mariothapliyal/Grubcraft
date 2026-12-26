@@ -190,7 +190,7 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 - Maps grow two to four times faster (INFRA-6) and stop resembling each other (INFRA-5).
 - Network turns stop depending on the frame rate (INFRA-4), and rejoin survives a new address (INFRA-9).
 - CI drops from over half an hour to about twenty minutes (INFRA-8).
-- The big files are split along the seams they already have (SIM-CORE-14, SIM-MOVE-11, AI-20), and nonsense orders get a fuzz test (INFRA-13).
+- The big files are split along the seams they already have (SIM-CORE-14, SIM-MOVE-11, AI-20: done), and nonsense orders get a fuzz test (INFRA-13).
 
 ## Progress
 
@@ -204,6 +204,7 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 2a. Split `main.rs` | merged 2026-12-23: 13,292 lines to 3,400 and nineteen files, each a pure move | #510 |
 | 2b. Twin worlds | merged 2026-12-23: the match plays on a thread of its own, a replay jump plays on a thread, and every golden plays through a twin in CI | #511 |
 | 2c. Save and continue | merged 2026-12-23: offline, Continue goes on from the newest unfinished match (the online lobby for it is left) | #511 |
+| 2c, the rest. Going on with friends, and several saved matches (INFRA-2, -9) | built 2026-12-26: anyone who was in a match can host it again from their own recording, a Saved matches screen, and a place that survives a new address | #541, in #553 |
 | 2d. Loading that moves | merged 2026-12-23: every match is made behind a loading screen with a tip and Cancel where it can be called off | #511 |
 | 3a. Real type (UI-1, first two of three stages) | merged 2026-12-23: Grenze titles and Fira Sans Condensed text on every screen; portraits and pictures still to come | #510 |
 | 4. Moves flow into each other, and you can see an order (PRESENTATION-2, -3, -7) | merged 2026-12-23 | #510 |
@@ -215,9 +216,29 @@ Each has its own "real use" section in [next-level/design.md](next-level/design.
 | 3b. News, objectives and refusals (UI-2, -7, GAME-APP-22) | built 2026-12-23; an order that goes nowhere still says nothing in some cases | #513 |
 | 3c. The minimap (UI-3) | built 2026-12-23: land, fog, buildings, orders from it, and a large map on Shift+M | #513 |
 | 3d. The hands of the genre (UI-5, GAME-APP-6) | built 2026-12-23: select by type, a group bar, Tab between types, several buildings at once | #513 |
+| 3, part two. Plates, grid buttons that explain themselves, islands at the screen's foot (UI-9, -10, -11, PRESENTATION-8) | built 2026-12-23: a plate over every regiment, buttons that say what is missing, and a minimap, tray and grid with the field between them; the economy is always whole at 1280 wide | #515 |
 | 3f. A camera with weight (GAME-APP-10) | built 2026-12-23 | #513 |
-| 3g. Colour-blind palettes, banners, settings in pages (UI-12, -13, GAME-APP-11) | built 2026-12-23; rebinding the keys (UI-14) still to come | #513 |
+| 3g. Colour-blind palettes, banners, settings in pages (UI-12, -13, GAME-APP-11) | built 2026-12-23; rebinding the keys (UI-14) built 2026-12-24 on the Controls page | #513, #522 |
 | 3h. The first ten minutes (UI-8, -17, DESIGN-10) | built 2026-12-23: Skirmish from the menu, a lobby that remembers, a welcome card, tutorial rings | #513 |
 | 4. A battle of thousands sounds like one (PRESENTATION-5) | built 2026-12-24: loudness that grows with the battle, marching, hooves, crowd and rumble, charges that crash, volleys that ripple | #513 |
 | 4. What stands still is drawn as standing still, and men have shadows at their feet (RENDER-5, PRESENTATION-9) | built 2026-12-24: the settled dead and the buildings are posed once, no longer every frame | #514 |
+| 4. Far soldiers are light (RENDER-2) | built 2026-12-24: far models of few triangles for every unit | #515 |
+| 6b, first part. Twenty-one troop abilities work by themselves (DESIGN-1) | built 2026-12-24: fear, healing, acid and spores, bursting rockets, paid demolition and more, as the rosters describe them; computer players train and keep healers | #519 |
+| 6c. Research (SIM-CONQUEST-2, [51](51-research.md)) | built 2026-12-24: three lines of three levels and a great work at tier 3 for every faction, priced in what each has to spare; computer players study what suits their army; the regiment card names abilities and studies | #521 |
+| 6d, first. The Heart keeps its count (DESIGN-3) | built 2026-12-24: a contested hold waits, an empty one runs back; 43 of 48 four-player General matches end by minute 45, up from 35 | #521 |
+| The Titan's Heart is a model (first of the Conquest landmarks), and workers say what they are at | built 2026-12-24: a beating heart in place of two boxes, dark before it opens, the holder's colour while held ([25](25-scenery-models.md#the-titans-heart)) | #522 |
+| Read the ground (DESIGN-14) | built 2026-12-24: armies leave tracks a scout can read on ground in sight ([35](35-ground-marks.md#tracks)) | #523 |
+| Models for the other marks of a Conquest map: the Shrine, the rally flag and the frontier sites | built 2026-12-24: seven small models in place of boxes and bare rings, lit in the holder's colour or dark once taken | #523 |
+| 6b, second part. Seven more troop abilities (DESIGN-1) | built 2026-12-24: digging in, eating the dead, raising them, the pulse, the leap and hatching sacs ([52](52-standards.md)) | #524 |
+| 6d. Raise the standard (DESIGN-20) | built 2026-12-24: a veteran regiment wiped out leaves a standard that is brought home for its rank or hung as a trophy; computer players fetch them ([52](52-standards.md)) | #524 |
+| 7. Route links cost a seventh of what they did | built 2026-12-24: a six-player match runs on 32% fewer instructions, with the same outcome ([perf log](perf-log.md)) | #524 |
+| Balance: the Choir starts with two Resonators, the Clans' Hands gather a little slower | built 2026-12-24, Mario's choice: three lopsided pairings down to one ([04](04-economy.md)) | #524 |
+| Omens (DESIGN-18, [55](55-omens.md)) | built 2026-12-26: a lobby setting, None by default, that makes one thing different for a whole Conquest match; eight of them, or one by lot | #545, in #554 |
+| The Titan wakes (DESIGN-15, [06](06-game-modes.md)) | built 2026-12-26 as its own commits: from minute 30 a hold of 2 minutes wins, from minute 36 of 1; each Heartbeat then shows the ground it heals. Over 96 matches of four Generals each, played with and without it, 2 were still open at 45 minutes instead of 12, and 15 instead of 24 went past minute 36. A computer army with one enemy left answers sooner at the Heart; making all of them do so, or give up raids once it wakes, did no better | #548, in #554 |
+| Nonsense orders (INFRA-13) | built 2026-12-26: `gc_net/tests/nonsense.rs` plays every recorded battle with random and spoilt orders mixed in. It found one fault (a hand-over to a player who isn't there), fixed | #547, in #554 |
+| Maps grow faster (INFRA-6, steps 1 and 2) | built 2026-12-26: the walks run on a ring of buckets, one thread a start; the land is the same tile for tile. The largest measured maps (768 tiles) take 3.8 to 4.2 s instead of 4.8 to 5.8 on four cores, and other large maps about 5% less, so the shaping steps are what is left | #547, in #554 |
+| Net turns without frames (INFRA-4) | built 2026-12-26: a network match goes on by itself when no frame is drawn for two ticks (a minimised window). The host's turns come due on the clock and a thread of the network's own sends them, so a host that hitches for 0.9 s stops nobody ([11](11-networking.md)). Not done: telling macOS not to let a hidden game nap | #549, in #554 |
+| Shorter CI (INFRA-8, steps 2 and part of 1) | built 2026-12-26: Linux and Windows run the debug tests and the release checks as two jobs side by side (30 and 28 minutes before, about 17 and 23 expected); the `dev` feature runs only its own tests | #547, in #554 |
+| Pleas ([56](56-pleas.md)) | built 2026-12-26: hamlets ask players for four kinds of help, and thank them or remember it | #550, in #554 |
+| 7. The biggest files split (SIM-CORE-14, SIM-MOVE-11, AI-20) | built 2026-12-26: ten files of 2,100 to 6,400 lines cut into parts by what they do, each a pure move; the pathfinding and drawing files follow | draft |
 | The rest of waves 3 to 7 | planned | |

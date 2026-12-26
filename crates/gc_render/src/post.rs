@@ -93,10 +93,8 @@ struct Grade {
     /// screen.
     focus: [f32; 4],
     /// x: the tier (0 standard, 1 High, 2 Ultra), y: 1 for the hue-keeping
-    /// film curve and the grade table (0 for the plain curve), z: the peak
-    /// white of the display in the HDR scale (1 for an ordinary screen; a
-    /// bright display raises it, `Renderer::set_peak_white`), w: the height of
-    /// the glow's first level in texels.
+    /// film curve and the grade table (0 for the plain curve), z: unused,
+    /// w: the height of the glow's first level in texels.
     mode: [f32; 4],
     /// The glow of High and Ultra: x the threshold, y the knee, z how
     /// strongly it adds (a multiplier on the glow's own strength), w how warm
@@ -117,6 +115,37 @@ struct Grade {
     /// above zero a column of shimmering air over a fire, below it a ring
     /// of shocked air). `view.w` counts them.
     distort: [[f32; 4]; MAX_DISTORTIONS],
+    /// The way out of the eye through the screen: its middle, and what a step
+    /// of 1 across and up the screen (-1 to 1) adds. Rain and snow fall
+    /// through the world with it, not down the glass.
+    ray: [[f32; 4]; 3],
+    /// xyz: the way rain falls, w: how far the eye is above the ground.
+    fall: [f32; 4],
+}
+
+/// What the camera gives the composite.
+pub(crate) struct Screened {
+    /// The sources that bend the picture ([`Grade::distort`]) and how many.
+    pub distort: [[f32; 4]; MAX_DISTORTIONS],
+    pub count: usize,
+    /// [`Grade::ray`].
+    pub ray: [glam::Vec3; 3],
+}
+
+/// The way out of the eye through the middle of the screen, and what a step
+/// of 1 across and up it adds (not normalised; the middle's is).
+fn screen_rays(view_proj: glam::Mat4) -> [glam::Vec3; 3] {
+    let inv = view_proj.inverse();
+    let (z, w) = (inv.z_axis, inv.w_axis);
+    // The eye is where every ray meets: the point the depth axis runs to.
+    if !inv.is_finite() || z.w == 0.0 {
+        return [-glam::Vec3::Y, glam::Vec3::ZERO, glam::Vec3::ZERO];
+    }
+    let eye = z.truncate() / z.w;
+    let out = |v: glam::Vec4| v.truncate() - eye * v.w;
+    let middle = out(w);
+    let long = middle.length().max(1e-6);
+    [middle, out(inv.x_axis), out(inv.y_axis)].map(|v| v / long)
 }
 
 /// A place the air bends the picture (see [`Renderer::set_distortions`]).
@@ -148,7 +177,7 @@ pub(crate) fn project_distortions(
     list: &[Distortion],
     view_proj: glam::Mat4,
     aspect: f32,
-) -> ([[f32; 4]; MAX_DISTORTIONS], usize) {
+) -> Screened {
     let mut out = [[0.0; 4]; MAX_DISTORTIONS];
     let mut n = 0;
     let right = glam::Vec3::new(view_proj.x_axis.x, view_proj.y_axis.x, view_proj.z_axis.x)
@@ -176,16 +205,34 @@ pub(crate) fn project_distortions(
         out[n] = [a.x * 0.5 + 0.5, 0.5 - a.y * 0.5, radius, shift];
         n += 1;
     }
-    (out, n)
+    Screened {
+        distort: out,
+        count: n,
+        ray: screen_rays(view_proj),
+    }
 }
 
 /// Images sized to the frame, remade when the window resizes.
 pub(crate) struct PostTargets {
     pub hdr: wgpu::TextureView,
     levels: Vec<Level>,
-    hdr_group: wgpu::BindGroup,
-    pub composite_group: wgpu::BindGroup,
+    /// Read the drawn image, for the glow and the composite.
+    drawn: [wgpu::BindGroup; 2],
+    /// The same for the two images the frames are gathered in by turns
+    /// (temporal.rs), and which of them is this frame's.
+    gathered: Option<[[wgpu::BindGroup; 2]; 2]>,
+    pub now: usize,
     pub gpu_bytes: u64,
+}
+
+impl PostTargets {
+    fn groups(&self) -> &[wgpu::BindGroup; 2] {
+        (self.gathered.as_ref()).map_or(&self.drawn, |g| &g[self.now])
+    }
+
+    pub fn composite_group(&self) -> &wgpu::BindGroup {
+        &self.groups()[1]
+    }
 }
 
 /// One image of the glow chain.
@@ -245,12 +292,7 @@ pub(crate) fn make(
     // Two texts of the one file (`variant.rs`): Standard's is what it always
     // was, and High and Ultra's has the filmic curve, the grade table and the
     // weather veils. Neither pays for the other's code.
-    let module = |label, high| {
-        device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(source(high).into()),
-        })
-    };
+    let module = |label, high| crate::shader::module(device, label, source(high));
     let shader = module("post.wgsl", false);
     let shader_high = module("post.wgsl, High and Ultra", true);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -364,7 +406,10 @@ pub(crate) fn make(
 
 /// The post shader's text for Standard (`high` false) or for High and Ultra.
 fn source(high: bool) -> String {
-    crate::variant::select(include_str!("shaders/post.wgsl"), high)
+    crate::variant::select(
+        &crate::real::text("post.wgsl", include_str!("shaders/post.wgsl")),
+        high,
+    )
 }
 
 /// The fewest frames between two makes of the grade table.
@@ -393,10 +438,9 @@ impl PostGpu {
         quality: &Quality,
         filmic: bool,
         world_height: u32,
-        peak_white: f32,
         air: &Air,
         screen_right_wind: f32,
-        distortions: &([[f32; 4]; MAX_DISTORTIONS], usize),
+        screened: &Screened,
     ) {
         // Clarity keeps the plain curve and the plain glow, whatever the tier.
         let tier = if quality.clarity {
@@ -463,7 +507,7 @@ impl PostGpu {
             mode: [
                 tier.lane(),
                 f32::from(u8::from(tier != Tier::Standard && filmic)),
-                peak_white,
+                0.0,
                 (world_height / 2).max(1) as f32,
             ],
             // The plain glow: a threshold of 2.2 and a knee of 0.8, as it always
@@ -500,10 +544,20 @@ impl PostGpu {
                 if tier == Tier::Standard {
                     0.0
                 } else {
-                    distortions.1 as f32
+                    screened.count as f32
                 },
             ],
-            distort: distortions.0,
+            distort: screened.distort,
+            ray: screened.ray.map(|v| v.extend(0.0).to_array()),
+            fall: {
+                let right = screened.ray[1];
+                // Rain always slants a little; a wind across the view more.
+                let slant = right.normalize_or_zero() * (screen_right_wind * 1.6);
+                (slant + glam::Vec3::new(0.10, -1.0, 0.06))
+                    .normalize()
+                    .extend(air.eye)
+                    .to_array()
+            },
         };
         queue.write_buffer(&self.grade, 0, bytemuck::bytes_of(&grade));
     }
@@ -549,15 +603,39 @@ impl PostGpu {
             }
         }
         // With the glow off the composite never reads its glow binding.
-        let glow_view = levels.first().map_or(&hdr, |l| &l.view);
-        let composite_group = self.group(device, &self.composite_layout, &hdr, Some(glow_view));
         PostTargets {
-            hdr_group: self.group(device, &self.chain_layout, &hdr, None),
+            drawn: self.groups(device, &hdr, levels.first().map_or(&hdr, |l| &l.view)),
             hdr,
             levels,
-            composite_group,
+            gathered: None,
+            now: 0,
             gpu_bytes,
         }
+    }
+
+    /// Read `images` by turns in place of the drawn image.
+    pub fn gather_from(
+        &self,
+        device: &wgpu::Device,
+        t: &mut PostTargets,
+        images: &[wgpu::TextureView; 2],
+    ) {
+        let glow = t.levels.first().map(|l| &l.view);
+        t.gathered =
+            Some([0, 1].map(|i| self.groups(device, &images[i], glow.unwrap_or(&images[i]))));
+    }
+
+    /// The groups that read `view`: for the glow, and for the composite.
+    fn groups(
+        &self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+        glow: &wgpu::TextureView,
+    ) -> [wgpu::BindGroup; 2] {
+        [
+            self.group(device, &self.chain_layout, view, None),
+            self.group(device, &self.composite_layout, view, Some(glow)),
+        ]
     }
 
     /// A bind group reading `view` (and, for the composite, `glow`).
@@ -658,7 +736,7 @@ impl PostGpu {
         } else {
             (&self.prefilter, &self.up)
         };
-        pass(encoder, prefilter, &t.hdr_group, &first.view, clear);
+        pass(encoder, prefilter, &t.groups()[0], &first.view, clear);
         for pair in t.levels.windows(2) {
             let [big, small] = pair else { unreachable!() };
             pass(encoder, &self.down, &big.group, &small.view, clear);
@@ -675,13 +753,29 @@ impl PostGpu {
 mod tests {
     use super::*;
 
-    /// The shader's `Grade` is ten vec4s and the distortions; the buffer
-    /// must match it.
+    /// The shader's `Grade` is ten vec4s, the distortions, the camera's three
+    /// rays and the way rain falls; the buffer must match it.
     #[test]
     fn the_grade_uniform_matches_the_shaders() {
-        assert_eq!(size_of::<Grade>(), (10 + MAX_DISTORTIONS) * 16);
+        assert_eq!(size_of::<Grade>(), (14 + MAX_DISTORTIONS) * 16);
         let shader = include_str!("shaders/post.wgsl");
         assert!(shader.contains(&format!("distort: array<vec4<f32>, {MAX_DISTORTIONS}>")));
+    }
+
+    #[test]
+    fn the_screens_rays_run_from_the_eye_through_the_corners() {
+        use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
+        let (eye, at) = (
+            glam::Vec3::new(3.0, 12.0, 9.0),
+            glam::Vec3::new(1.0, 0.0, -2.0),
+        );
+        let view = perspective(0.6, 1.5, 0.5, 200.0) * look_at_mat4(eye, at, glam::Vec3::Y);
+        let [middle, right, up] = screen_rays(view);
+        assert!(middle.dot((at - eye).normalize()) > 0.9999);
+        for (x, y) in [(-1.0, -1.0), (1.0, 0.5), (0.3, 1.0)] {
+            let seen = view * (eye + (middle + right * x + up * y) * 7.0).extend(1.0);
+            assert!((seen.x / seen.w - x).abs() < 1e-3 && (seen.y / seen.w - y).abs() < 1e-3);
+        }
     }
 
     #[test]
@@ -713,7 +807,11 @@ mod tests {
                 ring: true,
             },
         ];
-        let (out, n) = project_distortions(&list, view, 16.0 / 9.0);
+        let Screened {
+            distort: out,
+            count: n,
+            ..
+        } = project_distortions(&list, view, 16.0 / 9.0);
         assert_eq!(n, 2);
         // The middle of the screen, a positive radius, shimmer then ring (the
         // ring's strength is negative).

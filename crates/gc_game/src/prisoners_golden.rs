@@ -1,7 +1,7 @@
 //! The prisoners golden replay (`replays/conquest-prisoners-1v1.gcr`): four
 //! minutes of Conquest on Ribcage Pass between a scripted Ember Clans side
 //! and a scripted Brood side (docs/45). The host raises a regiment of
-//! Skitterlings for the Brood midway, alone, and Mounted Samurai and Yari
+//! Skitterlings for the Brood midway, alone, and two of Mounted Samurai
 //! for the Clans a little way off; the Clans hunt the Skitterlings until
 //! they give themselves up, and then the Brood buys them back (`Ransom`,
 //! replay format 60). Twice more the host raises Skitterlings midway and
@@ -40,8 +40,7 @@ struct Ids {
     hunters: [UnitId; 2],
     /// Any building, to find open ground with.
     plot: u16,
-    /// A Clans house: the host puts up two, so the Clans have the supply
-    /// to recruit.
+    /// A Clans house (see [`HOUSES`]).
     house: u16,
 }
 
@@ -49,8 +48,8 @@ struct Script {
     ids: Ids,
     starts: Vec<(i32, i32)>,
     middle: (i32, i32),
-    /// Where the script is: 0 hunting the first Skitterlings, 1 waiting
-    /// to raise the second, 2 hunting them, 3 waiting to raise the third,
+    /// Where the script is: 0 hunting the first Skitterlings (raised
+    /// again if they are cut down), 1 waiting to raise the second, 2 hunting them, 3 waiting to raise the third,
     /// 4 hunting them, 5 done.
     phase: u8,
     /// When the next Skitterlings are raised.
@@ -61,6 +60,11 @@ struct Script {
 
 /// How long after a ransom or a recruiting the next prey is raised.
 const NEXT_PREY: u32 = 5 * TICKS_PER_SECOND;
+/// Clans houses the host puts up: the supply for all it raises, and to
+/// recruit.
+const HOUSES: usize = 5;
+/// Prey further than this from the middle, in tiles, got away.
+const PREY_NEAR: i32 = 45;
 
 impl Script {
     fn tick(&mut self, world: &World, out: &mut Vec<PlayerCommand>) {
@@ -100,7 +104,7 @@ impl Script {
             }
             let home = self.starts[0];
             let mut built: Vec<(i32, i32)> = Vec::new();
-            for _ in 0..2 {
+            for _ in 0..HOUSES {
                 let (x, y) = nearest(world, (home.0 + 8, home.1 + 8), |x, y| {
                     world.can_build(ids.house, (x, y), 0).is_ok()
                         && (built.iter()).all(|&(bx, by)| (bx - x).abs().max((by - y).abs()) >= 5)
@@ -117,20 +121,21 @@ impl Script {
                 ));
             }
         }
-        if matches!(self.phase, 1 | 3) && t == self.raise_at {
+        // The first lot again, when it was cut down to the last man.
+        let again = self.phase == 0 && t > RAISE_AT;
+        if (again || matches!(self.phase, 1 | 3)) && t == self.raise_at {
             let prey = open(self.middle, &[]);
             out.push(order(1, spawn(ids.prey, prey)));
-            // The second lot wore the first hunters out: fresh ones for the
-            // third.
-            if self.phase == 3 {
-                let mut taken = vec![prey];
-                for unit in ids.hunters {
-                    let at = open(self.hunters_from, &taken);
-                    taken.push(at);
-                    out.push(order(0, spawn(unit, at)));
-                }
+            // Each lot wears its hunters out: fresh ones for the next.
+            let mut taken = vec![prey];
+            for unit in ids.hunters {
+                let at = open(self.hunters_from, &taken);
+                taken.push(at);
+                out.push(order(0, spawn(unit, at)));
             }
-            self.phase += 1;
+            if !again {
+                self.phase += 1;
+            }
         }
         // The hunters stay on the Skitterlings while they run, until they
         // give up (an attack-move: a hunter that has lost sight of them may
@@ -160,6 +165,16 @@ impl Script {
             }
         }
         let held = world.recruit_price(0, 1, ids.prey).is_some();
+        // Cut down to the last man, or away home: the host raises more.
+        let near = |at: FxVec2| {
+            let (x, y) = (at.x.floor_int(), at.y.floor_int());
+            (x - self.middle.0).pow(2) + (y - self.middle.1).pow(2) < PREY_NEAR * PREY_NEAR
+        };
+        let lost = (world.regiments.iter())
+            .all(|r| r.owner != 1 || r.unit != ids.prey || !near(r.position));
+        if hunting && !held && lost && t > self.raise_at + 1 {
+            (self.phase, self.raise_at) = (self.phase.saturating_sub(1), t + NEXT_PREY);
+        }
         match self.phase {
             // The Brood buy the first back.
             0 if held => {
@@ -224,14 +239,14 @@ pub fn record() -> Replay {
     let mut script = Script {
         ids: Ids {
             prey: real.unit("Skitterlings"),
-            hunters: [real.unit("Mounted Samurai"), real.unit("Yari Ashigaru")],
+            hunters: [real.unit("Mounted Samurai"); 2],
             plot: real.building("Ancestor Shrine"),
             house: real.building("Farmstead"),
         },
         starts,
         middle,
         phase: 0,
-        raise_at: 0,
+        raise_at: RAISE_AT,
         hunters_from: (0, 0),
     };
     let mut out = Vec::new();

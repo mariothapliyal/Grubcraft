@@ -113,6 +113,38 @@ pub enum Event {
         twist: WallTwist,
         on: Option<RegimentHandle>,
     },
+    /// A troop did something by itself that both sides should notice (see
+    /// [`crate::tricks`]).
+    Tricked {
+        regiment: RegimentHandle,
+        trick: crate::tricks::Trick,
+    },
+    /// A veteran regiment of `owner`'s fell to the last man and left its
+    /// standard at `at` (see [`crate::standards`]).
+    /// The regiment's handle is no longer live.
+    StandardFell {
+        regiment: RegimentHandle,
+        owner: crate::PlayerId,
+        unit: crate::UnitId,
+        at: FxVec2,
+    },
+    /// `by`'s regiment `bearer` took up `owner`'s fallen standard.
+    StandardTaken {
+        owner: crate::PlayerId,
+        by: crate::PlayerId,
+        unit: crate::UnitId,
+        bearer: RegimentHandle,
+    },
+    /// `by` brought it home: back to its own side, or as a trophy.
+    StandardHome {
+        owner: crate::PlayerId,
+        by: crate::PlayerId,
+        unit: crate::UnitId,
+        rank: u8,
+    },
+    /// A side finished study `item` of its match's research (see
+    /// [`crate::research`]).
+    Researched { owner: crate::PlayerId, item: u8 },
     /// A hidden trap went off (see [`crate::traps`]); its handle is no
     /// longer live.
     Sprung(crate::traps::Sprung),
@@ -143,6 +175,14 @@ pub enum Event {
     /// A dry summer dropped the water so the summer fords can be waded
     /// (`open`), or it came back over them (see [`crate::flood`]).
     Shallows { open: bool },
+    /// In a hard winter the deep rivers have frozen thick enough for foot
+    /// to cross (`thick`), or the ice has broken up.
+    Ice { thick: bool },
+    /// A heavy regiment has gone through the ice at tile `at`.
+    IceBroke { at: (i32, i32) },
+    /// Enemies up on the wall have winched `structure`, a gate, open (see
+    /// [`crate::manning::along`]).
+    GateSeized { structure: StructureHandle },
     /// A flash flood is coming down a river, the river has shut fords, or
     /// the water has fallen and they are open again (see
     /// [`crate::rivers`]).
@@ -282,6 +322,23 @@ pub enum Event {
         owner: PlayerId,
         regiment: RegimentHandle,
     },
+    /// A hamlet asked `player` for something (see [`crate::pleas`]).
+    PleaMade {
+        player: PlayerId,
+        plea: crate::pleas::Plea,
+    },
+    /// The camp that had the grain a hamlet asked `player` for is cleared,
+    /// and the grain lies there.
+    GrainFound {
+        player: PlayerId,
+        plea: crate::pleas::Plea,
+    },
+    /// The plea `player` had open is over.
+    PleaEnded {
+        player: PlayerId,
+        plea: crate::pleas::Plea,
+        end: crate::pleas::PleaEnd,
+    },
     /// `player` found frontier site `site` (in [`crate::World::sites`]).
     FirstSight {
         player: PlayerId,
@@ -353,6 +410,23 @@ pub enum Event {
         owner: PlayerId,
         regiments: u8,
     },
+    /// `by` called `what` of the war council (see [`crate::council`]) at
+    /// `at`.
+    CouncilCalled {
+        what: crate::council::Move,
+        by: PlayerId,
+        at: FxVec2,
+    },
+    /// The mine dug under `at` was broken into and is lost.
+    MineFoiled { at: FxVec2 },
+    /// `by`'s mine under `at` sprang: `fell` pieces of wall came down.
+    MineSprung { by: PlayerId, at: FxVec2, fell: u8 },
+    /// The defenders have lost all their ground of Siege act `act`: it is
+    /// the attackers' for good, with what nobody held of it.
+    ActFallen { act: u8 },
+    /// The Siege's clock ran out with the attackers in the last objective:
+    /// the match goes on while they are.
+    LastMinute,
     /// The attackers found Siege hidden way `way`: it is open to all.
     WayFound { way: u8 },
 }
@@ -447,6 +521,21 @@ impl Events {
         self.list.push(Event::CastRefused { hero, slot, why });
     }
 
+    /// Tell of a troop's own doing (see [`Event::Tricked`]).
+    pub(crate) fn tricked(&mut self, regiment: RegimentHandle, trick: crate::tricks::Trick) {
+        self.list.push(Event::Tricked { regiment, trick });
+    }
+
+    /// Tell of a fallen standard (see [`crate::standards`]).
+    pub(crate) fn standard(&mut self, e: Event) {
+        self.list.push(e);
+    }
+
+    /// Tell of a side's finished study (see [`Event::Researched`]).
+    pub(crate) fn researched(&mut self, owner: crate::PlayerId, item: u8) {
+        self.list.push(Event::Researched { owner, item });
+    }
+
     /// Tell of a regiment giving itself up (see [`Event::Surrendered`]).
     pub(crate) fn surrendered(&mut self, e: Event) {
         self.list.push(e);
@@ -508,6 +597,16 @@ impl Events {
         self.list.push(Event::Shallows { open });
     }
 
+    /// Tell of the deep rivers' ice bearing troops, or breaking up.
+    pub(crate) fn ice(&mut self, thick: bool) {
+        self.list.push(Event::Ice { thick });
+    }
+
+    /// Tell of the ice broken at `at` by a heavy regiment.
+    pub(crate) fn ice_broke(&mut self, at: (i32, i32)) {
+        self.list.push(Event::IceBroke { at });
+    }
+
     /// Tell of a flash flood coming, arriving or passing.
     pub(crate) fn flash(&mut self, stage: crate::rivers::Stage) {
         self.list.push(Event::FlashFlood { stage });
@@ -525,6 +624,12 @@ impl Events {
     /// Tell of a beacon lit by an order (it opens this tick's list).
     pub(crate) fn beacon_lit(&mut self, beacon: u8, by: PlayerId, comes: u32) {
         self.staged.push(Event::BeaconLit { beacon, by, comes });
+    }
+
+    /// Tell of a war council's move called by an order (it opens this
+    /// tick's list).
+    pub(crate) fn council_called(&mut self, what: crate::council::Move, by: PlayerId, at: FxVec2) {
+        self.staged.push(Event::CouncilCalled { what, by, at });
     }
 
     pub(crate) fn dam_burst(&mut self, at: (i32, i32), band: Option<crate::rivers::Band>) {
@@ -578,6 +683,7 @@ impl Events {
         twisted: &[Twisted],
         sprung: &[crate::traps::Sprung],
         fallen: &[StructureHandle],
+        seized: &[StructureHandle],
     ) {
         self.list
             .extend(tolled.iter().map(|&structure| Event::Tolled { structure }));
@@ -596,6 +702,8 @@ impl Events {
         self.list.extend(sprung.iter().map(|&s| Event::Sprung(s)));
         self.list
             .extend(fallen.iter().map(|&structure| Event::Fallen { structure }));
+        self.list
+            .extend((seized.iter()).map(|&structure| Event::GateSeized { structure }));
     }
 
     pub(crate) fn list(&self) -> &[Event] {

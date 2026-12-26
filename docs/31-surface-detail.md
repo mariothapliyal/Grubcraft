@@ -122,6 +122,61 @@ Real-game screenshots, before and after, are in `/mnt/project-files/screenshots/
 
 The adapter preference (a discrete GPU before an integrated one), the `Capabilities` struct the plan's later stages read, the frame-time governor that would move the tier by itself, and moving the settings before the renderer is built: none of these were needed for the tier switch, and the first needs hardware to test on that the cloud container does not have. The water's firelight is checked only against a forced test light (no replay has a fire beside water at night), and the glitter and the caustics only in the sunlit scenes above.
 
+## Water, stage 2: a surface of its own (2026-12-25, the realistic look)
+
+With `GC_REAL=1` the ground no longer paints the water into itself. The ground is drawn as a dry bed and the water is a mesh laid over it, so the bed, reeds, stones and wading soldiers are all seen through it, and it can swell, freeze, run low or stand in a moat without the ground knowing. The standard tiers and the old look keep the water of stage 1.
+
+### How it is drawn (`water.rs`, `shaders/water.wgsl`)
+
+- **One mesh, two draws, in the world pass**, after everything solid and before the sky. `fs_water_through` multiplies what is there by what the water lets through (red goes first, then blue, then green) and adds the sun's net of light on a shallow bed. `fs_water` lays the water's own light over it: the colour the depth gives back, the mirror, the sun's glitter, foam and ice. Nothing copies the screen or reads the depth buffer: the depth of the water comes from the height map.
+- **Blocks of 4 by 4 tiles**, only those that hold water and are in view, cut into 16, 8 or 4 quads a side by distance. The swell lifts the mesh only near the eye.
+- **The level** is a map a tile (`water_level`: the level now, and the tile's own), spread over the banks so that the water meets the land at the land's own edge and not at a tile's. `set_river_water` moves it.
+- **The waves** are one repeating picture made at load (`water_waves.rs`: slope, height and a lace of foam, 512 across), read at four sizes turned to the wind, with gusts lying on the water in patches. A current carries its own copy in two fading phases.
+- **The mirror** is the sky and its clouds, and the banks, trees and hills found by following the ray over the height map. Soldiers and buildings are not in it.
+- **White water** where the bed is shallow and the current fast, down the falls, along an open shore, and on the crests in a gale. The threads down a fall are read along fixed ways and mixed; turned to the slope itself they tore into specks, since a slight bend swings a picture far off so far from the map's corner.
+- **Flood**: silt by how far the level stands over its own, stirred up while it rises or falls and sinking to a quarter over about half a minute once it stands, so a full reservoir runs clear. Where a flood or a dam makes a step in the level, white water is drawn down it.
+- **Ice**: in a cold winter's shallows, or as thick as the rules say: clear dark ice, white ice, plates parted by long cracks, and snow.
+
+### What the rules can tell it
+
+`Renderer::set_river_low` (how far below its level a tile runs, as below a dam), `set_water_tiles` (ice and the holes in it) and `set_channels` (a dug moat or channel and how full it is). In a match:
+
+- **Rivers** (`gc_game/src/river_watch.rs`, `RiverPicture`): ten times a second it reads how each river tile stands over or under its line, and sends what changed. A river below a closed dam is drawn low, with its bed and banks bare, and fills again when the spillway opens.
+- **Thick ice** grows over the deep river and its fords in about three seconds once it bears troops, and goes the same way. A match joined in a hard winter starts frozen. A hole is ragged, with plates of ice afloat in it, and shows only once the viewer has the tile in sight, so it doesn't tell of an army in the fog.
+- **On the ice** men, the fallen, marks, banners and standards are drawn at the ice's height, on frozen fords and, once it is thick, on the deep river. In a hole they are in the water, and in a low river they wade where it is drawn. One place works out every such height, on a deck, bank, ditch, ice or water: `standing.rs`.
+- The lower tiers and the old look don't draw low water or thick ice: a bared bed is shown under the river's usual water there.
+
+### Ditches: the ground cut under moats (`ground_cut.rs`)
+
+`Renderer::set_ground_cuts` takes the middle line of every channel dug now, as straight stretches (the pieces' own lines, corner to corner included), each saying whether another line is dug close beside it. The ground is lowered 0.65 of a tile there, under the models' bed at half a tile, and comes back up under their lip between 0.42 and 0.56 from the line. Give it with `set_channels`, which lays the water 0.12 under the ground.
+
+The ground's vertices are half a tile apart, so a chunk with a ditch in it is drawn, while at the finest level, from indices of its own: sixteen pieces to each quad the ditch touches, the quads round those fanned to meet them. An index carries its vertex's drop in its upper bits, so there is no new texture, no new binding and no `discard` (which would cost every pixel of ground on Apple's GPU). It is drawn the same way into the shadow maps. Bare soil is painted inside, so a ditch without its model still reads as one, though its slanted sides show steps. No grass blades grow in it (the lowest bit of the ecology map's canopy byte). Past 128 tiles from the eye the ground is not cut.
+
+What a moat does not change: plants are hidden only where the game counts a building's footprint, and a channel should end at the river's bank, not in it.
+
+### Moats and earth banks in a match (`gc_game/src/ditch_kit.rs`)
+
+The game digs what the rules say: each finished channel tile gives its piece of its line to `set_ground_cuts` and, when full, to `set_channels`, worked out again only when a line, a finished tile, its water or a causeway changes. The models come from each faction's pack by name ("Moat", "Moat Side", "Moat Middle End", ...; the layout all four share is the bank and channel layout of the revamp's plans).
+
+- **Two or three lines side by side** leave off the walls between them. Lines count as side by side when they run the same way about a tile apart. The ends of two such lines stop beside each other instead of joining across (`wall_lines.rs`).
+- **At the river** the end piece is left off, so the water runs in.
+- **Under a gate's causeway** nothing is cut: the causeway's own piece lies on the ground, and the ditch ends square against it.
+- **On a slope** a piece tips with the ground, so a run has no steps in it.
+- **On an earth bank** men are drawn up its slope and over its crest, and in a dry moat down on its bed. A frozen one keeps its water under ice, and they walk on that.
+- Where the water is the old kind (High and Ultra without `GC_REAL`, and the lower tiers) a full moat shows the piece with water modelled in it.
+
+`MOAT_SCENE=out.gcr cargo test --release -p gc_game moat_scene -- --ignored` records a match to look at: workers dig a two-wide moat with a bend from the river, with a palisade, a gate and an earth bank, and six regiments march out over the causeway and back. Seen there: the moat fills from the river as it is dug, and the regiments cross with none stuck. `MOAT_FACTION=Brood` (`Concord`, `Choir`) has another faction dig it, and `MOAT_WINTER=1` plays on till the river and the moat freeze, the army crosses the ice and a regiment too heavy for it breaks through.
+
+### What it costs
+
+Measured on the cloud's software renderer (llvmpipe, 640 by 380 pixels, Ultra, Marrowmere, frames 20 to 26, old water and new in turn, two runs each; not a Mac's figure): a view half full of lake went from 361 to 378 ms a frame to 448, a river view from 360 to 397 to 423 to 476, so about a fifth more. Most of it is `fs_water`; the mesh and the draw that dims the bed cost about what the old water did. What keeps it down: the mirror's march is skipped where the land is too far off to show, and the current's waves where nothing flows. On Mario's Mac (Ultra, 2560 by 1520, the forest lake view, the first version) the whole frame took 41.6 ms with the old water and 41.2 with the new, so no difference that could be measured; a view full of water has not been timed there.
+
+Ditches, the same way (a view of 58 tiles of moat): the frame went from 509 to 517 ms to 590 to 617. Without a moat nothing changed. The software renderer pays for each triangle, of which a moat round a whole town adds about 60,000; not timed on a real GPU.
+
+### The dev knob
+
+`GC_VIEWS="X,Z,YAW,PITCH,DISTANCE[,RISE,ICE,LOW,MEN];..."` holds the camera at each view in turn for `GC_VIEW_FRAMES` frames (4) with the interface hidden, raising or lowering the rivers by tiles and freezing them (0 to 1) as asked, and setting a regiment down at X,Z. Left out, the water is the match's own, so it works on a replay (`--watch`) too. With `GC_SHOT` it takes the same pictures every run. Places by name (`@hamlet`, `@camp:1`; the list is in `dev_views.rs`) lift the fog of war, but for `@lastseen` and `@standard`; `GC_VIEW_HUD=1` leaves the interface on. `GC_MOATS="X,Z,X,Z,FULL;..."` digs channels from place to place, each full of that much water.
+
 ## Ultra textures, stage 1 (2026-11-29)
 
 Mario's ask: "I want the actual textures to be better so there is depth to the world", for Ultra. This is stage 1 of `plans/ultra-textures-plan.md`: the ground (and the terrain rock) on the Ultra preset is painted from a 13-kit roster of 1,024 px BC7 textures with heights, blended by height, with the repeat broken up. Render only: nothing in `gc_sim`, the formats, the protocol or the goldens changed.
@@ -389,7 +444,7 @@ A separate Ultra entry, `fs_soldier_textured_ultra` (`soldier_ultra.wgsl`), in a
 - **Steep parallax in the detail's own uv** (6 to 8 taps, more at a graze, rounded up so the last tap is the bottom, `UD_STEPS`), from the dominant class's height, with the shift in the detail's uv only (the atlas is not moved, so no seam against the baked colour). It runs only where a pixel covers under 0.004 to 0.012 of a tile (a 720-line measure scaled by the world's height; `UD_RELIEF_PIXEL`) and the eye is within 2.5 to 4 tiles (`UD_RELIEF_EYE`), so it is a first-person and closest-zoom effect; the depth is a per-class number (`ClassParams::depth`, 0.4 to 3 percent of a tile). The world directions of the detail's +u and +v come from the screen derivatives (a cotangent frame), not from the model's tangents, which are not trusted for it. **That frame is the gradient of u (and of v) times the determinant of the two derivatives and the normal, and window y points down, so on a face that looks at the camera the determinant is negative and the frame points backwards: the first version of the stage did not correct for it, and its parallax went toward the eye instead of away (ridges read as hollows). It is multiplied by the determinant's sign now** (so the tangent convention does not matter, but this sign does). The relief also fades out as the view flattens (`UD_GRAZE`, cosine 0.3 to 0.55), where the first version's few taps tore the eave rows of a roof into bands; the brick courses' shift is taken at each tap and at the ray's end, not once before the march. Whether the ridge now hides what is behind it on the side away from the eye is shown only by the pair of stills below, not by a measurement.
 - **Toksvig roughness.** The relief mips are baked with the mean normal's shortening folded into the roughness change (`0.5 * (1 - L) / L`), so a far pixel's flattened bumps read as rougher and not as a mirror. **RNM** lays the detail's tilt on the baked normal. The detail's anisotropy is the sampler's (8x).
 - **Brick bond and macro variation.** The brick class's courses are moved by whole bricks (`ud_course_shift`, 32 `rows` a repeat and `jitter` 0.0476), so the bond stays whole and no two repeats are the same wall; every class takes a low value noise plus a smooth noise at the scale of one repeat (`ud_vary`, no cell edges: the first version's hash per repeat drew a grid of slightly different tiles over a wall) of its `vary` strength. Jitter is brick only.
-- **Unit class maps.** A soldier's atlas has no class vertices, so a 256 px map per material says, per atlas texel, a class (low four bits) and how strongly it applies (high four, falling off at region edges). The class is guessed from the atlas's own maps by `unit_classes.py` (metalness makes iron or bronze, the team mask cloth, emission and near black none, the rest by colour with a palette per faction; the bare skin of Ember and Concord materials takes a fine leather grain at half strength; the Choir's and the Brood's have no such rule). The class map is read inside the footprint at the **least** `unit_tiles` of any class (`UD_UNIT_MIN_TILES`, written with the class table), so that the early-out never skips a class that would still show: the first version gated with the largest (24), which cut iron, bone and wood off at a distance where their own fade was still 1. A test and the baker's `--check` compare the number of class maps with the soldier pack's materials (the maps are numbered by material, and `unit_classes.py` re-derives gc_artbake's order from `models.ron`: a textured model added or removed there needs both re-run). It is a heuristic: it labels some texels wrongly (see "What it looks like").
+- **Unit class maps** (gone since 2026-12-26: only the older soldiers had them). A soldier's atlas has no class vertices, so a 256 px map per material says, per atlas texel, a class (low four bits) and how strongly it applies (high four, falling off at region edges). The class is guessed from the atlas's own maps by `unit_classes.py` (metalness makes iron or bronze, the team mask cloth, emission and near black none, the rest by colour with a palette per faction; the bare skin of Ember and Concord materials takes a fine leather grain at half strength; the Choir's and the Brood's have no such rule). The class map is read inside the footprint at the **least** `unit_tiles` of any class (`UD_UNIT_MIN_TILES`, written with the class table), so that the early-out never skips a class that would still show: the first version gated with the largest (24), which cut iron, bone and wood off at a distance where their own fade was still 1. A test and the baker's `--check` compare the number of class maps with the soldier pack's materials (the maps are numbered by material, and `unit_classes.py` re-derives gc_artbake's order from `models.ron`: a textured model added or removed there needs both re-run). It is a heuristic: it labels some texels wrongly (see "What it looks like").
 
 ### Read budget
 
@@ -749,7 +804,7 @@ The sixth stage of the graphics plan: Ultra's sun shadows get three looks, and U
 **What reaches the GPU, and when**
 
 - *Far map, unchanged in size.* The sun's shadow map stays 2048 by 2048 (`SHADOW_SIZE`). Its lookup on Ultra is now PCSS-lite (below). The shader text is spliced in `shadow_ultra.wgsl` by `shadow_ultra.rs` behind the Ultra entries of `world.wgsl`, so no shared shader file changed. Standard and High get neither the splice nor the new bindings.
-- *Near map.* A second 2048 by 2048 `Depth16` map (8 MiB, `near_map_bytes`) is bound at binding 25, with a 112-byte `NearShadow` uniform at binding 26. It covers a square of 24 to 40 tiles (`near_side`: the zoom times 0.7, rounded up to a multiple of 4 and clamped), centred on the point the camera looks at (where the view ray is the camera's zoom distance from the eye); for a ride or first person (`Air::ride`, set by the game) it is centred 0.3 of its side (7 to 12 tiles) ahead of the eye along the ground. The centre snaps to whole texels, so the square does not swim as the camera moves. It has the same light orientation and depth range as the far map. It is redrawn every frame, and only when Ultra is drawn, the look is not shed, the sun is above 0.03 of its length (`NEAR_SUN_LOW`) and the camera is no more than 220 tiles from what it looks at (`NEAR_REACH`; farther, the square would be a sliver of the view). The near pass draws the terrain chunks the square touches, and every scenery caster, soldier and box that the far map's pass draws (no culling to the square). The scene's texels are about 0.012 to 0.02 tile. The pass is timed as `shadow near`; the timing table grew from 32 to 36 queries (`MAX_QUERIES`).
+- *Near map.* A second 2048 by 2048 `Depth16` map (8 MiB, `shadows::map_bytes`) is bound at binding 25, with a 112-byte `NearShadow` uniform at binding 26. It covers a square of 24 to 40 tiles (`near_side`: the zoom times 0.7, rounded up to a multiple of 4 and clamped), centred on the point the camera looks at (where the view ray is the camera's zoom distance from the eye); for a ride or first person (`Air::ride`, set by the game) it is centred 0.3 of its side (7 to 12 tiles) ahead of the eye along the ground. The centre snaps to whole texels, so the square does not swim as the camera moves. It has the same light orientation and depth range as the far map. It is redrawn every frame, and only when Ultra is drawn, the look is not shed, the sun is above 0.03 of its length (`NEAR_SUN_LOW`) and the camera is no more than 220 tiles from what it looks at (`NEAR_REACH`; farther, the square would be a sliver of the view). The near pass draws the terrain chunks the square touches, and every scenery caster, soldier and box that the far map's pass draws (no culling to the square). The scene's texels are about 0.012 to 0.02 tile. The pass is timed as `shadow near`; the timing table grew from 32 to 36 queries (`MAX_QUERIES`).
 - *Light shafts.* No new map. The world's `finish` marches twelve steps along the view ray through the air, spaced as t to the power 1.5 (the last covers an eighth of the reach) and jittered by interleaved gradient noise of the ray direction. The phase is Henyey-Greenstein with g 0.5 (`SHAFT_ANISOTROPY`). What is added is the sun's colour times a strength times (the lit share of the steps minus `SHAFT_BASE`, 0.85); the strength is the look's shafts knob times the phase times the air's thickness, capped at 0.7 (`SHAFT_MOST`). So fully lit air is lifted a little (by up to 0.15 x 0.7 = about 0.1 of the sun's colour, a haze toward the sun), shadowed air has light taken off, and no pixel keeps less than 0.7 of its colour (`SHAFT_LEAST`; the first version let it fall to 0.45, which crushed first person to black). The reach is 100 tiles (`SHAFT_REACH` in `lib.rs`, with `SHAFT_SCATTER`), and the strength is scaled by the look's shafts knob. On Ultra with the strategy camera the marched shafts replace the screen-space shafts of the composite (`lib.rs` zeroes them where the near uniform's shaft strength is above 0). A ride or first person has no marched shafts and keeps its screen-space ones.
 
 **Ultra only, and what each look needs**
@@ -838,3 +893,55 @@ Lavapipe at 1280 by 720, `--gpu-times --no-governor`, 40 frames, GPU time per fr
 - Whether the near map's cascade seams show when the camera moves (the blend is over the outer 10% of the square), and whether the shafts or the wide shadow edges (Overcast, Storm) show grain or crawl in motion.
 - Whether Ultra feels like a tier above High, or only like High with more soft shadows.
 - The near pass's cost on a real GPU, and whether the governor sheds the shadows early enough on a real Mac.
+
+## The factions' ground (2026-12-25)
+
+In the realistic look, the ground of each faction's land (docs/33) is
+drawn from textures: twelve kits, three a faction, in
+`assets/revamp/faction-ground/faction-ground.pak`. The pack goes in git no more than the
+revamp's other packs do, and without it the lands look as they did.
+
+| Faction | Kits | Laid |
+|---|---|---|
+| Ember Clans | trodden yard, stone paving, tilled plot | paving round the walls, fields of about 6 tiles that follow the slope, with crops for the season, where the land is open; yards and paths between |
+| Brood | flesh, resin, fringe | resin round the hives and in pools, veined flesh, a fringe that creeps over the soil; the veins pulse |
+| Carrion Concord | ash, slabs, bones | grave slabs round the buildings, burnt and pale ash, drifts of bones |
+| Shard Choir | frost, plates, shards | crystal plates round what sings, frost further out, loose shards; light runs along the plates' cracks |
+
+`faction_ground.rs` holds the pack and `hook`, which puts
+`shaders/faction_ground.wgsl` in the Ultra world shader with three swaps in its
+text. The kits are layers 20 to 31 of the Ultra ground's two arrays, so nothing
+new is bound (about 33 MB of GPU memory). What keeps it cheap:
+
+- The ground under a land that covers it whole is not worked out.
+- A point reads one kit, or two or three where they meet, and none that could
+  not show: each is one read of each array (two in the narrow band where the
+  anti-tiling turn blends).
+- Nothing in `fg_land` depends on the time (the season and lying snow are in the kept ground's key), so the kept ground holds every
+  land. The old Brood and Choir lands moved, and were worked out afresh each
+  frame. What glows is `fg_glow`, called where the ground is lit, every
+  frame: the Choir's pixels cost one level lookup, the Brood's one only where
+  the pulse is passing, the others' none.
+- It lights nothing itself: the ground is still lit once a pixel.
+
+Each building's yard, the paths, the scorch and the withering of lost land are
+worked into the same kits by colour, height and tilt, so they add no texture
+(docs/33, "Yards").
+
+`GC_FACTION_GROUND=0` leaves the textures out, to compare. How to make the
+textures and the pack again is in `assets-src/MANIFEST.md`.
+
+Measured on the cloud's software renderer (lavapipe, 1280x760, Ultra, the start
+of a match on Ribcage Pass at `--distance 34`, 15 frames, each after a run to
+warm the shader cache). These compare old with new; they say nothing of a real
+GPU's times.
+
+| View | Old land, ms a frame | Textured, ms a frame |
+|---|---|---|
+| Brood, camera still | 1464 | 1193 (-19%) |
+| Brood, all ground redrawn (`--no-kept-ground`) | 1413 | 1435 (+2%) |
+| Choir, camera still | 1116 | 1048 (-6%) |
+| Concord, camera still | 1009 | 1034 (+2%) |
+
+The Clans' ground, in `conquest-ribcage-1v1` at 4:00, was within the runs'
+spread (about 5%) at `--distance 45`, still and redrawn.

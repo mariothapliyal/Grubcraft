@@ -1,12 +1,13 @@
 //! Dams (docs/39-water-engine.md, section 10): a dam is drawn straight
-//! across one stretch of a river with fords, bank to bank, and walked over
+//! across one stretch of a river, bank to bank, and walked over
 //! as a bridge is. Once every tile of it over the river is finished it
 //! **holds**: its stretch passes nothing on but what spills over its crest,
 //! and fills from the flow it holds back ([`FILL_SECONDS`] from empty in
 //! dry weather) and the rain, up to [`DAM_CREST`]. The reservoir is the
 //! stretch's swell, so the built machinery does the rest: its fords and
-//! low floodplain shut, buildings there drown, and the stretches running
-//! into it stand at least half as high (backwater).
+//! low floodplain above the dam shut, buildings there drown, and the
+//! stretches running into it stand at least half as high (backwater). The
+//! river below the dam runs low meanwhile (see [`super::low`]).
 //!
 //! A front coming down on a closed dam that isn't full stops there and
 //! fills it. The owner may open the **spillway** (at least a third full,
@@ -15,8 +16,11 @@
 //! lead, and the reservoir drains over [`SPILL_SECONDS`]. A dam whose tile
 //! over the river falls **bursts**, through the walkway's whole depth
 //! there: a front as high as the level sets off
-//! at once, rubble goes in, and the dam is struck off for good (its
-//! standing tiles stay as a broken walkway). A full dam with a tile under
+//! at once, rubble goes in, and the dam is struck off (its
+//! standing tiles stay as a broken walkway). A worker sent to build at what
+//! is left of it **mends** it: the tiles that fell are laid again at their
+//! full price, built out from the banks, and once they are finished it holds
+//! again and fills from empty. A full dam with a tile under
 //! half its hit points **strains**, so a battered full dam fails on its
 //! own unless it is drained.
 
@@ -28,7 +32,7 @@ use super::{
 };
 use crate::BuildingStats;
 use crate::hash::StateHasher;
-use crate::structures::{LINE, Refusal, Role, StructureHandle};
+use crate::structures::{LINE, Refusal, Role, StructureHandle, Structures};
 use crate::terrain::{HEIGHT_UNITS, index_in};
 use crate::walls::{Line, tiles_area};
 use crate::{BuildingId, PlayerId, TICKS_PER_SECOND, World};
@@ -63,20 +67,19 @@ pub const STRAIN_NEWS_SECONDS: u16 = 30;
 /// A dam across a stretch of river.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Dam {
-    stretch: u16,
+    pub(super) stretch: u16,
     /// The reach of its middle tile over the river.
-    reach: u16,
+    pub(super) reach: u16,
     owner: PlayerId,
     /// Its middle tile over the river, as `(x, y)`.
     at: (i32, i32),
     /// The way its line runs, bank to bank (in half tiles).
     across: (i32, i32),
-    /// Every tile of it, as laid.
+    /// Every tile of it, as laid, and where each lies.
     tiles: Vec<StructureHandle>,
-    /// Its tiles over the river, each with where it is (`(x, y)`).
-    water: Vec<(StructureHandle, (i32, i32))>,
+    beds: Vec<Bedding>,
     /// Every tile over the river is finished and standing.
-    holding: bool,
+    pub(super) holding: bool,
     /// Its spillway is open.
     open: bool,
     /// What the open spillway drains a second.
@@ -126,10 +129,39 @@ impl Dam {
         self.cooldown
     }
 
+    /// Its tiles over the river, each with where it is (`(x, y)`).
+    fn water(&self) -> impl Iterator<Item = (StructureHandle, (i32, i32))> + '_ {
+        (self.tiles.iter().zip(&self.beds))
+            .filter(|(_, b)| !b.ashore)
+            .map(|(&h, b)| (h, b.at))
+    }
+
     /// Whether it holds water back now: holding, its spillway shut.
     pub fn closed(&self) -> bool {
         self.holding && !self.open
     }
+}
+
+/// Where one tile of a dam lies, to lay it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Bedding {
+    at: (i32, i32),
+    /// The line it runs along, and whether it is on dry ground (see
+    /// [`crate::walls`]).
+    line: [i16; 4],
+    ashore: bool,
+}
+
+/// What mending a broken dam takes (see [`World::dam_mending`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mending {
+    /// The tiles to lay again, as `(x, y)`.
+    pub gap: Vec<(i32, i32)>,
+    /// What they cost together.
+    pub grub: u32,
+    pub marrow: u32,
+    /// Why it can't be mended now, if it can't.
+    pub refused: Option<Refusal>,
 }
 
 /// Where a dam drawn along a line would stand (see [`World::dam_site`]).
@@ -165,6 +197,12 @@ impl Rivers {
         &self.dams
     }
 
+    /// The dams that broke and still stand in part: each may be mended (see
+    /// [`World::dam_mending`]).
+    pub fn broken_dams(&self) -> &[Dam] {
+        &self.broken
+    }
+
     /// The dam building tile `h` is part of, by its place in
     /// [`Rivers::dams`].
     pub fn dam_of(&self, h: StructureHandle) -> Option<usize> {
@@ -180,7 +218,7 @@ impl Rivers {
     pub fn dam_level(&self, k: usize) -> u16 {
         let d = &self.dams[k];
         if d.holding {
-            self.swell[d.stretch()].min(DAM_CREST)
+            self.levels.swell[d.stretch()].min(DAM_CREST)
         } else {
             0
         }
@@ -197,15 +235,15 @@ impl Rivers {
         (short * FILL_SECONDS).div_ceil(u64::from(DAM_CREST)) as u32
     }
 
-    /// The floodplain a full reservoir on stretch `s` puts under, as
-    /// `(x, y)`: of `s` itself, and the backwater of the stretches running
+    /// The floodplain a full reservoir behind a dam at `reach` of stretch
+    /// `s` puts under, as `(x, y)`: of `s` itself above the dam, and the backwater of the stretches running
     /// into it.
-    pub fn reservoir(&self, s: usize) -> impl Iterator<Item = (i32, i32)> + '_ {
+    pub fn reservoir(&self, s: usize, reach: u16) -> impl Iterator<Item = (i32, i32)> + '_ {
         (self.plain_tiles.iter())
             .filter(move |t| {
                 let p = &self.plains[usize::from(t.plain)];
                 let level = if usize::from(p.stretch) == s {
-                    DAM_CREST
+                    if p.first >= reach { DAM_CREST } else { 0 }
                 } else if usize::from(self.stretches[usize::from(p.stretch)].below) == s {
                     DAM_CREST / 2
                 } else {
@@ -289,10 +327,10 @@ impl Rivers {
             }
             let s = d.stretch();
             let level = (self.store[s] / self.per_unit(s)).min(u64::from(DAM_CREST)) as u16;
-            self.swell[s] = level;
+            self.levels.swell[s] = level;
             for (t, st) in self.stretches.iter().enumerate() {
                 if usize::from(st.below) == s {
-                    self.swell[t] = self.swell[t].max(level / 2);
+                    self.levels.swell[t] = self.levels.swell[t].max(level / 2);
                 }
             }
         }
@@ -433,10 +471,10 @@ impl Rivers {
         // at the next second's reckoning, which would count it twice).
         let s = d.stretch();
         self.store[s] = 0;
-        self.swell[s] = 0;
+        self.levels.swell[s] = 0;
         for t in 0..self.stretches.len() {
             if usize::from(self.stretches[t].below) == s {
-                self.swell[t] =
+                self.levels.swell[t] =
                     (self.store[t] / self.per_unit(t)).min(u64::from(super::MAX_SWELL)) as u16;
             }
         }
@@ -450,13 +488,15 @@ impl Rivers {
             });
             self.fronts[slot] = Some(f);
         }
+        self.broken.push(d.clone());
         // Rubble at its first, middle and last water tiles.
-        let n = d.water.len();
+        let water: Vec<(i32, i32)> = d.water().map(|w| w.1).collect();
+        let n = water.len();
         if n > 0 {
             let mut at = alloc::vec![0, n / 2, n - 1];
             at.dedup();
             for (j, &w) in at.iter().enumerate() {
-                let (_, (x, y)) = d.water[w];
+                let (x, y) = water[w];
                 if let Some(i) = index_in(self.side, x, y) {
                     self.rubble_in(i as u32, j as u8, tick);
                 }
@@ -470,7 +510,7 @@ impl Rivers {
     pub(super) fn dammed(&self, i: u32) -> bool {
         let n = self.side;
         let at = (i as i32 % n, i as i32 / n);
-        (self.dams.iter()).any(|d| d.closed() && d.water.iter().any(|w| w.1 == at))
+        (self.dams.iter()).any(|d| d.closed() && d.water().any(|w| w.1 == at))
     }
 
     /// Whether dams on stretches `a` and `b` would stand within
@@ -490,8 +530,20 @@ impl Rivers {
         within(a, b) || within(b, a)
     }
 
+    /// Whether `player` may have one dam more, on stretch `s`.
+    fn room_for_dam(&self, player: PlayerId, s: usize) -> Result<(), Refusal> {
+        let theirs = self.dams.iter().filter(|d| d.owner == player).count();
+        if self.dams.len() >= MAX_DAMS || theirs >= DAMS_EACH {
+            return Err(Refusal::DamLimit);
+        }
+        if self.dams.iter().any(|d| self.near(d.stretch(), s)) {
+            return Err(Refusal::Undammable);
+        }
+        Ok(())
+    }
+
     pub(super) fn hash_dams(&self, h: &mut StateHasher) {
-        for d in &self.dams {
+        for d in self.dams.iter().chain(&self.broken) {
             h.u16(d.stretch);
             h.u16(d.reach);
             h.u8(d.owner);
@@ -520,7 +572,7 @@ impl World {
     /// can't (the river's half of the check; the bridge's half is
     /// [`World::line_plan`]'s): drawn straight, [`DAM_WIDTHS`] deep, within
     /// 30 degrees of square across the flow at its middle; every tile of
-    /// it over the river in one stretch with a ford, no more than
+    /// it over the river in one stretch, no more than
     /// [`MAX_DAM_RIVER`] tiles of water across; no other dam within
     /// [`DAM_SPACING`] stretches; no more than [`DAMS_EACH`] of the
     /// player's and [`MAX_DAMS`] in all; and its full reservoir drowning no
@@ -555,7 +607,6 @@ impl World {
         if river
             .iter()
             .any(|t| usize::from(rivers.stretch_of[t.2]) != s)
-            || !rivers.has_ford(s)
             || river.len() > MAX_DAM_RIVER * usize::from(line.width)
         {
             return Err(Refusal::Undammable);
@@ -576,27 +627,10 @@ impl World {
         if 4 * dot * dot > (lx * lx + ly * ly) * i64::from(fx * fx + fy * fy) {
             return Err(Refusal::Crooked);
         }
-        let dams = &rivers.dams;
-        if dams.len() >= MAX_DAMS || dams.iter().filter(|d| d.owner == player).count() >= DAMS_EACH
-        {
-            return Err(Refusal::DamLimit);
-        }
-        if dams.iter().any(|d| rivers.near(d.stretch(), s)) {
-            return Err(Refusal::Undammable);
-        }
-        let mut flooded: Vec<(i32, i32)> = rivers.reservoir(s).collect();
+        rivers.room_for_dam(player, s)?;
+        let mut flooded: Vec<(i32, i32)> = rivers.reservoir(s, rivers.reach[i]).collect();
         flooded.sort_unstable();
-        let drowned = |p: crate::FxVec2| under(&flooded, p);
-        let halls = self.conquest.as_ref().is_some_and(|c| {
-            let st = &c.structures;
-            st.standing()
-                .any(|j| st.stats_of(j).role == Role::Main && drowned(st.centre(j)))
-        });
-        if halls
-            || self.heart().is_some_and(|h| drowned(h.at))
-            || self.shrines().iter().any(|sh| drowned(sh.at))
-            || self.hamlets().any(|h| drowned(h.at))
-        {
+        if self.drowns_a_place(&flooded) {
             return Err(Refusal::Drowns);
         }
         Ok(DamSite {
@@ -607,6 +641,21 @@ impl World {
             across: (i32::from(b.0 - a.0), i32::from(b.1 - a.1)),
             flooded,
         })
+    }
+
+    /// Whether a main building, the Heart, a Shrine or a hamlet stands on
+    /// the sorted tiles `flooded`.
+    fn drowns_a_place(&self, flooded: &[(i32, i32)]) -> bool {
+        let drowned = |p: crate::FxVec2| under(flooded, p);
+        let halls = self.conquest.as_ref().is_some_and(|c| {
+            let st = &c.structures;
+            st.standing()
+                .any(|j| st.stats_of(j).role == Role::Main && drowned(st.centre(j)))
+        });
+        halls
+            || self.heart().is_some_and(|h| drowned(h.at))
+            || self.shrines().iter().any(|sh| drowned(sh.at))
+            || self.hamlets().any(|h| drowned(h.at))
     }
 
     /// What a dam of type `building` that `player` draws along `line`
@@ -691,18 +740,16 @@ impl World {
             return;
         };
         let st = &c.structures;
-        let mut tiles = Vec::new();
-        let mut water = Vec::new();
-        for j in st.own_in(player, LINE, tiles_area(&site.band)) {
-            let [x, y, _, _] = st.footprint(j);
-            if !st.stats_of(j).is_dam() || !site.band.contains(&(x, y)) {
-                continue;
-            }
-            tiles.push(st.handle(j));
-            if !st.ashore[j] {
-                water.push((st.handle(j), (x, y)));
-            }
-        }
+        let (tiles, beds) = dam_tiles(st, player, &site.band)
+            .map(|(j, at)| {
+                let bed = Bedding {
+                    at,
+                    line: st.line[j],
+                    ashore: st.ashore[j],
+                };
+                (st.handle(j), bed)
+            })
+            .unzip();
         self.flood.rivers.dams.push(Dam {
             stretch: site.stretch as u16,
             reach: site.reach,
@@ -710,7 +757,7 @@ impl World {
             at: site.at,
             across: site.across,
             tiles,
-            water,
+            beds,
             holding: false,
             open: false,
             drain: 0,
@@ -718,6 +765,129 @@ impl World {
             full: false,
             strained: 0,
         });
+    }
+
+    /// What it takes `player` to mend the broken dam that building tile
+    /// `structure` is part of; `None` if it is part of none. Refused for one
+    /// that isn't the player's, with another dam since built too near it, as
+    /// many dams as they may have, something in the gap, a place its water
+    /// would drown, or not the price.
+    pub fn dam_mending(&self, player: PlayerId, structure: StructureHandle) -> Option<Mending> {
+        let rivers = &self.flood.rivers;
+        let c = self.conquest.as_ref()?;
+        let st = &c.structures;
+        let d = (rivers.broken.iter()).find(|d| d.tiles.contains(&structure))?;
+        let b = *st.stats_of(st.resolve(structure)?);
+        let gap: Vec<(i32, i32)> = (d.tiles.iter().zip(&d.beds))
+            .filter(|(h, _)| st.resolve(**h).is_none())
+            .map(|(_, bed)| bed.at)
+            .collect();
+        let n = gap.len() as u32;
+        let (grub, marrow) = (u32::from(b.cost_grub) * n, u32::from(b.cost_marrow) * n);
+        let taken = |&(x, y): &(i32, i32)| {
+            self.nav.deck_footing(x, y).is_err() || st.walked_in([x, y, 1, 1])
+        };
+        let room = rivers.room_for_dam(player, d.stretch());
+        let drowns = || {
+            let mut flooded: Vec<(i32, i32)> = rivers.reservoir(d.stretch(), d.reach).collect();
+            flooded.sort_unstable();
+            self.drowns_a_place(&flooded)
+        };
+        let refused = if d.owner != player {
+            Some(Refusal::Unknown)
+        } else if let Err(why) = room {
+            Some(why)
+        } else if st.free_slots() < gap.len() {
+            Some(Refusal::NoRoom)
+        } else if gap.iter().any(taken) {
+            Some(Refusal::Rough)
+        } else if drowns() {
+            Some(Refusal::Drowns)
+        } else if !c.economy.can_afford(player, grub, marrow) {
+            Some(Refusal::Price)
+        } else {
+            None
+        };
+        Some(Mending {
+            gap,
+            grub,
+            marrow,
+            refused,
+        })
+    }
+
+    /// `player`'s worker `r` mends the broken dam `structure` is part of, if
+    /// it is one and may be (see [`World::dam_mending`]): the tiles that
+    /// fell are laid again and paid for, the dam is back on the rivers'
+    /// list, and the worker goes to the first it can reach.
+    pub(crate) fn mend_dam(
+        &mut self,
+        player: PlayerId,
+        r: usize,
+        structure: StructureHandle,
+    ) -> bool {
+        let Some(m) = (self.dam_mending(player, structure)).filter(|m| m.refused.is_none()) else {
+            return false;
+        };
+        let Some(c) = self.conquest.as_mut() else {
+            return false;
+        };
+        let rivers = &mut self.flood.rivers;
+        let Some(k) = (rivers.broken.iter()).position(|d| d.tiles.contains(&structure)) else {
+            return false;
+        };
+        let st = &c.structures;
+        let Some(old) = st.resolve(structure) else {
+            return false;
+        };
+        let (building, drawing) = (st.kind_of(old), st.drawing[old]);
+        let plan: Vec<crate::walls::WallTile> = (m.gap.iter())
+            .map(|&tile| crate::walls::WallTile { tile, fits: Ok(()) })
+            .collect();
+        let mut d = rivers.broken.remove(k);
+        let place = |t: (i32, i32)| {
+            let bed = d.beds.iter().find(|b| b.at == t).expect("a tile of it");
+            (bed.line, bed.ashore)
+        };
+        c.structures.found_wall(
+            player,
+            building,
+            &plan,
+            drawing,
+            place,
+            &mut self.nav,
+            &self.regiments,
+        );
+        c.economy.spend(player, m.grub, m.marrow);
+        // The new tiles take the fallen ones' places.
+        for (i, at) in dam_tiles(&c.structures, player, &m.gap) {
+            if let Some(n) = d.beds.iter().position(|b| b.at == at) {
+                d.tiles[n] = c.structures.handle(i);
+            }
+        }
+        (d.holding, d.open, d.full) = (false, false, false);
+        (d.drain, d.cooldown, d.strained) = (0, 0, 0);
+        rivers.dams.push(d);
+        // The nearest it can build from what still stands.
+        let here = self.regiments.position[r];
+        let s = &c.structures;
+        let first = (s.standing())
+            .filter(|&i| {
+                let [x, y, _, _] = s.footprint(i);
+                m.gap.contains(&(x, y)) && s.reachable_deck(i)
+            })
+            .min_by_key(|&i| ((s.centre(i) - here).length_sq_raw(), i))
+            .map(|i| s.handle(i));
+        c.stop_work(r);
+        if let Some(first) = first {
+            (c.structures).send(
+                &mut self.regiments,
+                r,
+                first,
+                crate::structures::Work::Build,
+            );
+        }
+        true
     }
 
     /// Why `player` may not open (or shut) the spillway of the dam tile
@@ -779,20 +949,24 @@ impl World {
     /// one that never held is struck off; a full one is told, and strains
     /// its weak tiles.
     pub(crate) fn weigh_dams(&mut self) {
-        if self.flood.rivers.dams.is_empty() {
+        if self.flood.rivers.dams.is_empty() && self.flood.rivers.broken.is_empty() {
             return;
         }
         let Some(c) = self.conquest.as_mut() else {
             return;
         };
         let rivers = &mut self.flood.rivers;
+        // A broken dam none of whose tiles stands is gone.
+        rivers
+            .broken
+            .retain(|d| (d.tiles.iter()).any(|&h| c.structures.resolve(h).is_some()));
         let mut k = rivers.dams.len();
         while k > 0 {
             k -= 1;
             let d = &rivers.dams[k];
             let mut up = true;
             let mut fallen: Vec<(i32, i32)> = Vec::new();
-            for &(h, at) in &d.water {
+            for (h, at) in d.water() {
                 match c.structures.resolve(h) {
                     Some(i) => up &= c.structures.finished(i),
                     None => {
@@ -803,7 +977,8 @@ impl World {
             }
             if !fallen.is_empty() {
                 if !d.holding {
-                    rivers.dams.remove(k);
+                    let d = rivers.dams.remove(k);
+                    rivers.broken.push(d);
                     continue;
                 }
                 // The water bursting through takes the walkway's whole depth
@@ -819,8 +994,8 @@ impl World {
                 let next = |at: (i32, i32)| {
                     (fallen.iter()).any(|f| (f.0 - at.0).abs().max((f.1 - at.1).abs()) == 1)
                 };
-                let weak: Vec<StructureHandle> = (d.water.iter())
-                    .filter(|&&(h, at)| {
+                let weak: Vec<StructureHandle> = (d.water())
+                    .filter(|&(h, at)| {
                         (c.structures.resolve(h)).is_some_and(|i| {
                             fallen.iter().any(|&f| through(f, at))
                                 || next(at) && c.structures.left_permille(i) < WEAK_PERMILLE
@@ -838,7 +1013,7 @@ impl World {
                 }
                 continue;
             }
-            let level_now = up.then(|| rivers.swell[d.stretch()].min(DAM_CREST));
+            let level_now = up.then(|| rivers.levels.swell[d.stretch()].min(DAM_CREST));
             let d = &mut rivers.dams[k];
             d.holding = up;
             d.cooldown = d.cooldown.saturating_sub(1);
@@ -860,7 +1035,7 @@ impl World {
                 continue;
             }
             let mut strain = false;
-            for &(h, _) in &d.water {
+            for (h, _) in d.water() {
                 let weak = (c.structures.resolve(h))
                     .is_some_and(|i| c.structures.left_permille(i) < WEAK_PERMILLE);
                 if weak {
@@ -882,6 +1057,21 @@ impl World {
             }
         }
     }
+}
+
+/// `player`'s dam pieces standing on `tiles`: each one's slot, and its tile.
+fn dam_tiles<'a>(
+    s: &'a Structures,
+    player: PlayerId,
+    tiles: &'a [(i32, i32)],
+) -> impl Iterator<Item = (usize, (i32, i32))> + 'a {
+    s.own_in(player, LINE, tiles_area(tiles))
+        .filter(|&i| s.stats_of(i).is_dam())
+        .map(|i| {
+            let [x, y, _, _] = s.footprint(i);
+            (i, (x, y))
+        })
+        .filter(|(_, at)| tiles.contains(at))
 }
 
 /// Whether a reservoir `level` high is two thirds full or more.

@@ -111,48 +111,6 @@ impl Queue {
 }
 
 impl State for Step {
-    fn write(&self, out: &mut alloc::vec::Vec<u8>) {
-        match *self {
-            Step::Move {
-                target,
-                facing,
-                files,
-                pace,
-                hunt,
-                brigade,
-            } => {
-                1u8.write(out);
-                target.write(out);
-                facing.write(out);
-                files.write(out);
-                pace.write(out);
-                hunt.write(out);
-                brigade.write(out);
-            }
-            Step::Attack { target } => {
-                0u8.write(out);
-                target.write(out);
-            }
-        }
-    }
-
-    fn read(input: &mut &[u8]) -> Option<Self> {
-        Some(match u8::read(input)? {
-            1 => Step::Move {
-                target: FxVec2::read(input)?,
-                facing: Option::<Angle>::read(input)?,
-                files: u16::read(input)?,
-                pace: Fx::read(input)?,
-                hunt: bool::read(input)?,
-                brigade: u16::read(input)?,
-            },
-            0 => Step::Attack {
-                target: RegimentHandle::read(input)?,
-            },
-            _ => return None,
-        })
-    }
-
     fn hash(&self, h: &mut StateHasher) {
         match *self {
             Step::Move {
@@ -184,25 +142,6 @@ impl State for Step {
 }
 
 impl State for Queue {
-    fn write(&self, out: &mut alloc::vec::Vec<u8>) {
-        for s in &self.steps {
-            s.write(out);
-        }
-    }
-
-    fn read(input: &mut &[u8]) -> Option<Self> {
-        let mut q = Queue::EMPTY;
-        for s in &mut q.steps {
-            *s = Option::<Step>::read(input)?;
-        }
-        // Steps are kept packed at the front.
-        let mut packed = Queue::EMPTY;
-        for s in q.steps.into_iter().flatten() {
-            packed.push(s);
-        }
-        Some(packed)
-    }
-
     fn hash(&self, h: &mut StateHasher) {
         for s in &self.steps {
             s.hash(h);
@@ -220,6 +159,24 @@ pub struct Plan {
     pub hunt: Option<Step>,
     /// Turned aside from `hunt` to fight an enemy it met.
     pub diverted: bool,
+    /// The march it could not finish, every way there being shut.
+    pub waits: Option<Wait>,
+}
+
+/// A march with no way there: the regiment has gone as near as it can, and
+/// sets out again once the water lets it over (see `World::ways_open`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wait {
+    pub march: Step,
+    /// There may be a way again: it sets out as soon as it is free to.
+    pub open: bool,
+}
+
+impl State for Wait {
+    fn hash(&self, h: &mut StateHasher) {
+        self.march.hash(h);
+        self.open.hash(h);
+    }
 }
 
 impl Plan {
@@ -227,32 +184,23 @@ impl Plan {
         queue: Queue::EMPTY,
         hunt: None,
         diverted: false,
+        waits: None,
     };
 
     fn is_none(&self) -> bool {
-        self.queue.is_empty() && self.hunt.is_none()
+        self.queue.is_empty() && self.hunt.is_none() && self.waits.is_none()
     }
 }
 
 impl State for Plan {
-    fn write(&self, out: &mut alloc::vec::Vec<u8>) {
-        self.queue.write(out);
-        self.hunt.write(out);
-        self.diverted.write(out);
-    }
-
-    fn read(input: &mut &[u8]) -> Option<Self> {
-        Some(Plan {
-            queue: Queue::read(input)?,
-            hunt: Option::<Step>::read(input)?,
-            diverted: bool::read(input)?,
-        })
-    }
-
     fn hash(&self, h: &mut StateHasher) {
         self.queue.hash(h);
         self.hunt.hash(h);
         self.diverted.hash(h);
+        // (Nothing for most, who never wait.)
+        if let Some(wait) = &self.waits {
+            wait.hash(h);
+        }
     }
 }
 
@@ -359,21 +307,6 @@ mod tests {
         assert_eq!(q.pop(), Some(to(0)));
         assert_eq!(q.pop(), Some(to(1)));
         assert_eq!(q.len(), 2);
-    }
-
-    #[test]
-    fn queue_round_trips() {
-        let mut q = Queue::EMPTY;
-        q.push(to(3));
-        q.push(Step::Attack {
-            target: RegimentHandle {
-                index: 4,
-                generation: 2,
-            },
-        });
-        let mut bytes = alloc::vec::Vec::new();
-        q.write(&mut bytes);
-        assert_eq!(Queue::read(&mut bytes.as_slice()), Some(q));
     }
 
     #[test]

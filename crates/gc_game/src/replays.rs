@@ -4,7 +4,8 @@
 //! A battle is recorded from its first tick with `gc_replay::Recorder` and
 //! saved to a `replays` folder beside `settings.ron`: once a minute while it
 //! lasts, when it is decided, and when you leave it. The newest
-//! [`KEEP`] are kept. A desync report is the same file, saved to
+//! [`KEEP`] are kept, and older ones of matches that can still be gone on
+//! with. A desync report is the same file, saved to
 //! `desync-reports` with the tick the worlds parted at.
 
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ use gc_match::battle::Party;
 
 /// Saved replays kept in the folder; older ones are deleted.
 pub const KEEP: usize = 50;
+/// How many unfinished matches older than those are kept all the same.
+const KEEP_SAVES: usize = 20;
 /// A battle's recording is saved this often while it is played.
 pub const SAVE_EVERY: u32 = 60 * TICKS_PER_SECOND;
 
@@ -58,6 +61,13 @@ fn when(at: u64, now: u64) -> String {
         }
         _ => format!("{} UTC", date_time(at)),
     }
+}
+
+/// When the file at `path` was saved, as the lists say it.
+pub fn saved_when(path: &Path) -> Option<String> {
+    let at = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let since = at.duration_since(UNIX_EPOCH).ok()?;
+    Some(when(since.as_secs(), now()))
 }
 
 /// [`when`] for dates already worked out.
@@ -135,11 +145,20 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Delete all but the newest `keep` replays in `dir`, and what a game that
-/// was killed as it saved left half written.
+/// was killed as it saved left half written. Older matches that can still be
+/// gone on with stay, up to [`KEEP_SAVES`] of them.
 pub fn prune(dir: &Path, keep: usize) {
-    let found = files(dir);
-    let old = found[..found.len().saturating_sub(keep)].iter().cloned();
-    for file in old.chain(half_written(dir)) {
+    let mut old = files(dir);
+    old.truncate(old.len().saturating_sub(keep));
+    let mut saves = 0;
+    old.reverse();
+    old.retain(|path| {
+        let save = saves < KEEP_SAVES
+            && Replay::read_header(path).is_ok_and(|info| crate::unfinished::is_save(&info));
+        saves += usize::from(save);
+        !save
+    });
+    for file in old.into_iter().chain(half_written(dir)) {
         if let Err(e) = std::fs::remove_file(&file) {
             logln!("grubcraft: could not delete {}: {e}", file.display());
         }
@@ -223,15 +242,40 @@ pub fn title(replay: &Info, colorblind: bool) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct UnitTypes {
     pub field: Vec<String>,
+    /// The roster's, then the creep camps'.
     pub conquest: Vec<String>,
+    /// How many of Conquest's are the roster's.
+    pub roster: usize,
+}
+
+/// Whether a recording that names `names` was played on Conquest's table
+/// (`conquest`, its first `roster` types the roster's), as it is or as it
+/// was.
+pub(crate) fn on_roster(names: &[String], conquest: &[String], roster: usize) -> bool {
+    !names.is_empty() && places(names, conquest, roster).is_some()
+}
+
+/// Where in `table` each of a recording's unit types `names` is, if the
+/// recording can be shown with it. The table may have grown since, at its
+/// end or between the first `roster` types and the creep camps' after them
+/// (as when the siege crews joined the roster); but no roster type may have
+/// moved, for the rest of the game's data goes by their ids.
+pub(crate) fn places(names: &[String], table: &[String], roster: usize) -> Option<Vec<usize>> {
+    let mut from = 0;
+    (names.iter().enumerate())
+        .map(|(id, name)| {
+            let at = from + table.get(from..)?.iter().position(|n| n == name)?;
+            from = at + 1;
+            (at == id || at >= roster).then_some(at)
+        })
+        .collect()
 }
 
 /// Why this build can't show `replay`, if it can't: unit ids name entries
-/// in the game's unit table (Conquest's own in a Conquest match), so a
-/// table that names other types, or in another order, names other
-/// regiments (a file from before the header kept the names can only be
-/// checked for the table's size), and the game draws no more regiments
-/// than its capacity.
+/// in the game's unit table (Conquest's own in a Conquest match), so every
+/// type it names must be in the game's still (see [`places`]; a file from
+/// before the header kept the names can only be checked for the table's
+/// size), and the game draws no more regiments than its capacity.
 pub fn unplayable(replay: &Info, unit_types: &UnitTypes, capacity: Capacities) -> Option<String> {
     let types = if replay.conquest {
         &unit_types.conquest
@@ -244,10 +288,8 @@ pub fn unplayable(replay: &Info, unit_types: &UnitTypes, capacity: Capacities) -
     let same = if names.is_empty() {
         replay.units == types.len()
     } else {
-        // A table that has grown at its end since (the creep camps' types
-        // came after the roster's) still names the same regiments.
-        let begins = |t: &[String]| t.starts_with(names);
-        begins(types) || (!replay.conquest && begins(&unit_types.conquest))
+        on_roster(names, &unit_types.conquest, unit_types.roster)
+            || (!replay.conquest && unit_types.field.starts_with(names))
     };
     if !same {
         Some("Made with other unit data: this build can't show it".into())
@@ -272,11 +314,7 @@ pub fn list(
         .into_iter()
         .rev()
         .map(|path| {
-            let saved = std::fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(String::new(), |d| format!("{}, ", when(d.as_secs(), now())));
+            let saved = saved_when(&path).map_or(String::new(), |when| format!("{when}, "));
             match Replay::read_header(&path) {
                 Ok(r) => {
                     let mut detail = format!("{saved}{} long", gc_ai::lens::clock(r.ticks));
@@ -365,10 +403,8 @@ mod tests {
         assert_eq!(p, Path::new("r/2026-10-15 21-50-07 Field Battle.gcr"));
     }
 
-    #[test]
-    fn only_the_newest_are_kept_and_listed_first() {
-        let dir = std::env::temp_dir().join(format!("grubcraft-replays-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    /// A recording of an empty drill field.
+    fn recorder() -> gc_replay::Recorder {
         let units = gc_sim::scenario::DRILL_UNITS;
         let setup = gc_sim::MatchSetup {
             seed: 1,
@@ -383,7 +419,15 @@ mod tests {
             generals: true,
         };
         let world = gc_sim::World::new(&setup);
-        let mut rec = gc_replay::Recorder::new(&setup, &world, "test");
+        gc_replay::Recorder::new(&setup, &world, "test")
+    }
+
+    #[test]
+    fn only_the_newest_are_kept_and_listed_first() {
+        let dir = std::env::temp_dir().join(format!("grubcraft-replays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let units = gc_sim::scenario::DRILL_UNITS;
+        let mut rec = recorder();
         rec.header_mut().players = players(&[
             Party {
                 name: "Red (Mario)".into(),
@@ -417,6 +461,7 @@ mod tests {
         let types = |n: usize| UnitTypes {
             field: (0..n).map(|i| format!("unit {i}")).collect(),
             conquest: (0..=n).map(|i| format!("unit {i}")).collect(),
+            roster: n + 1,
         };
         let listed = list(&dir, &types(units.len()), Capacities::default(), 0, true);
         assert_eq!(listed.len(), 3, "{listed:?}");
@@ -458,6 +503,32 @@ mod tests {
         assert_eq!(later[1].path, listed[1].path);
         let back = parties(&Replay::load(&listed[1].path).unwrap().header);
         assert_eq!(back[0].faction, Some(gc_ai::Faction::Brood));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An unfinished match older than the replays kept is not thrown away
+    /// with them.
+    #[test]
+    fn an_old_match_that_can_be_gone_on_with_is_kept() {
+        let dir = std::env::temp_dir().join(format!("gc-saves-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let save_at = |second: u64, ended: bool| {
+            let mut replay = recorder().finish();
+            replay.ticks = 60 * gc_sim::TICKS_PER_SECOND;
+            replay.header.resume = vec![1];
+            replay.header.result = ended.then_some(gc_sim::Verdict {
+                holder: 0,
+                tick: 9,
+                by: gc_sim::Win::Keep,
+            });
+            let path = new_path(&dir, 1_792_101_000 + second, "Conquest");
+            save(&replay, &path).unwrap();
+            path
+        };
+        let (left, over) = (save_at(0, false), save_at(1, true));
+        let newest = save_at(2, true);
+        prune(&dir, 1);
+        assert!(left.exists() && !over.exists() && newest.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -503,6 +574,7 @@ mod tests {
         let types = UnitTypes {
             field: names(&["Spears", "Bows"]),
             conquest: names(&["Hand"]),
+            roster: 1,
         };
         let mut info = Info {
             units: 2,
@@ -522,5 +594,67 @@ mod tests {
         info.units = 1;
         info.header.unit_names = names(&["Hand"]);
         assert_eq!(unplayable(&info, &types, caps), None);
+    }
+
+    /// Siege crews joined the roster after some recordings were made, and
+    /// moved the creeps' types after it along.
+    #[test]
+    fn places_finds_the_types_of_a_table_that_has_grown() {
+        let names = |n: &[&str]| n.iter().map(|&s| s.to_string()).collect::<Vec<_>>();
+        let table = names(&["Hands", "Yari", "Sappers", "Gutworms", "Harpies", "Caravan"]);
+        let at = |n: &[&str]| places(&names(n), &table, 3);
+        assert_eq!(at(&["Hands", "Yari"]), Some(vec![0, 1]));
+        assert_eq!(
+            at(&["Hands", "Yari", "Gutworms", "Caravan"]),
+            Some(vec![0, 1, 3, 5])
+        );
+        // A roster type that moved, a changed order and a type since gone.
+        assert_eq!(at(&["Hands", "Sappers"]), None);
+        assert_eq!(at(&["Hands", "Yari", "Harpies", "Gutworms"]), None);
+        assert_eq!(at(&["Hands", "Yari", "Wyrms"]), None);
+    }
+
+    /// The golden replays are there to be watched too, and stay so when
+    /// the unit tables grow.
+    #[test]
+    fn every_golden_replay_opens() {
+        let data = crate::data::load();
+        let name = |u: &gc_data::UnitRecord| u.name().to_string();
+        let types = UnitTypes {
+            field: data.units.iter().map(name).collect(),
+            conquest: crate::conquest::unit_records(&data).map(name).collect(),
+            roster: data.conquest_units.len(),
+        };
+        let buildings = crate::buildings::Table::new(&data).stats;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replays");
+        let goldens = files(&dir);
+        assert!(!goldens.is_empty());
+        for path in goldens {
+            let info = Replay::read_header(&path).unwrap();
+            let why = unplayable(&info, &types, Capacities::default());
+            assert_eq!(why, None, "{}", path.display());
+            let named = info.header.unit_names.len();
+            assert!(
+                named == info.units || (named == 0 && info.units == types.field.len()),
+                "{} names {named} of its {} unit types",
+                path.display(),
+                info.units
+            );
+            // Its buildings are found among the game's, and are the same.
+            if let Some(c) = &Replay::load(&path).unwrap().conquest {
+                let places = crate::buildings::places_of(&c.buildings, &buildings)
+                    .unwrap_or_else(|| panic!("{} has lost a building", path.display()));
+                for (was, at) in c.buildings.iter().zip(places) {
+                    let is = &buildings[at];
+                    assert_eq!(
+                        (was.tier, was.width, was.depth),
+                        (is.tier, is.width, is.depth),
+                        "{}: {}",
+                        path.display(),
+                        data.buildings[at].name()
+                    );
+                }
+            }
+        }
     }
 }

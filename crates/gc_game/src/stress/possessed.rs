@@ -49,7 +49,8 @@
 //! significant advantage, so perfect play is reported and never capped.
 //!
 //! `POSSESSED_SEEDS=n` sets the seeds per hero and script (16 for the full
-//! sweep the gate is defined on; the default is 4, to keep the suite quick).
+//! sweep the gate is defined on; the default is 12: with 4 or 8, a hero that falls in
+//! one seed of six may fall in none).
 //! The numbers go to `target/stress/possessed.md`.
 
 use std::fmt::Write as _;
@@ -73,7 +74,7 @@ const TILES: u32 = 128;
 const SECOND: u32 = TICKS_PER_SECOND;
 /// A fight that has lasted this long is a survived one.
 const CAP: u32 = 120 * SECOND;
-const DEFAULT_SEEDS: u64 = 4;
+const DEFAULT_SEEDS: u64 = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Script {

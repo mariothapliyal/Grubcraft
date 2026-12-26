@@ -2,13 +2,17 @@
 //! rides with its best fighting regiment, steadies the regiments near him,
 //! speaks before the lines meet, and when he falls his side panics.
 
-use gc_fixed::{Angle, Fx, FxVec2};
+mod common;
+
+use gc_fixed::Angle;
 use gc_sim::generals::{PANIC, PANIC_FAR, PICK_DELAY, SPEECH, SPEECH_SECONDS};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
     Capacities, Command, General, MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND,
     World,
 };
+
+use common::{hp, run, spawn};
 
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
@@ -33,29 +37,6 @@ fn world_with(units: &[gc_sim::UnitStats]) -> World {
         generals: true,
         sky: gc_sim::Sky::STILL,
     })
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        },
-    }]);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 fn general(w: &World, party: u8) -> Option<General> {
@@ -188,45 +169,6 @@ fn he_falls_only_once_his_regiment_is_cut_down_to_him() {
     assert!(standing <= place + 1, "{standing} men still stood");
 }
 
-#[test]
-fn a_copy_of_the_field_keeps_the_generals_and_plays_on_alike() {
-    let mut w = world();
-    spawn(&mut w, 0, GUARDS, 100, 100, NORTH);
-    spawn(&mut w, 0, SPEARS, 112, 100, NORTH);
-    spawn(&mut w, 1, GUARDS, 100, 30, SOUTH);
-    run(&mut w, PICK_DELAY / 2);
-    // Copied before the generals are picked, and after.
-    for _ in 0..2 {
-        let mut copy = w.fork_region(FxVec2::from_ints(100, 70), Fx::from_int(200));
-        for _ in 0..10 * TICKS_PER_SECOND {
-            w.tick(&[]);
-            copy.tick(&[]);
-            assert_eq!(
-                w.generals().copied().collect::<Vec<_>>(),
-                copy.generals().copied().collect::<Vec<_>>()
-            );
-            assert_eq!(
-                w.regiments
-                    .iter()
-                    .map(|r| r.morale_points)
-                    .collect::<Vec<_>>(),
-                copy.regiments
-                    .iter()
-                    .map(|r| r.morale_points)
-                    .collect::<Vec<_>>()
-            );
-        }
-    }
-    // A copy without the general's regiment has no general for that side,
-    // and none takes his place.
-    let copy = {
-        let mut c = w.fork_region(FxVec2::from_ints(100, 30), Fx::from_int(5));
-        run(&mut c, 3 * PICK_DELAY);
-        c
-    };
-    assert!(copy.generals().all(|g| g.party == 1));
-}
-
 /// The drill units with spears that won't break and, as unit 4, undead
 /// spears that never rout (morale 0).
 fn with_undead() -> Vec<gc_sim::UnitStats> {
@@ -238,12 +180,6 @@ fn with_undead() -> Vec<gc_sim::UnitStats> {
     units
 }
 const UNDEAD: u16 = 4;
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().map(|&h| u32::from(h)).sum())
-}
 
 /// What a block of undead deals a foe in eight seconds, with their general
 /// standing at `x`, `y`.

@@ -47,14 +47,21 @@ pub enum Command {
     /// Which music theme plays ([`SoundId::theme`]); the old one fades out
     /// and the new one in.
     MusicTheme(u8),
-    /// Silence every sound effect now.
-    StopEffects,
+    /// The place it is all heard in, as [`Room`](crate::Room) has it: the
+    /// reverb glides to it.
+    Room {
+        size: u8,
+        bright: u8,
+        wet: u8,
+        echo: u8,
+    },
     /// Forget the sounds whose delay has not run out; those playing go on.
     DropWaiting,
 }
 
 impl Command {
-    fn pack(self) -> u64 {
+    /// The command as one word, as it sits in the queue and in a log.
+    pub fn pack(self) -> u64 {
         match self {
             Command::Play {
                 sound,
@@ -89,12 +96,22 @@ impl Command {
             Command::MasterVolume(v) => 4 | u64::from(v) << 8,
             Command::BusVolume(bus, v) => 8 | (bus as u64) << 8 | u64::from(v) << 16,
             Command::MusicTheme(v) => 7 | u64::from(v) << 8,
-            Command::StopEffects => 5,
             Command::DropWaiting => 9,
+            Command::Room {
+                size,
+                bright,
+                wet,
+                echo,
+            } => {
+                10 | u64::from(size) << 8
+                    | u64::from(bright) << 16
+                    | u64::from(wet) << 24
+                    | u64::from(echo) << 32
+            }
         }
     }
 
-    fn unpack(word: u64) -> Option<Command> {
+    pub fn unpack(word: u64) -> Option<Command> {
         let byte = |shift: u32| (word >> shift) as u8;
         Some(match byte(0) {
             1 => Command::Play {
@@ -117,8 +134,13 @@ impl Command {
             4 => Command::MasterVolume(byte(8)),
             8 => Command::BusVolume(Bus::from_u8(byte(8))?, byte(16)),
             7 => Command::MusicTheme(byte(8)),
-            5 => Command::StopEffects,
             9 => Command::DropWaiting,
+            10 => Command::Room {
+                size: byte(8),
+                bright: byte(16),
+                wet: byte(24),
+                echo: byte(32),
+            },
             _ => return None,
         })
     }
@@ -216,8 +238,13 @@ mod tests {
             Command::MasterVolume(255),
             Command::BusVolume(Bus::Voices, 77),
             Command::MusicTheme(4),
-            Command::StopEffects,
             Command::DropWaiting,
+            Command::Room {
+                size: 1,
+                bright: 200,
+                wet: 3,
+                echo: 255,
+            },
         ];
         for c in all {
             assert_eq!(Command::unpack(c.pack()), Some(c));

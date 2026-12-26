@@ -234,6 +234,7 @@ impl RampKit {
                 facing,
                 lift: -DECK_TOP,
                 pitch: if facing.dot(dir) < 0.0 { -slope } else { slope },
+                bend: None,
             });
         };
         if row.unfinished {
@@ -311,6 +312,7 @@ mod tests {
             seen: 1,
             gate: None,
             open: false,
+            wear: Default::default(),
             line: None,
             drawing: None,
         }

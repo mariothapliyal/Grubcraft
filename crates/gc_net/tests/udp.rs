@@ -24,6 +24,7 @@ fn profile(name: &str) -> Profile {
         color: 0,
         faction: Faction::EmberClans,
         version: "test".into(),
+        pass: 0,
     }
 }
 

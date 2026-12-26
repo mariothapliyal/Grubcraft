@@ -208,8 +208,9 @@ impl Marches {
                 since: world.tick_count() / TICKS_PER_SECOND,
                 seconds: WINDOW as u32,
                 owner: r.owner,
-                unit: real.data.conquest_units[usize::from(r.unit)]
-                    .name()
+                // A type past the roster's (a creep, a hired company) has none.
+                unit: (real.data.conquest_units.get(usize::from(r.unit)))
+                    .map_or("other", |u| u.name())
                     .to_string(),
                 at: r.position,
                 goal,
@@ -465,6 +466,16 @@ fn wall_survey() {
         let t = world.tick_count();
         if t.is_multiple_of(TICKS_PER_SECOND) {
             marches.second(&world, &real);
+        }
+        // AI_EVENTS=Standard,Tricked: those events, as they happen.
+        if let Ok(names) = std::env::var("AI_EVENTS") {
+            for e in world.events() {
+                let text = format!("{e:?}");
+                if names.split(',').any(|n| text.starts_with(n)) {
+                    let secs = t / TICKS_PER_SECOND;
+                    println!("{}:{:02} {text}", secs / 60, secs % 60);
+                }
+            }
         }
         // AI_TRACE=name: where each regiment of that unit is, every two
         // seconds for the first AI_TRACE_SECS, and the orders given it.

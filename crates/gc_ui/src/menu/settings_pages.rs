@@ -3,10 +3,11 @@
 //! a line of help that shows under the pointer.
 
 use super::{Menu, MenuAction, Screen, Stack, centered};
-use crate::draw::{LINE_H, Rect, fit, wrap};
+use crate::draw::{LINE_H, Rect, fit, text_width, wrap};
+use crate::keys::{Action, FIXED, Group, fixed_use};
 use crate::lobby::{COLORS, Faction, Network, team_color};
 use crate::settings::{
-    EYE_FOVS, FRAME_CAPS, GraphicsPreset, LOOK_SPEEDS, PAN_SPEEDS, Settings, UI_SCALES,
+    EYE_FOVS, FRAME_CAPS, GraphicsPreset, LOOK_SPEEDS, PAN_SPEEDS, PlateShow, Settings, UI_SCALES,
 };
 use crate::ui::{ButtonStyle, Ui, theme};
 
@@ -41,6 +42,21 @@ impl Page {
     }
 }
 
+/// The Controls page's list of keys.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct KeysPage {
+    /// The tab shown: a [`Group`], or past them the fixed keys.
+    tab: usize,
+    /// The action waiting for a key.
+    pub(super) capture: Option<Action>,
+    /// The key pressed for it, when other actions have that key.
+    clash: Option<&'static str>,
+    /// The last key pressed can't carry an action.
+    refused: bool,
+    /// The last key given out, when the game had a use for it.
+    taken: Option<&'static str>,
+}
+
 /// One row: its page, the [`Settings`] field it sets, its label and its help.
 pub struct Row {
     pub page: Page,
@@ -59,7 +75,7 @@ const fn row(page: Page, field: &'static str, label: &'static str, help: &'stati
 }
 
 /// Every row, in the order each page shows them.
-pub const ROWS: [Row; 31] = [
+pub const ROWS: [Row; 32] = [
     row(
         Page::Graphics,
         "graphics",
@@ -158,6 +174,12 @@ pub const ROWS: [Row; 31] = [
     ),
     row(
         Page::Interface,
+        "unit_plates",
+        "Unit plates",
+        "When regiments show their strength overhead. Holding Alt always shows them.",
+    ),
+    row(
+        Page::Interface,
         "hints",
         "Contextual hints",
         "A line of advice when something is being missed, in your first few matches.",
@@ -166,7 +188,7 @@ pub const ROWS: [Row; 31] = [
         Page::Interface,
         "check_for_updates",
         "Check for updates",
-        "Looks for a newer build on the main menu. Takes effect next launch.",
+        "Looks for a newer version on the main menu. Takes effect next launch.",
     ),
     row(
         Page::Controls,
@@ -188,9 +210,9 @@ pub const ROWS: [Row; 31] = [
     ),
     row(
         Page::Controls,
-        "take_command",
+        "hero_view",
         "Hero view (F6)",
-        "Lets F6 take command of a hero in first person.",
+        "F6 plays the selected hero; V swaps first and third person.",
     ),
     row(
         Page::Controls,
@@ -248,8 +270,16 @@ pub const ROWS: [Row; 31] = [
     ),
 ];
 
-/// Fields with no row: what the game keeps for itself.
-pub const FILE_ONLY: [&str; 4] = ["last_game", "hint_matches", "skirmish", "host"];
+/// Fields with no row: what the game keeps for itself, and the keys, which
+/// have their own list on the Controls page.
+pub const FILE_ONLY: [&str; 6] = [
+    "last_game",
+    "last_pass",
+    "hint_matches",
+    "skirmish",
+    "host",
+    "keys",
+];
 
 /// Put the field named `field` back to its default.
 fn reset(s: &mut Settings, field: &str) {
@@ -272,11 +302,12 @@ fn reset(s: &mut Settings, field: &str) {
         "faction" => s.faction = d.faction,
         "ui_scale" => s.ui_scale = d.ui_scale,
         "hints" => s.hints = d.hints,
+        "unit_plates" => s.unit_plates = d.unit_plates,
         "check_for_updates" => s.check_for_updates = d.check_for_updates,
         "smooth_camera" => s.smooth_camera = d.smooth_camera,
         "pan_speed" => s.pan_speed = d.pan_speed,
         "edge_scroll" => s.edge_scroll = d.edge_scroll,
-        "take_command" => s.take_command = d.take_command,
+        "hero_view" => s.hero_view = d.hero_view,
         "look_speed" => s.look_speed = d.look_speed,
         "look_invert_y" => s.look_invert_y = d.look_invert_y,
         "eye_fov" => s.eye_fov = d.eye_fov,
@@ -307,6 +338,17 @@ fn steps<T: Copy + PartialEq>(
     }
 }
 
+impl KeysPage {
+    /// Wait for a key for `action`, or for none, forgetting what was said.
+    fn wait_for(&mut self, action: Option<Action>) {
+        *self = KeysPage {
+            tab: self.tab,
+            capture: action,
+            ..KeysPage::default()
+        };
+    }
+}
+
 impl<N: Network> Menu<N> {
     pub(super) fn settings_screen(&mut self, ui: &mut Ui, escape: bool) -> MenuAction {
         let k = (ui.screen.1 as f32 / 720.0).clamp(0.62, 1.0);
@@ -315,6 +357,13 @@ impl<N: Network> Menu<N> {
         ui.panel(panel);
         ui.header(panel, "Settings", "Changes are saved when you go back.");
         let before = self.settings.clone();
+        // Esc leaves a key as it was, and the page open.
+        let escape = if escape && self.keys_page.capture.is_some() {
+            self.keys_page.wait_for(None);
+            false
+        } else {
+            escape
+        };
         let status = self.graphics.clone();
 
         // The pages' tabs.
@@ -324,6 +373,7 @@ impl<N: Network> Menu<N> {
             let r = Rect::new(panel.x + 24 + i as i32 * (tab_w + 8), top, tab_w, sp(36));
             if ui.row(r, self.page == p) && self.page != p {
                 self.page = p;
+                self.keys_page.wait_for(None);
                 // The new page's widgets are not the old one's.
                 ui.reset();
             }
@@ -356,14 +406,7 @@ impl<N: Network> Menu<N> {
 
         if page == Page::Controls {
             let x = panel.x + 48 + w;
-            let y = top + sp(48);
-            ui.section(x, y, w, "KEYS");
-            let words = "Keys cannot be changed yet. In a match, press H for the Marshal's Scroll, \
-                 which lists every one.";
-            for (i, line) in wrap(words, 1, w).iter().enumerate() {
-                let at = y + 24 + i as i32 * LINE_H;
-                ui.label(x, at, 1, theme::INK_MUTED, line);
-            }
+            self.keys_panel(ui, Rect::new(x, top + sp(48), w, 0), sp(28).max(20));
         }
 
         let back = Rect::new(panel.x + 24, panel.bottom() - 52, 140, 44);
@@ -373,7 +416,7 @@ impl<N: Network> Menu<N> {
         if let Some(help) = help {
             ui.label(note_x, back.y - 24, 1, theme::INK, &fit(help, 1, room));
         } else if page == Page::Graphics {
-            let cost = fit(self.settings.graphics.describe(), 1, room);
+            let cost = fit(self.settings.graphics.describe(status.realistic), 1, room);
             ui.label(note_x, back.y - 24, 1, theme::INK_MUTED, &cost);
             if let Some(held) = &status.held {
                 let held = fit(held, 1, room);
@@ -396,6 +439,136 @@ impl<N: Network> Menu<N> {
             self.go(ui, Screen::Main);
         }
         action
+    }
+
+    /// The keys, group by group, in the column `at` with rows `row_h`
+    /// high: click one, then press its new key.
+    fn keys_panel(&mut self, ui: &mut Ui, at: Rect, row_h: i32) {
+        let Rect { x, y, w, .. } = at;
+        ui.section(x, y, w, "KEYS");
+        let tabs = Group::ALL.len() + 1;
+        let tab_w = (w - (tabs as i32 - 1) * 4) / tabs as i32;
+        for i in 0..tabs {
+            let r = Rect::new(x + i as i32 * (tab_w + 4), y + 20, tab_w, row_h);
+            if ui.row(r, self.keys_page.tab == i) && self.keys_page.tab != i {
+                self.keys_page = KeysPage {
+                    tab: i,
+                    ..KeysPage::default()
+                };
+                ui.reset();
+            }
+            let name = Group::ALL.get(i).map_or("Fixed", |g| g.name());
+            ui.label_centered(r, 1, theme::INK, &fit(name, 1, tab_w));
+        }
+        let top = y + 20 + row_h + 8;
+
+        // A key pressed for the action waiting for one.
+        if let (Some(action), Some(pressed)) = (self.keys_page.capture, ui.input.key) {
+            let pressed = pressed.filter(|key| action.may_go_on(key));
+            let moves = |key: &&str| {
+                let keys = &self.settings.keys;
+                keys.key(action) != *key && !keys.clashes(action, key).is_empty()
+            };
+            self.keys_page.refused = pressed.is_none();
+            self.keys_page.clash = pressed.filter(moves);
+            if let (Some(key), None) = (pressed, self.keys_page.clash) {
+                self.settings.keys.bind(action, key);
+                self.keys_page.wait_for(None);
+                self.keys_page.taken = fixed_use(key).map(|_| key);
+            }
+        }
+
+        let Some(&group) = Group::ALL.get(self.keys_page.tab) else {
+            for (i, (key, does)) in FIXED.iter().enumerate() {
+                let at = top + i as i32 * (LINE_H + 6);
+                ui.label(x, at, 1, theme::INK, key);
+                ui.label(x + 130, at, 1, theme::INK_MUTED, &fit(does, 1, w - 130));
+            }
+            return;
+        };
+        let actions: Vec<Action> = (Action::ALL.iter().copied())
+            .filter(|a| a.group() == group)
+            .collect();
+        let half = actions.len().div_ceil(2);
+        let col = (w - 8) / 2;
+        for (i, &a) in actions.iter().enumerate() {
+            let r = Rect::new(
+                x + (i / half) as i32 * (col + 8),
+                top + (i % half) as i32 * (row_h + 3),
+                col,
+                row_h,
+            );
+            let waiting = self.keys_page.capture == Some(a);
+            if ui.row(r, waiting) {
+                self.keys_page.wait_for(Some(a));
+            }
+            let key = if waiting {
+                "...".into()
+            } else {
+                self.settings.keys.label(a)
+            };
+            let key_w = text_width(&key, 1);
+            let text_y = r.y + (r.h - LINE_H) / 2;
+            let name = fit(a.name(), 1, col - key_w - 18);
+            ui.label(r.x + 6, text_y, 1, theme::INK, &name);
+            ui.label(r.right() - 6 - key_w, text_y, 1, theme::MADDER_INK, &key);
+        }
+
+        let mut below = top + half as i32 * (row_h + 3) + 8;
+        let words = match (self.keys_page.capture, self.keys_page.clash) {
+            (Some(a), Some(key)) => {
+                let keys = &self.settings.keys;
+                let others = keys.clashes(a, key);
+                let others: Vec<_> = others.iter().map(|b| b.name()).collect();
+                let others = others.join(" and ");
+                let key = keys.key_label(key);
+                let a = a.name();
+                format!("{key} is already {others}. Swap gives {others} the key {a} had.")
+            }
+            (Some(a), None) if self.keys_page.refused => format!(
+                "Nothing can be put on that key. Press another for {}.",
+                a.name()
+            ),
+            (Some(a), None) => format!("Press a key for {}. Esc leaves it as it was.", a.name()),
+            (None, _) => match self.keys_page.taken.map(|key| (key, fixed_use(key))) {
+                Some((key, Some(was))) => format!(
+                    "{} was the key for {was}, which has none now.",
+                    self.settings.keys.key_label(key)
+                ),
+                _ => "Click an action, then press its new key.".into(),
+            },
+        };
+        let ink = if self.keys_page.clash.is_some() || self.keys_page.refused {
+            theme::BAD_INK
+        } else {
+            theme::INK_MUTED
+        };
+        for line in wrap(&words, 1, w) {
+            ui.label(x, below, 1, ink, &line);
+            below += LINE_H;
+        }
+        below += 6;
+        if let (Some(action), Some(key)) = (self.keys_page.capture, self.keys_page.clash) {
+            let swap = Rect::new(x, below, col, row_h + 4);
+            let cancel = Rect::new(x + col + 8, below, col, row_h + 4);
+            let swapped = ui.button(swap, "Swap", ButtonStyle::Primary, true);
+            let cancelled = ui.button(cancel, "Cancel", ButtonStyle::Normal, true);
+            if swapped {
+                self.settings.keys.bind(action, key);
+            }
+            if swapped || cancelled {
+                self.keys_page.wait_for(None);
+            }
+        } else {
+            ui.reserve_ids(2);
+            let r = Rect::new(x, below, w, row_h + 4);
+            let changed = !self.settings.keys.is_default();
+            if ui.button(r, "Reset keys to defaults", ButtonStyle::Normal, changed) {
+                self.settings.keys.reset();
+                self.keys_page.wait_for(None);
+            }
+        }
+        crate::keys::show(&self.settings.keys);
     }
 
     /// Draw and handle one row in `r`.
@@ -442,7 +615,7 @@ impl<N: Network> Menu<N> {
                         s.player_color = i;
                     }
                     if s.player_color == i {
-                        ui.draw.border(sq.inset(-3), 3, theme::MADDER);
+                        ui.draw.outline(sq.inset(-3), 5, 4, theme::WELD_HI);
                     }
                 }
             }
@@ -451,11 +624,14 @@ impl<N: Network> Menu<N> {
             }),
             "ui_scale" => steps(ui, r, label, &mut s.ui_scale, &UI_SCALES, percent),
             "hints" => _ = ui.toggle(r, label, &mut s.hints),
+            "unit_plates" => steps(ui, r, label, &mut s.unit_plates, &PlateShow::ALL, |p| {
+                p.name().into()
+            }),
             "check_for_updates" => _ = ui.toggle(r, label, &mut s.check_for_updates),
             "smooth_camera" => _ = ui.toggle(r, label, &mut s.smooth_camera),
             "pan_speed" => steps(ui, r, label, &mut s.pan_speed, &PAN_SPEEDS, percent),
             "edge_scroll" => _ = ui.toggle(r, label, &mut s.edge_scroll),
-            "take_command" => _ = ui.toggle(r, label, &mut s.take_command),
+            "hero_view" => _ = ui.toggle(r, label, &mut s.hero_view),
             "look_speed" => steps(ui, r, label, &mut s.look_speed, &LOOK_SPEEDS, percent),
             "look_invert_y" => _ = ui.toggle(r, label, &mut s.look_invert_y),
             "eye_fov" => steps(ui, r, label, &mut s.eye_fov, &EYE_FOVS, |v| {
@@ -520,11 +696,12 @@ mod tests {
             faction: Faction::Choir,
             ui_scale: 150,
             hints: false,
+            unit_plates: PlateShow::OnAlt,
             check_for_updates: false,
             smooth_camera: false,
             pan_speed: 200,
             edge_scroll: false,
-            take_command: true,
+            hero_view: true,
             look_speed: 300,
             look_invert_y: true,
             eye_fov: 100,

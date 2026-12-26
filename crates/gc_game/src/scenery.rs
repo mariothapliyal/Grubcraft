@@ -12,26 +12,96 @@
 //! by distance, and their instances sorted into one batch per model and
 //! level for the renderer ([`Scenery::frame`]).
 
+use gc_art::files::{Apart, Fault};
 use gc_assets::Pack;
+use gc_assets::model::{ModelTables, Models};
 use gc_assets::scenery::{Family, LODS};
 use gc_map::def::Land;
 use gc_map::grown::Habitat;
 use gc_map::{Kind as Site, Map};
+use gc_platform::logln;
 use gc_render::{
-    Cull, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
+    Cull, Image, MAX_SCENERY_INSTANCES, Occluder, SceneryBatch, SceneryInstance, surface_kind,
 };
 use glam::{Vec2, Vec3};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Load the embedded scenery pack (baked by `tools/gc_scenebake`) onto the
-/// GPU and index its models by name. An error means the committed pack is
-/// broken: the game runs without scenery.
-pub fn load(renderer: &mut gc_render::Renderer) -> Result<SceneryModels, String> {
+/// GPU and index its models by name, with the plants beside the game and the
+/// `village` in place of those of the same names. An error means the
+/// committed pack is broken: the game runs without scenery.
+pub fn load(
+    renderer: &mut gc_render::Renderer,
+    village: Option<&ModelTables>,
+    faults: &mut Vec<Fault>,
+) -> Result<SceneryModels, String> {
     let pack = Pack::parse(gc_art::scenery()).map_err(|e| format!("embedded scenery pack: {e}"))?;
     let scenery = gc_assets::scenery::Scenery::from_pack(&pack)
         .map_err(|e| format!("embedded scenery pack: {e}"))?;
     renderer.set_scenery(&scenery)?;
-    Ok(SceneryModels::from_pack(&scenery))
+    let mut models = SceneryModels::from_pack(&scenery);
+    // `GC_PLANTS=0` (a dev knob) keeps the old ones, to compare.
+    let wanted = !std::env::var("GC_PLANTS").is_ok_and(|v| v == "0");
+    if gc_render::Renderer::realistic()
+        && wanted
+        && let Err(e) = load_plants(renderer, village, &scenery, &mut models, faults)
+    {
+        logln!("grubcraft: the old trees and rocks stay: {e}");
+    }
+    Ok(models)
+}
+
+/// Draw the revamp's plants and rocks from their art file, with the
+/// `village`'s houses, which came among the models that are not scenery, in
+/// place of the scenery pack's of their names. Nothing changes on an error;
+/// a file that can't be read is one more of `faults`.
+fn load_plants(
+    renderer: &mut gc_render::Renderer,
+    village: Option<&ModelTables>,
+    scenery: &gc_assets::scenery::Scenery<'_>,
+    models: &mut SceneryModels,
+    faults: &mut Vec<Fault>,
+) -> Result<(), String> {
+    let plants = match gc_art::files::apart(Apart::Plants) {
+        Ok(Some(plants)) => plants,
+        Ok(None) => return Ok(()),
+        Err(fault) => {
+            let said = fault.to_string();
+            faults.push(fault);
+            return Err(said);
+        }
+    };
+    let pack = Pack::parse(plants.bytes()).map_err(|e| format!("plant pack: {e}"))?;
+    let plants = Models::from_pack(&pack).map_err(|e| format!("plant pack: {e}"))?;
+    let mut all = ModelTables::default();
+    all.append(&plants).map_err(|e| format!("plants: {e}"))?;
+    if let Some(village) = village {
+        let village = village.as_models().map_err(|e| format!("village: {e}"))?;
+        all.append(&village).map_err(|e| format!("village: {e}"))?;
+    }
+    let all = all.as_models().map_err(|e| format!("plants: {e}"))?;
+    let old = |name: &str| {
+        let name = slug(name);
+        scenery.models.iter().find(|m| m.name() == name)
+    };
+    let sways: Vec<f32> = (all.models.iter())
+        .map(|p| old(p.name()).map_or(0.0, |m| m.sway))
+        .collect();
+    renderer.set_plants(&all, &sways)?;
+    models.add_plants(&all);
+    Ok(())
+}
+
+/// Whether the delivered model `name` is one of the scenery's. The banners
+/// are not: their cloth is the team's (`props::Props::banner`).
+pub fn draws(name: &str) -> bool {
+    let name = slug(name);
+    !name.starts_with("banner-") && Model::SPECS.iter().any(|s| s.name == name)
+}
+
+/// A delivered model's name ("Oak A") as the catalogue has it ("oak-a").
+fn slug(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
 }
 
 /// At most this many extra models (gathering spots, morale banners, trees
@@ -151,7 +221,7 @@ catalogue! {
     GrubfolkBarn "grubfolk-barn" Rock 1 true NONE,
     GrubfolkWell "grubfolk-well" Rock 1 true STONE,
     Haystack "haystack" Rock 1 true NONE,
-    WattleFence "wattle-fence" Rock 1 true BROADLEAF,
+    WattleFence "wattle-fence" Rock 1 true WICKERWORK,
     MarketStall "market-stall" Rock 1 true NONE,
     BannerWavering "banner-wavering" Tree 1 true NONE,
     BannerRouting "banner-routing" Tree 1 true NONE,
@@ -208,8 +278,33 @@ impl SceneryModels {
     /// in order.
     fn build<'a>(models: impl Iterator<Item = (&'a str, f32, f32)>) -> SceneryModels {
         let mut s = SceneryModels::default();
-        for (i, (name, height, radius)) in models.enumerate() {
-            let Ok(id) = u16::try_from(i) else { break };
+        for (name, height, radius) in models {
+            s.add(name, height, radius);
+        }
+        s
+    }
+
+    /// The models of a plant pack, numbered after these and taking the place
+    /// of those they are named after.
+    fn add_plants(&mut self, plants: &Models<'_>) {
+        for r in plants.models {
+            let own = &plants.vertices[r.first_vertex as usize..];
+            let [first, count] = r.lods[0].map(|n| n as usize);
+            let radius = (plants.indices[first..first + count].iter())
+                .map(|&i| own[usize::from(i)].pos)
+                .map(|[x, _, z]| f32::from(x).hypot(f32::from(z)))
+                .fold(0.0, f32::max)
+                / gc_assets::model::POSITION_SCALE;
+            self.add(&slug(r.name()), r.height, radius);
+        }
+    }
+
+    fn add(&mut self, name: &str, height: f32, radius: f32) {
+        let s = self;
+        {
+            let Ok(id) = u16::try_from(s.info.len()) else {
+                return;
+            };
             let known = Model::ALL.iter().position(|m| m.spec().name == name);
             let spec = known.map(|k| Model::ALL[k].spec());
             if let Some(k) = known {
@@ -224,7 +319,6 @@ impl SceneryModels {
                 radius,
             });
         }
-        s
     }
 
     /// Models in the pack.
@@ -495,11 +589,25 @@ struct Placed {
 
 struct Chunk {
     /// What stands here, by class (see [`Info::class`]), so a frame can skip
-    /// a whole class that is out of reach.
+    /// a whole class that is out of reach. Grass and pebbles stand in the
+    /// order of their [`lot`]s ([`Chunk::grown`]).
     classes: [Box<[Placed]>; 3],
     /// A sphere round everything in it, for culling.
     centre: Vec3,
     radius: f32,
+}
+
+impl Chunk {
+    /// What stands here of `class` with `share` percent of the grass and
+    /// pebbles, always the same ones.
+    fn grown(&self, class: usize, share: u8) -> &[Placed] {
+        let all = &self.classes[class];
+        if class < 2 || share >= 100 {
+            all
+        } else {
+            &all[..all.partition_point(|p| lot(p) < share)]
+        }
+    }
 }
 
 /// A building footprint: north-west tile, width and depth.
@@ -570,6 +678,9 @@ pub fn fall_of(turn: u8, dir: Vec2) -> u8 {
     (x.atan2(z) / std::f32::consts::TAU * 256.0).round() as i32 as u8
 }
 
+/// How far round a tree's trunk is, as a share of its height.
+const TRUNK: f32 = 0.05;
+
 /// A tree or bush that stood on a tile, as [`Scenery::standing`] finds it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stood {
@@ -589,6 +700,8 @@ struct Near {
     /// Tiles from the focus to its nearest edge, about.
     d: f32,
     chunk: u32,
+    /// Itself, or its image past the map's edge (east, south).
+    image: [Image; 2],
     /// Per class: the level of detail, or `None` if the class is out of
     /// reach.
     lods: [Option<u8>; 3],
@@ -621,6 +734,7 @@ pub struct Scenery {
     /// and the chunks holding any ([`Scenery::fell`]).
     felled: Vec<u64>,
     felled_chunks: Vec<bool>,
+    spend: gc_render::Spend,
     rects: Vec<Rect>,
     spare: Vec<Rect>,
     /// The extra models, set each frame ([`Scenery::set_extras`]), and
@@ -660,6 +774,7 @@ impl Scenery {
             occupied_chunks: vec![false; (side * side) as usize],
             felled: vec![0; (n as usize * n as usize).div_ceil(64)],
             felled_chunks: vec![false; (side * side) as usize],
+            spend: gc_render::Spend::default(),
             rects: Vec::new(),
             spare: Vec::new(),
             extras: Vec::new(),
@@ -755,41 +870,81 @@ impl Scenery {
     /// not hidden under a building. Ask before [`Scenery::fell`] takes
     /// them off, to show them coming down.
     pub fn standing(&self, tile: (i32, i32)) -> impl Iterator<Item = Stood> + '_ {
+        self.on_tile(tile).filter_map(|(at, p)| {
+            let info = &self.models.info[usize::from(p.model)];
+            if info.rock {
+                return None;
+            }
+            Some(Stood {
+                model: self.models.model_of(p.model)?,
+                at,
+                turn: p.angle,
+                scale: f32::from(p.scale) / 100.0,
+                tint: p.tint,
+                tree: info.class == 0,
+            })
+        })
+    }
+
+    /// The trees, bushes and rocks on `tile`, and where.
+    fn on_tile(&self, tile: (i32, i32)) -> impl Iterator<Item = (Vec2, &Placed)> + '_ {
+        self.on_tiles(tile, tile)
+    }
+
+    /// The trees, bushes and rocks on the tiles from `lo` to `hi`, both
+    /// counted, and where.
+    fn on_tiles(
+        &self,
+        lo: (i32, i32),
+        hi: (i32, i32),
+    ) -> impl Iterator<Item = (Vec2, &Placed)> + '_ {
         let n = self.tiles as i32;
-        let (x, y) = tile;
-        let on = (0..n).contains(&x) && (0..n).contains(&y) && !self.chunks.is_empty();
-        let bit = |bits: &[u64]| {
-            let i = y as usize * n as usize + x as usize;
-            bits[i / 64] >> (i % 64) & 1 != 0
+        let held = |v: i32| v.clamp(0, (n - 1).max(0)) as u32 / CHUNK;
+        let (xs, ys) = (held(lo.0)..=held(hi.0), held(lo.1)..=held(hi.1));
+        let chunks = ys.flat_map(move |cy| xs.clone().map(move |cx| (cx, cy)));
+        let there = move |x: i32, y: i32| {
+            let on = (0..n).contains(&x) && (0..n).contains(&y);
+            let bit = |bits: &[u64]| {
+                let i = y as usize * n as usize + x as usize;
+                bits[i / 64] >> (i % 64) & 1 != 0
+            };
+            on && !bit(&self.felled) && !bit(&self.occupied)
         };
-        let gone = !on || bit(&self.felled) || bit(&self.occupied);
-        let (cx, cy) = (x.max(0) as u32 / CHUNK, y.max(0) as u32 / CHUNK);
-        let origin = [(cx * CHUNK) as f32, (cy * CHUNK) as f32];
-        let chunk = (!gone)
-            .then(|| self.chunks.get((cy * self.side + cx) as usize))
-            .flatten();
-        chunk
-            .into_iter()
-            .flat_map(|c| c.classes[..2].iter().flat_map(|s| s.iter()))
-            .filter_map(move |p| {
+        chunks
+            .filter_map(|(cx, cy)| {
+                let chunk = self.chunks.get((cy * self.side + cx) as usize)?;
+                Some((chunk, [(cx * CHUNK) as f32, (cy * CHUNK) as f32]))
+            })
+            .flat_map(|(c, origin)| {
+                (c.classes[..2].iter().flat_map(|s| s.iter())).map(move |p| (p, origin))
+            })
+            .filter_map(move |(p, origin)| {
                 let at = Vec2::new(
                     origin[0] + f32::from(p.x) / STEPS,
                     origin[1] + f32::from(p.y) / STEPS,
                 );
-                let info = &self.models.info[usize::from(p.model)];
-                let here = at.x.floor() as i32 == x && at.y.floor() as i32 == y;
-                if !here || info.rock {
-                    return None;
-                }
-                Some(Stood {
-                    model: self.models.model_of(p.model)?,
-                    at,
-                    turn: p.angle,
-                    scale: f32::from(p.scale) / 100.0,
-                    tint: p.tint,
-                    tree: info.class == 0,
-                })
+                let (x, y) = (at.x.floor() as i32, at.y.floor() as i32);
+                let wanted = (lo.0..=hi.0).contains(&x) && (lo.1..=hi.1).contains(&y);
+                (wanted && there(x, y)).then_some((at, p))
             })
+    }
+
+    /// The trunks and rocks from `lo` to `hi` that a camera should not stand
+    /// in: where, how far round and how high, in tiles.
+    pub fn solids_in(&self, lo: Vec2, hi: Vec2) -> impl Iterator<Item = (Vec2, f32, f32)> + '_ {
+        let tile = |p: Vec2| (p.x.floor() as i32, p.y.floor() as i32);
+        self.on_tiles(tile(lo), tile(hi)).filter_map(|(at, p)| {
+            let info = &self.models.info[usize::from(p.model)];
+            let scale = f32::from(p.scale) / 100.0;
+            let round = if info.rock {
+                info.radius * scale
+            } else if info.class == 0 {
+                (info.height * scale * TRUNK).clamp(0.2, 0.6)
+            } else {
+                return None;
+            };
+            Some((at, round, info.height * scale))
+        })
     }
 
     /// What the scenery stands on now (see the field's note).
@@ -956,6 +1111,11 @@ impl Scenery {
         self.models.id(model).is_some() && !self.instances.is_empty()
     }
 
+    /// How much of it to draw from now on, and how finely.
+    pub fn set_spend(&mut self, spend: gc_render::Spend) {
+        self.spend = spend;
+    }
+
     /// The scenery near the camera's ground point `focus`, the camera
     /// `distance` back, sorted into batches by model and level of detail:
     /// trees, rocks and bushes, and grass and pebbles unless `grass` is
@@ -973,34 +1133,52 @@ impl Scenery {
         }
         let reach =
             std::array::from_fn::<f32, 3, _>(|c| REACH_NEAR[c] + distance * REACH_PER_ZOOM[c]);
+        let grown = self.spend.plants;
+        // How far off a thing counts as when its level is chosen.
+        let farther = 1.0 / self.spend.detail();
         let widest = reach[0].max(reach[1]);
         self.near.clear();
         for (k, c) in self.chunks.iter().enumerate() {
             if c.classes.iter().all(|s| s.is_empty()) {
                 continue;
             }
-            let d = (Vec2::new(c.centre.x, c.centre.z).distance(focus) - CHUNK_RADIUS).max(0.0);
-            if d > widest {
-                continue;
+            // The chunk, and its images in the land past the map's edge.
+            let tiles = self.tiles as f32;
+            let corner = [k as u32 % self.side, k as u32 / self.side].map(|c| (c * CHUNK) as f32);
+            for (image, _) in gc_render::images(corner, CHUNK as f32, tiles) {
+                let centre = Vec3::new(
+                    image[0].place(c.centre.x, tiles),
+                    c.centre.y,
+                    image[1].place(c.centre.z, tiles),
+                );
+                let d = (Vec2::new(centre.x, centre.z).distance(focus) - CHUNK_RADIUS).max(0.0);
+                if d > widest {
+                    continue;
+                }
+                // Off screen, only the sun sees it: shadow casters alone.
+                let screen = cull.on_screen(centre, c.radius);
+                if !screen && !cull.sees(centre, c.radius) {
+                    continue;
+                }
+                let eye = d.hypot(distance);
+                let lods = std::array::from_fn(|class| {
+                    let on = d <= reach[class] && (class < 2 || (grass && screen));
+                    on.then(|| lod_for(class, eye * farther))
+                });
+                self.near.push(Near {
+                    d,
+                    chunk: k as u32,
+                    image,
+                    lods,
+                    screen,
+                });
             }
-            // Off screen, only the sun sees it: shadow casters alone.
-            let screen = cull.on_screen(c.centre, c.radius);
-            if !screen && !cull.sees(c.centre, c.radius) {
-                continue;
-            }
-            let eye = d.hypot(distance);
-            let lods = std::array::from_fn(|class| {
-                let on = d <= reach[class] && (class < 2 || (grass && screen));
-                on.then(|| lod_for(class, eye))
-            });
-            self.near.push(Near {
-                d,
-                chunk: k as u32,
-                lods,
-                screen,
-            });
         }
-        self.near.sort_unstable_by(|a, b| a.d.total_cmp(&b.d));
+        // The images last: if there is too much for the buffer, the map's
+        // own stands.
+        let past = |n: &Near| n.image != [Image::Own; 2];
+        self.near
+            .sort_unstable_by(|a, b| past(a).cmp(&past(b)).then(a.d.total_cmp(&b.d)));
 
         let Scenery {
             models,
@@ -1028,7 +1206,7 @@ impl Scenery {
             let felling = felled_chunks[n.chunk as usize];
             for (class, lod) in n.lods.iter().enumerate() {
                 let Some(lod) = *lod else { continue };
-                for p in &chunk.classes[class] {
+                for p in chunk.grown(class, grown) {
                     if !n.screen && !models.info[usize::from(p.model)].shadow {
                         continue;
                     }
@@ -1097,7 +1275,7 @@ impl Scenery {
             }
             let bin = Bin {
                 model: id,
-                lod: lod_for(usize::from(info.class), d.hypot(distance)),
+                lod: lod_for(usize::from(info.class), d.hypot(distance) * farther),
                 on_screen,
                 extra: true,
             }
@@ -1109,12 +1287,9 @@ impl Scenery {
         for (i, n) in near.iter().enumerate() {
             // At most what its classes in reach hold (buildings may hide
             // some): too many, and this chunk and every one farther go.
-            let most: usize = n
-                .lods
-                .iter()
-                .zip(&chunks[n.chunk as usize].classes)
-                .filter(|(lod, _)| lod.is_some())
-                .map(|(_, slice)| slice.len())
+            let most: usize = (n.lods.iter().enumerate())
+                .filter(|(_, lod)| lod.is_some())
+                .map(|(class, _)| chunks[n.chunk as usize].grown(class, grown).len())
                 .sum();
             if total + most > MAX_SCENERY_INSTANCES {
                 break;
@@ -1134,6 +1309,7 @@ impl Scenery {
                     model: b.model as u16,
                     lod: b.lod,
                     shadow: models.info[b.model].shadow,
+                    open: models.info[b.model].detail & surface_kind::WICKER != 0,
                     on_screen: b.on_screen,
                     moves: b.extra,
                     first: at,
@@ -1157,16 +1333,21 @@ impl Scenery {
                     | u32::from(n.fall) << 16,
             };
         }
+        let size = *tiles as f32;
         for n in &near[..taken] {
             visit(n, &mut |p, bin, origin| {
                 let slot = cursor[bin] as usize;
                 cursor[bin] += 1;
+                let pos = [
+                    origin[0] + f32::from(p.x) / STEPS,
+                    origin[1] + f32::from(p.y) / STEPS,
+                ];
+                // An image faces another way, so the two are not seen to be
+                // one and the same.
+                let turn = if n.image == [Image::Own; 2] { 0 } else { 97 };
                 instances[slot] = SceneryInstance {
-                    pos: [
-                        origin[0] + f32::from(p.x) / STEPS,
-                        origin[1] + f32::from(p.y) / STEPS,
-                    ],
-                    facing: facings[usize::from(p.angle)],
+                    pos: std::array::from_fn(|i| n.image[i].place(pos[i], size)),
+                    facing: facings[usize::from(p.angle.wrapping_add(turn))],
                     scale: f32::from(p.scale) / 100.0,
                     tint: p.tint,
                     kind: models.info[Bin::of(bin).model].detail,
@@ -1215,8 +1396,13 @@ pub fn lod_for(class: usize, eye: f32) -> u8 {
     LOD_AT[class].iter().filter(|&&at| eye > at).count() as u8
 }
 
+/// A number from 0 to 99 of `p`'s own, from where it stands.
+fn lot(p: &Placed) -> u8 {
+    (crate::puppets::mix(p.x.into(), p.y.into(), 0, 0) * 100.0) as u8
+}
+
 /// Tiles near a site, where open ground keeps its bushes, rocks and lone
-/// trees off.
+/// trees off. (The map has no wood right round one: `Site::glade`.)
 fn keep_clear(t: &Terrain) -> Vec<bool> {
     let n = t.tiles as i32;
     let mut clear = vec![false; (n as usize) * (n as usize)];
@@ -1368,6 +1554,25 @@ impl Placer<'_> {
         }
     }
 
+    /// Colour what was placed since `from` (the classes' lengths then) from
+    /// dry to green in drifts some tiles across, so that a stand of tall
+    /// grass is no one pale patch. Where it stands is the rules' own.
+    fn green_in_drifts(&mut self, from: [usize; 3]) {
+        for (class, from) in self.out.classes.iter_mut().zip(from) {
+            for p in &mut class[from..] {
+                let x = self.origin.0 as f32 + f32::from(p.x) / STEPS;
+                let y = self.origin.1 as f32 + f32::from(p.y) / STEPS;
+                let wave = (x * 0.61 + (y * 0.37).sin() * 1.9).sin()
+                    + (y * 0.53 + (x * 0.29).sin() * 2.3).sin()
+                    + (x * 1.7 - y * 1.3).sin() * 0.5;
+                let green = (0.5 + wave * 0.3).clamp(0.0, 1.0);
+                for (c, most) in p.tint.iter_mut().zip([0.5, 0.22, 0.45_f32]) {
+                    *c = (f32::from(*c) * (1.0 - most * green)) as u8;
+                }
+            }
+        }
+    }
+
     /// Extra rocks on a cliff or steep flank, visual only: a few on a steep
     /// flank, more on a cliff face and most at a cliff's foot. Never on flat
     /// ground, by the shore, or near a site (`clear`), and at most the
@@ -1496,7 +1701,11 @@ impl Placer<'_> {
                     set.grass
                 };
                 let count = 3 + u32::from(rng.chance(0.5));
+                let from = self.out.classes.each_ref().map(Vec::len);
                 self.scatter(t, rng, list, count);
+                if gc_render::Renderer::realistic() {
+                    self.green_in_drifts(from);
+                }
             }
             _ => {
                 let count = rng.count(set.grass_per_tile);
@@ -1616,10 +1825,11 @@ fn build_chunk(
         (lo, hi) = (0.0, 0.0);
     }
     let Out {
-        classes,
+        mut classes,
         height,
         radius,
     } = placer.out;
+    classes[2].sort_by_key(lot);
     // Scenery on cliffs stands on the renderer's relief, up to this much
     // higher than the heights here.
     let cliffs = (oy..(oy + CHUNK).min(n)).any(|y| {
@@ -1950,6 +2160,41 @@ mod tests {
     }
 
     #[test]
+    fn a_lighter_spend_thins_the_grass_and_coarsens_the_rest() {
+        let w = World::new();
+        let mut s = w.build(7, &models());
+        let focus = Vec2::new(20.0, 20.0);
+        let class_of: Vec<_> = (s.models.info.iter())
+            .map(|m| usize::from(m.class))
+            .collect();
+        let mut counts = |plants, figures| {
+            s.set_spend(gc_render::Spend {
+                plants,
+                figures,
+                ..Default::default()
+            });
+            let (_, batches) = s.frame(focus, 10.0, true, &Cull::EVERYTHING);
+            let mut classes = [0; 3];
+            let mut levels = 0;
+            for b in batches {
+                let class = class_of[usize::from(b.model)];
+                classes[class] += b.count;
+                levels += u32::from(b.lod) * u32::from(class < 2) * b.count;
+            }
+            (classes, levels)
+        };
+        let (full, fine) = counts(100, 100);
+        let (thin, _) = counts(40, 100);
+        let (none, coarse) = counts(0, 50);
+        // Trees, rocks and bushes stay: units hide and stop at them.
+        assert_eq!((full[0], full[1]), (thin[0], thin[1]));
+        assert_eq!((full[0], full[1], 0), (none[0], none[1], none[2]));
+        let kept = f64::from(thin[2]) / f64::from(full[2]);
+        assert!((0.3..0.5).contains(&kept), "kept {kept}");
+        assert!(coarse > fine);
+    }
+
+    #[test]
     fn bins_keep_model_level_and_screen_apart() {
         let mut seen = std::collections::HashSet::new();
         for model in 0..3 {
@@ -1995,8 +2240,11 @@ mod tests {
         assert!(n > 100 && nb > 1);
         let (i, b) = (i.to_vec(), b.to_vec());
         check_batches(&s, &i, &b);
-        // The instances are on the map and scaled about 1.
-        assert!(i.iter().all(|x| (0.0..64.0).contains(&x.pos[0])));
+        // The instances are on the map or in the mirror past its edge, and
+        // scaled about 1.
+        assert!(i.iter().all(|x| (-64.0..=128.0).contains(&x.pos[0])));
+        assert!(i.iter().any(|x| (0.0..64.0).contains(&x.pos[0])));
+        assert!(i.iter().any(|x| x.pos[0] < 0.0));
         assert!(i.iter().all(|x| (0.6..1.5).contains(&x.scale)));
         // A trees-only (Commander View) frame is a part of it.
         let (i2, b2) = s.frame(focus, 10.0, false, &Cull::EVERYTHING);
@@ -2127,8 +2375,11 @@ mod tests {
         w.cover = vec![2; w.cover.len()];
         let mut s = w.build(7, &models());
         let focus = Vec2::new(20.0, 20.0);
+        // There, or in the mirror past the map's edge (0 and 64).
         let inside = |i: &SceneryInstance| {
-            (14.0..20.0).contains(&i.pos[0]) && (14.0..20.0).contains(&i.pos[1])
+            i.pos
+                .iter()
+                .all(|v| (14.0..20.0).contains(&v.abs().min(128.0 - v)))
         };
         let before = s.frame(focus, 10.0, true, &Cull::EVERYTHING).0.to_vec();
         assert!(before.iter().any(inside));

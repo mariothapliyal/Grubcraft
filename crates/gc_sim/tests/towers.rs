@@ -2,15 +2,20 @@
 //! looses its shots at the enemy it should, a Tollgate earns from what it
 //! hits, and a Bell Tower tolls when enemies come near.
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::events::Event;
 use gc_sim::nav::CELLS_PER_TILE;
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, Breaker, Role, SILENCES, TOLL, TowerAttack};
 use gc_sim::{
-    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, PlayerCommand,
-    RegimentHandle, Shooter, StructureHandle, TICKS_PER_SECOND, World,
+    BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, RegimentHandle,
+    Shooter, StructureHandle, TICKS_PER_SECOND, World,
 };
+
+use common::conquest::spawn;
+use common::{order, put_up};
 
 const SPEARS: u16 = 0;
 /// A regiment whose blows fall on buildings as a ram's.
@@ -93,47 +98,6 @@ fn conquest() -> World {
         ..ConquestSetup::default()
     }));
     w
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        }
-    ));
-    let s = w.structures().unwrap();
-    s.iter()
-        .find(|v| v.tile == (i32::from(x), i32::from(y)))
-        .unwrap()
-        .handle
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
 }
 
 fn models(w: &World, h: RegimentHandle) -> u16 {
@@ -305,4 +269,21 @@ fn a_bell_tower_tolls_when_an_enemy_comes_near_and_silences_powers_there() {
     // The silence lasts 5 s.
     let left = w.structures().unwrap().silence_left(bell);
     assert_eq!(left, 0);
+}
+
+#[test]
+fn a_tower_reaches_from_its_walls_as_far_as_archers_reach_to_them() {
+    // Archers with a tower's own range at its walls stand 31 tiles from its
+    // middle. A tile further off they are out of its reach.
+    for (off, shot_at) in [(30, true), (32, false)] {
+        let mut w = conquest();
+        put_up(&mut w, 1, TOWER, 40, 40);
+        let r = spawn(&mut w, 0, SPEARS, 41, 42 + off);
+        let full = w.regiments.get(r).unwrap().models;
+        for _ in 0..30 * TICKS_PER_SECOND {
+            w.tick(&[]);
+        }
+        let hurt = w.regiments.get(r).is_none_or(|v| v.models < full);
+        assert_eq!(hurt, shot_at, "{off} tiles off its walls");
+    }
 }

@@ -30,7 +30,7 @@
 //! coefficients are checked against real sim battles in `tests/estimator.rs`.
 
 use gc_sim::combat::{self, Side};
-use gc_sim::morale;
+use gc_sim::{morale, tricks};
 
 use crate::perception::{Class, Perception, Seen};
 
@@ -60,6 +60,17 @@ const FLANK_SHOCK: f32 = morale::FLANK_SHOCK as f32 * MELEE_PACE;
 /// A charge adds its bonus to the first blows, fading over three seconds:
 /// on average worth this many seconds of blows at the full bonus.
 const CHARGE_SECONDS: f32 = 1.5;
+
+/// A flank blow's extra damage to troops who feel it less
+/// (`gc_sim::tricks::UNFEELING`), as a share of the usual extra.
+const UNFEELING_FLANK: f32 = 0.5;
+/// How many of its foes a horror stands near enough to frighten.
+const HORROR_REACH: f32 = 2.0;
+
+/// The extra a `percent` of the usual gives, as a fraction.
+fn more(percent: u64) -> f32 {
+    percent as f32 / 100.0 - 1.0
+}
 
 /// One side of a fight, boiled down.
 #[derive(Clone, Copy, Debug, Default)]
@@ -97,6 +108,44 @@ pub struct Force {
     /// Share of the arrows coming at its front that do no harm (shield
     /// walls), weighted by soldiers.
     pub arrows_turned: f32,
+    /// What its troops do besides (see [`Knacks`]).
+    knacks: Knacks,
+}
+
+/// The troops' abilities that sway a fight (`gc_sim::tricks`), summed up
+/// for a [`Force`]. Those that only show once somebody runs or dies, or
+/// that come now and then, are left out.
+#[derive(Clone, Copy, Debug, Default)]
+struct Knacks {
+    /// Regiments standing.
+    regiments: f32,
+    /// Hit points in armoured regiments, in monsters and in the air.
+    armoured_hp: f32,
+    monster_hp: f32,
+    air_hp: f32,
+    /// Hit points in regiments that feel the flank less.
+    unfeeling_hp: f32,
+    /// More front-rank damage against monsters ([`Force::front_damage`]'s
+    /// measure), and more hit points a second shot at armour and at flyers.
+    scything: f32,
+    audit: f32,
+    glint: f32,
+    /// Morale a second its horrors take, summed over them.
+    dread: f32,
+    /// Regiments that spit acid.
+    acid: f32,
+}
+
+impl Knacks {
+    /// The share of `foe`'s regiments this many reach, one each.
+    fn reach(regiments: f32, foe: &Force) -> f32 {
+        (regiments / foe.knacks.regiments.max(1.0)).min(1.0)
+    }
+
+    /// The share of `f`'s hit points these are.
+    fn share(hp: f32, f: &Force) -> f32 {
+        (hp / f.hp.max(1.0)).min(1.0)
+    }
 }
 
 impl Force {
@@ -115,11 +164,15 @@ impl Force {
             let u = view.unit(r);
             let s = &u.stats;
             let n = f32::from(r.models);
-            let hp = n * f32::from(s.hp_per_model);
-            // A veteran's blows and arrows cut deeper.
-            let veteran = gc_sim::veterancy::rank_damage_percent(r.rank) as f32 / 100.0;
+            // Better armour is as good as more hit points.
+            let clad = f32::from(s.hp_per_model) * 100.0 / r.lore.taken() as f32;
+            let hp = n * clad;
+            // A veteran's blows and arrows cut deeper, and better weapons'.
+            let veteran = gc_sim::veterancy::rank_damage_percent(r.rank) as f32 / 100.0
+                * r.lore.weapons() as f32
+                / 100.0;
             f.hp += hp;
-            f.hp_full += f32::from(r.full) * f32::from(s.hp_per_model);
+            f.hp_full += f32::from(r.full) * clad;
             f.soldiers += n;
             if u.stalwart {
                 f.stalwart_hp += hp;
@@ -131,15 +184,42 @@ impl Force {
             f.defence += s.melee_defence_in(r.formation, true, r.still) as f32 * n;
             f.arrows_turned += (100 - r.formation.arrow_percent(true)) as f32 / 100.0 * n;
             defence_soldiers += n;
+            let k = &mut f.knacks;
+            k.regiments += 1.0;
+            for (of, sum) in [
+                (tricks::ARMOURED, &mut k.armoured_hp),
+                (tricks::MONSTER, &mut k.monster_hp),
+                (tricks::AIR, &mut k.air_hp),
+                (tricks::UNFEELING, &mut k.unfeeling_hp),
+            ] {
+                if s.has(of) {
+                    *sum += hp;
+                }
+            }
+            if s.has(tricks::DREAD_LIGHT) {
+                k.dread += tricks::DREAD_DRAIN as f32 / 10.0;
+            } else if s.has(tricks::TERROR) {
+                k.dread += tricks::TERROR_DRAIN as f32 / 10.0;
+            }
+            if s.has(tricks::ACID) {
+                k.acid += 1.0;
+            }
             f.speed = f.speed.min(view.pace(r));
             f.perimeter += 2.0 * (r.width + r.depth);
             if u.class == Class::Ranged {
                 // Archers fight in melee too, badly, if caught; the model
                 // keeps them shooting from behind the line.
-                f.ranged +=
+                let shot =
                     n * f32::from(s.accuracy) / 100.0 * f32::from(s.missile_damage) * veteran
                         / u.reload_seconds()
                         * VOLLEY_PACE;
+                f.ranged += shot;
+                if s.has(tricks::AUDIT) {
+                    f.knacks.audit += shot * more(tricks::AUDIT_PERCENT);
+                }
+                if s.has(tricks::GLINT) {
+                    f.knacks.glint += shot * more(tricks::GLINT_PERCENT);
+                }
                 f.range = f.range.max(u.range);
             } else {
                 // The front rank (and a spear block's second); the formation
@@ -152,6 +232,10 @@ impl Force {
                 f.melee_regiments += 1.0;
                 f.frontage += r.width;
                 f.front_damage += front * f32::from(s.melee_damage);
+                if s.has(tricks::SCYTHING) {
+                    f.knacks.scything +=
+                        front * f32::from(s.melee_damage) * more(tricks::SCYTHING_PERCENT);
+                }
                 f.front_damage_attack +=
                     front * f32::from(s.melee_damage) * f32::from(s.melee_attack);
                 if r.formation.can_charge() {
@@ -199,6 +283,7 @@ impl Force {
         let melee = gc_sim::terrain::DOWNHILL_MELEE_PERCENT as f32 / 100.0;
         self.front_damage *= melee;
         self.front_damage_attack *= melee;
+        self.knacks.scything *= melee;
         self.charge *= melee;
         self.range *= gc_sim::terrain::DOWNHILL_RANGE_PERCENT as f32 / 100.0;
         self
@@ -209,15 +294,37 @@ impl Force {
         self.ranged > other.ranged * 1.15
     }
 
-    /// Hit points a second this force deals in melee against `defence`,
-    /// at full strength and before flanking.
-    fn melee_against(&self, defence: f32) -> f32 {
+    /// Hit points a second this force deals `foe` in melee, at full
+    /// strength and before flanking.
+    fn melee_against(&self, foe: &Force) -> f32 {
         if self.front_damage <= 0.0 {
             return 0.0;
         }
+        let acid = tricks::ACID_DEFENCE as f32 * Knacks::reach(self.knacks.acid, foe);
+        let scything = self.knacks.scything * Knacks::share(foe.knacks.monster_hp, foe);
         // Using the damage-weighted average attack keeps this one division.
         let attack = self.front_damage_attack / self.front_damage;
-        self.front_damage * hit_chance(attack, defence)
+        (self.front_damage + scything) * hit_chance(attack, foe.defence - acid)
+    }
+
+    /// Hit points a second this force shoots at `foe`, at full strength.
+    fn shots_at(&self, foe: &Force) -> f32 {
+        self.ranged
+            + self.knacks.audit * Knacks::share(foe.knacks.armoured_hp, foe)
+            + self.knacks.glint * Knacks::share(foe.knacks.air_hp, foe)
+    }
+
+    /// How much more a blow on its flank does, as a share of a blow to the
+    /// front.
+    fn flank_damage(&self) -> f32 {
+        let feels = 1.0 - Knacks::share(self.knacks.unfeeling_hp, self);
+        (FLANK_DAMAGE - 1.0) * (feels + (1.0 - feels) * UNFEELING_FLANK)
+    }
+
+    /// Morale a second the horrors in this force take from `foe`.
+    fn dread_over(&self, foe: &Force) -> f32 {
+        let most = tricks::DREAD_DRAIN as f32 / 10.0;
+        (self.knacks.dread * HORROR_REACH / foe.knacks.regiments.max(1.0)).min(most)
     }
 }
 
@@ -239,12 +346,6 @@ pub struct Estimate {
     /// Fraction of each side's soldiers lost by the time the fight is decided.
     pub ours_lost: f32,
     pub theirs_lost: f32,
-}
-
-impl Estimate {
-    pub fn we_win(&self) -> bool {
-        self.margin > 0.0
-    }
 }
 
 /// How the fight starts.
@@ -315,10 +416,10 @@ pub fn estimate(ours: &Force, theirs: &Force, approach: Approach) -> Estimate {
         }
     };
     let (room_a, room_b) = (room(ours, theirs), room(theirs, ours));
-    let melee_a =
-        ours.melee_against(theirs.defence) * (1.0 + (FLANK_DAMAGE - 1.0) * flank_a) * room_a;
-    let melee_b =
-        theirs.melee_against(ours.defence) * (1.0 + (FLANK_DAMAGE - 1.0) * flank_b) * room_b;
+    let melee_a = ours.melee_against(theirs) * (1.0 + theirs.flank_damage() * flank_a) * room_a;
+    let melee_b = theirs.melee_against(ours) * (1.0 + ours.flank_damage() * flank_b) * room_b;
+    let (shots_a, shots_b) = (ours.shots_at(theirs), theirs.shots_at(ours));
+    let (dread_a, dread_b) = (theirs.dread_over(ours), ours.dread_over(theirs));
     let charge_hit = |a: &Force, b: &Force| {
         if a.front_damage <= 0.0 {
             return 0.0;
@@ -357,10 +458,10 @@ pub fn estimate(ours: &Force, theirs: &Force, approach: Approach) -> Estimate {
         let mut to_b = 0.0;
         let mut to_a = 0.0;
         if gap_now <= ours.range {
-            to_b += ours.ranged * va * STEP * (1.0 - theirs.arrows_turned);
+            to_b += shots_a * va * STEP * (1.0 - theirs.arrows_turned);
         }
         if gap_now <= theirs.range {
-            to_a += theirs.ranged * vb * STEP * (1.0 - ours.arrows_turned);
+            to_a += shots_b * vb * STEP * (1.0 - ours.arrows_turned);
         }
         if contact {
             to_b += melee_a * va * STEP;
@@ -371,11 +472,11 @@ pub fn estimate(ours: &Force, theirs: &Force, approach: Approach) -> Estimate {
                 charged = true;
             }
         }
-        let drain = |me: &Fighting, them: &Fighting, flanked: f32, mine: &Force| {
+        let drain = |me: &Fighting, them: &Fighting, flanked: f32, dread: f32, mine: &Force| {
             if !contact {
                 return 0.0;
             }
-            let mut d = FLANK_SHOCK * flanked.min(1.0);
+            let mut d = FLANK_SHOCK * flanked.min(1.0) + dread;
             // Soldiers standing on each side, from hit points left.
             let ratio = them.hp / me.hp.max(1.0);
             if ratio >= 3.0 {
@@ -389,8 +490,8 @@ pub fn estimate(ours: &Force, theirs: &Force, approach: Approach) -> Estimate {
             d * STEP
         };
         let (drain_a, drain_b) = (
-            drain(&a, &b, flank_b * 2.0, ours),
-            drain(&b, &a, flank_a * 2.0, theirs),
+            drain(&a, &b, flank_b * 2.0, dread_a, ours),
+            drain(&b, &a, flank_a * 2.0, dread_b, theirs),
         );
         hurt(&mut a, ours, to_a, drain_a, t);
         hurt(&mut b, theirs, to_b, drain_b, t);
@@ -489,6 +590,76 @@ mod tests {
         assert!(alone.margin < 1.0, "{alone:?}");
         assert!(even.abs() < 0.2, "{even}");
         assert!(towered < even - 0.1, "{towered} against {even}");
+    }
+
+    /// `spears()` with `knacks` against `foe`, and without.
+    fn with_and_without(knacks: Knacks, foe: Force) -> (f32, f32) {
+        let me = Force {
+            ranged: 2.0,
+            range: 20.0,
+            knacks,
+            ..spears()
+        };
+        let plain = Force {
+            knacks: Knacks {
+                regiments: 1.0,
+                ..Knacks::default()
+            },
+            ..me
+        };
+        let margin = |f: &Force| estimate(f, &foe, Approach::CONTACT).margin;
+        (margin(&me), margin(&plain))
+    }
+
+    #[test]
+    fn what_troops_do_besides_counts_where_it_works() {
+        let one = Knacks {
+            regiments: 1.0,
+            ..Knacks::default()
+        };
+        let foe = |knacks| Force {
+            hp: 320.0,
+            hp_full: 320.0,
+            // Steady enough that its losses alone don't use its nerve up
+            // before it may run (see `BREAK_SHARE`).
+            morale: 100.0,
+            knacks,
+            ..spears()
+        };
+        // Acid and dread work on anybody.
+        for knacks in [Knacks { acid: 1.0, ..one }, Knacks { dread: 1.0, ..one }] {
+            let (with, without) = with_and_without(knacks, foe(one));
+            assert!(with > without + 0.02, "{knacks:?}: {with} {without}");
+        }
+        // The rest only on what they are for.
+        let monster = Knacks {
+            monster_hp: 320.0,
+            ..one
+        };
+        let armoured = Knacks {
+            armoured_hp: 320.0,
+            ..one
+        };
+        let air = Knacks {
+            air_hp: 320.0,
+            ..one
+        };
+        for (knacks, on) in [
+            (
+                Knacks {
+                    scything: 5.0,
+                    ..one
+                },
+                monster,
+            ),
+            (Knacks { audit: 1.0, ..one }, armoured),
+            (Knacks { glint: 1.0, ..one }, air),
+        ] {
+            let (with, without) = with_and_without(knacks, foe(on));
+            assert!(with > without, "{knacks:?}: {with} {without}");
+            let (with, without) = with_and_without(knacks, foe(one));
+            assert_eq!(with, without, "{knacks:?} on anybody else");
+        }
     }
 
     #[test]

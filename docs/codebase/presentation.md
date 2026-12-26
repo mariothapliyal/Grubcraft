@@ -14,7 +14,7 @@ different match. So presentation may use floats, frame time and its own random n
 here needs no `SIM_VERSION` bump and no golden replay re-bless.
 
 The reverse also holds: if a picture needs a fact, read it through a view (`RegimentView`,
-`StructureView`, `World::events`, `World::volleys`, `World::sight`). Do not reach into sim state.
+`StructureView`, `World::events`, `World::volleys`, `World::looks`). Do not reach into sim state.
 
 ## Clocks
 
@@ -56,7 +56,8 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
 ## Modules
 
 ### Soldiers
-- `puppets.rs`: `Puppets` owns every man on screen. Arrays of `regiment capacity x SLOTS` (32), one
+- `puppets.rs`: `Puppets` owns every man on screen (`puppets/`: `men.rs` one man and his place, `kills.rs`
+  kill moves and duels, `fallen.rs`, `dry.rs` keeping out of deep water). Arrays of `regiment capacity x SLOTS` (32), one
   row per regiment slot: position, velocity, facing, partner, act, killing blow, height above ground,
   glance. `Block` is what the frame tells it about a regiment; `Soldier` is what it tells the frame.
   - `pair`: men of the fighting ranks pick the nearest foe across the line and keep him while he is in
@@ -71,7 +72,7 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
     a partner), gives the killer a matched kill if the two models have one, and lays a `Fallen`.
   - `corpses`: the ring of the fallen, whole battle, `MAX_CORPSES` in `main.rs`.
   - `Challenge` duels, generals leading, speeches and thrown bodies also live here.
-- `models.rs`: loads the joined model pack. `Clips` answers "which frame rows does this man show":
+- `models.rs`: loads the models' tables from the art files and hands the renderer their families (`Loaded`, `Shelf`; docs/52, "How it works"). `Clips` answers "which frame rows does this man show":
   `pose` (idle, walk, run, shoot, cheer), `fight` (guard, swing, parry, block, stagger, down, kills),
   `death`. `look` is the small per man difference in tone, speed and size. `KillPair` holds the matched
   kills that fit two models' sizes.
@@ -95,6 +96,8 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
   damage, tops, wall kits), `push` (boxes), health bars, ghosts, auras, ladders, gate leaves, crews.
   `WallSides` says which side of a drawn wall is outside. `shown_to` is the one test of whether a side
   is shown a building (it remembers buildings seen before).
+- `known.rs`: `Known`, the buildings as the viewer knows them: those in sight as they are, the rest as
+  last seen, even once gone. Draw, pick and mark buildings from it, not from `world.structures()`.
 - `wall_kit.rs`, `bridge_kit.rs`, `dam_kit.rs`, `ramp_kit.rs`, `siege_kit.rs`: kits of separate pieces.
   Pieces are chosen from the tile alone, so every screen and frame agrees. Each kit file states its
   model space (one unit a tile, which axis is outside).
@@ -115,8 +118,10 @@ The reverse also holds: if a picture needs a fact, read it through a view (`Regi
   `gc_render::Effects` recipes. It only collects; the frame hands the list on.
 - `field.rs`: volleys in flight (`Flight`) and arrows that stay (`Arrows`, a ring).
 - `aftermath.rs`: torn standards, trophies carried by the victor, crows, grime.
-- `fog.rs`: turns `World::sight` circles into the ground's veil. `FogView::sees_tile` is the test for
-  "may the viewer see this now". It loops over every sight circle, so call it on short lists.
+- `last_seen.rs`: the marks where enemies went out of sight: rings, faded plates, minimap rings.
+- `standard_ui.rs`: the standards that count (gc_sim::standards): planted, carried, ringed, on the minimap, in tooltips, cards and news.
+- `fog.rs`: turns `World::looks` into the ground's veil, hills and woods in the way. `FogView::sees_tile` is the test for
+  "may the viewer see this now". It reads the painted tiles, so it is cheap.
 
 ### Ambient life (`ambient/`)
 Doc 34 is the design. Each module keeps its own state, has an `advance`, a `hush` (forget, when nobody
@@ -146,7 +151,7 @@ scare anything, so wildlife cannot give an ambush away.
 - `gc_audio`: `bank.rs` (`SoundId`, embedded ADPCM bank; numbers are stored, only add at the end),
   `queue.rs` (lock free command queue), `mixer.rs` (32 effect voices, at most 8 of one sound, delayed ones
   waiting outside the voices, a 5 ms fade for a stolen voice, beds read at two places for width, music and beds
-  ducked 4 dB under crashes, collapses, horns and voices, soft clip), `reverb.rs` (one small shared reverb, fed
+  ducked 4 dB under crashes, collapses, horns and voices, soft clip, a long din settles), `reverb.rs` (one small shared reverb, fed
   by how far off a sound is), `scape.rs` (the battle's levels), `engine.rs` (`cpal` output, reopened if the
   device goes away).
   `cargo run --release -p gc_audio --example battle_wav -- assets/audio/sounds.gcsnd DIR` renders a growing
@@ -229,7 +234,7 @@ scare anything, so wildlife cannot give an ambush away.
 
 ## Tests that guard this area
 
-- `puppets.rs`: slots match the simulation's, pairing, blows land at the sim's odds, kills line up,
+- `puppets/tests.rs`: slots match the simulation's, pairing, blows land at the sim's odds, kills line up,
   throws, champions, generals, casualties.
 - `models.rs`, `moves.rs`: every model has the clips the game asks for, kill pairs line up, the picker
   still picks what it used to.

@@ -2,15 +2,20 @@
 //! workers lay and build buildings, buildings train regiments, and the main
 //! building's upgrades raise its owner's tier.
 
+mod common;
+
 use gc_fixed::FxVec2;
 use gc_sim::Refusal;
 use gc_sim::nav::CELLS_PER_TILE;
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, DROP_OFF_GRUB, DROP_OFF_MARROW, Role, StructureView};
 use gc_sim::{
     Bank, BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup,
-    PlayerCommand, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    StructureHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::conquest::{count, lay, spawn};
+use common::{at, order, put_up, run, until};
 
 const WORKER: u16 = 0;
 const SPEARS: u16 = 1;
@@ -124,12 +129,17 @@ fn buildings() -> [BuildingStats; 5] {
 /// An open map 64 tiles across, in Conquest at `build_percent` tempo.
 /// Player 0 starts with 2000 Grub and 500 Marrow, player 1 with 100 Grub.
 fn conquest(build_percent: u32) -> World {
+    conquest_with(&units(), build_percent)
+}
+
+/// The same with `units` to field.
+fn conquest_with(units: &[UnitStats], build_percent: u32) -> World {
     let side = 64 * CELLS_PER_TILE as usize;
     let nav = vec![1u8; side * side];
     let mut w = World::new(&MatchSetup {
         seed: 6,
         capacities: Capacities { regiments: 64 },
-        units: &units(),
+        units,
         map_tiles: 64,
         nav: &nav,
         teams: &[],
@@ -152,96 +162,12 @@ fn conquest(build_percent: u32) -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn at(w: &World, x: i32, y: i32) -> Option<StructureHandle> {
-    w.structures()?
-        .iter()
-        .find(|v| v.tile == (x, y))
-        .map(|v| v.handle)
-}
-
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        }
-    ));
-    at(w, i32::from(x), i32::from(y)).unwrap()
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-/// Worker `r` lays a building of type `building` at `(x, y)`.
-fn lay(w: &mut World, r: RegimentHandle, building: u16, x: i16, y: i16) -> Option<StructureHandle> {
-    order(
-        w,
-        0,
-        Command::Build {
-            regiment: r,
-            building,
-            tile: (x, y),
-            turn: 0,
-        },
-    )
-    .then(|| at(w, i32::from(x), i32::from(y)).unwrap())
-}
-
 fn view(w: &World, h: StructureHandle) -> StructureView {
     w.structures().unwrap().get(h).unwrap()
 }
 
 fn bank(w: &World) -> Bank {
     w.bank(0).unwrap()
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
-}
-
-/// Ticks until `done`, up to `most`.
-fn until(w: &mut World, most: u32, done: impl Fn(&World) -> bool) -> u32 {
-    for t in 1..=most {
-        w.tick(&[]);
-        if done(w) {
-            return t;
-        }
-    }
-    panic!("not done in {most} ticks");
-}
-
-/// Player 0's regiments of type `unit`.
-fn count(w: &World, unit: u16) -> usize {
-    w.regiments
-        .iter()
-        .filter(|r| r.owner == 0 && r.unit == unit)
-        .count()
 }
 
 /// Ticks for `n` workers to build a hall at (20, 20), the first laying it
@@ -316,6 +242,79 @@ fn tempo_scales_build_times() {
         (750..=830).contains(&swift),
         "one builder at Swift: {swift}"
     );
+}
+
+/// Player 1's repossessors tear `structure` down to `hp` hit points and go;
+/// what they have taken in all.
+fn tear(w: &mut World, structure: StructureHandle, hp: u32) -> u32 {
+    let regiment = spawn(w, 1, SPEARS, 22, 30);
+    let attack = Command::AttackStructure {
+        regiment,
+        structure,
+    };
+    assert!(order(w, 1, attack));
+    until(w, 900 * SECOND, |w| view(w, structure).hp <= hp);
+    assert!(order(w, 1, Command::RemoveRegiment { regiment }));
+    w.bank(1).unwrap().grub - 100
+}
+
+/// [`conquest`] with spearmen who are paid for what they tear down.
+fn repossessors() -> World {
+    let mut units = units();
+    units[usize::from(SPEARS)].tricks = gc_sim::tricks::REPOSSESS;
+    conquest_with(&units, 100)
+}
+
+#[test]
+fn what_is_mended_pays_a_repossessor_no_second_time() {
+    let mut w = repossessors();
+    let hall = put_up(&mut w, 0, HALL, 20, 20);
+    // Half the hall's 400 Grub for all of its 3000 hit points.
+    let once = tear(&mut w, hall, 2700);
+    assert!((19..=22).contains(&once), "{once}");
+    let worker = spawn(&mut w, 0, WORKER, 30, 22);
+    let mend = Command::Construct {
+        regiment: worker,
+        structure: hall,
+    };
+    assert!(order(&mut w, 0, mend));
+    until(&mut w, 60 * SECOND, |w| view(w, hall).hp >= 2900);
+    let sent_off = Command::RemoveRegiment { regiment: worker };
+    assert!(order(&mut w, 0, sent_off));
+    assert_eq!(tear(&mut w, hall, 2750), once, "paid for already");
+    let twice = tear(&mut w, hall, 2400);
+    assert!((39..=42).contains(&twice), "{twice}");
+}
+
+#[test]
+fn what_is_built_on_pays_a_repossessor_all_the_same() {
+    // A foundation knocked down, then finished.
+    let mut w = repossessors();
+    let worker = spawn(&mut w, 0, WORKER, 30, 22);
+    let hall = lay(&mut w, worker, HALL, 20, 20).unwrap();
+    let sent_off = Command::RemoveRegiment { regiment: worker };
+    assert!(order(&mut w, 0, sent_off));
+    let before = tear(&mut w, hall, 100);
+    let worker = spawn(&mut w, 0, WORKER, 30, 22);
+    let build = Command::Construct {
+        regiment: worker,
+        structure: hall,
+    };
+    assert!(order(&mut w, 0, build));
+    until(&mut w, 300 * SECOND, |w| view(w, hall).finished());
+    let hp = view(&w, hall).hp;
+    let paid = tear(&mut w, hall, hp - 1500) - before;
+    assert!((99..=104).contains(&paid), "{paid}");
+
+    // A hall that became a keep: half its 300 Grub for its 4000.
+    let mut w = repossessors();
+    let hall = put_up(&mut w, 0, HALL, 20, 20);
+    let before = tear(&mut w, hall, 2700);
+    let upgrade = Command::Upgrade { structure: hall };
+    assert!(order(&mut w, 0, upgrade));
+    until(&mut w, 300 * SECOND, |w| view(w, hall).hp >= 3600);
+    let paid = tear(&mut w, hall, 2700) - before;
+    assert!((36..=39).contains(&paid), "{paid}");
 }
 
 #[test]

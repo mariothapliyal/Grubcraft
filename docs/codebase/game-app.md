@@ -39,6 +39,8 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 | `load_tips.rs` | The tips the loading screen shows, picked by mode and by the date. |
 | `past.rs` | `Past` (what the frame gathers while a recording is played on), `Winding`, `Running::wind_replay` and `winding`, and `jump_to`. |
 | `unfinished.rs` | "Continue": `Shelf` (the search for the newest match that can be gone on with), `Found`, `Desk`, `packed` and `read` (the recording's `resume` bytes), `continue_match`. |
+| `art_ahead.rs` | Which models' art to have read before a frame first draws them (`Ahead`), and `hold_art_of_match`. |
+| `frame_clock.rs` | The processor's side of `--gpu-times`: where a frame's time goes, and the longest frames. |
 | `startup.rs` | `App` and `App::start`, `MemoryTimeline`, and the memory readings taken on the way. |
 | `input.rs` | `window_event` and `about_to_wait` (the `ApplicationHandler` for `App`), `mouse_button`, `menu_key`, `run_menu`, `guide_event`, `viewer_event`. |
 | `main.rs` | `Running` and `Running::frame`, `choose_resolution`, `Sandbox`, `Input`, `Stats`, `main()`, and the constants and drawing helpers the files share. |
@@ -50,11 +52,13 @@ Each file starts with a `//!` line saying what it holds. Functions are named whe
 - `Running::frame` (`main.rs`) is the frame. `Running::step` (`turns.rs`) plays one simulation tick with everything that watches a tick. `Running::start_match` (`making.rs`) begins a match, a replay or a restaged battle; `Running::install` (`match_setup.rs`) puts the made one on screen.
 - `about_to_wait` (`input.rs`) decides pacing: poll and redraw, or wait until the next capped frame, or sleep while the window is hidden.
 
-The frame, the window and the network run on the main thread. Four things run beside it:
+The frame and the window run on the main thread. Five things run beside it:
 
 - **The match thread** (`gc_match::twin`, `match_thread.rs`). The match has two identical worlds a tick apart. The frame reads the front one; the thread plays the next tick on the other and does the computer players' thinking, and the two change places when the frame takes the tick. `GC_MATCH_THREAD=0` or a single core keeps everything in the frame.
 - **The making thread** (`making.rs`). Every match, replay and restaged battle started from the menu is made here (the map, the world, the pictures of the land, the computer players' terrain, and a saved match played on to where it stopped), while the loading screen is up.
+- **The war scroll's painter** (`war_scroll.rs`). Lives while the scroll hangs; owns the sheet.
 - **The rebuild thread** (`gc_match::rebuild`, `past.rs`). A replay on screen wound on to a later tick.
+- **The network thread** (`gc_net::Shared`). During an online match it answers packets and lets the host's turns come due, whatever the frame is doing. The frame still takes the turns and hands over orders.
 - **The saver thread** (`gc_replay::saver`). Writes each recording; the frame only says what is new.
 
 Smaller ones: map previews, the replay list, the search for a match to continue (`unfinished.rs`), the updater, audio, texture and world-map jobs, and the AI's battle rehearsals (`gc_ai` rehearsal on `gc_platform::thread::workers_leaving(2)`).
@@ -128,6 +132,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 **Match setup**
 - `conquest.rs`: lobby Conquest maps, camps, sites and hamlets for a match, and tests of them.
 - `siege_plan.rs`: who attacks and defends in a lobby Siege and what each starts with.
+- `council_ui.rs`: the war council's buttons, aiming, rings, stones and arrows in flight, and news.
 - `fortress.rs`: lays out the fortress for a Siege.
 - `titan_plan.rs`, `creeps.rs`: what a map gives the Titan Events and the creep camps.
 - `roster.rs`, `data.rs`: the factions' troops, and the baked data pack.
@@ -207,7 +212,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 - `LAST_MAP` (`map_keys.rs`) keeps the last map made, so a second start on the same map is quick. The first start is the slow one.
 - The host's frame loop closes everyone's turns. A long frame on the host holds every player.
 - Tab and the other sandbox and developer keys work only where `sandbox_tools_on` says: the sandbox, the drill and replays. A new tool key goes in `sandbox_tool` and in the Marshal's Scroll (`HELP_GROUPS`).
-- `World` can be cloned: a match's second world and a rebuild's start are copies. The frame must not change the world while a tick is asked for of the thread: `come_back` first (it takes that tick, then stops the thread). `fork_region` copies the soldiers of one area for a rehearsal and drops the economy, camps and heroes.
+- `World` can be cloned: a match's second world and a rebuild's start are copies. The frame must not change the world while a tick is asked for of the thread: `come_back` first (it takes that tick, then stops the thread). A rehearsal fights in a scratch world (`World::scratch`), which has no economy, camps or heroes.
 - `after_tick` is where sounds, news and marks are decided, and it runs for every tick the frame takes. A jump plays its ticks on a rebuild thread, so none of them is heard or noted.
 
 ## Tests and what they guard

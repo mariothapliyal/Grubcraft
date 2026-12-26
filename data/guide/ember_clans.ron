@@ -13,7 +13,7 @@
         (
             name: "Clan Hall",
             blurb: "Your starting base: trains Hands and takes Grub and Marrow. Upgrade it to the Castle Keep for the mid game.",
-            summary: "Your starting base: Hands drop Grub and Marrow here, and it trains new Hands. It is Fortified, so rams hit it for triple damage. Upgrade it to the Castle Keep once income allows; that opens samurai, cavalry, rocket carts and a second hero. Workers clear woods and scrub (S) to make room; cleared ground is open. Damaged regiments refill near it.",
+            summary: "Your starting base: Hands drop Grub and Marrow here, and it trains new Hands. It is Fortified, so rams hit it for triple damage. Upgrade it to the Castle Keep once income allows; that opens samurai, cavalry, rocket carts and a second hero. Workers clear woods and scrub ({Slot6}) to make room; cleared ground is open. Damaged regiments refill near it.",
             notes: [
                 ("Castle Keep", "The gate to the mid game: samurai, cavalry, rocket carts, War Kites and a second hero. It costs Marrow, so claim a Marrow vein first."),
             ],
@@ -118,7 +118,7 @@
         (
             name: "Kite Loft",
             blurb: "Builds War Kites, the Clans' fast scouts. Tier 2, needs Marrow. They walk for now; flight is planned.",
-            summary: "Builds War Kites, fast and fragile scouts. Tier 2 and needs Marrow. They walk for now; flight is planned. Build one to find the enemy and to hunt workers and artillery that stand alone.",
+            summary: "Builds War Kites, fast and fragile scouts that see far in the fog. Tier 2 and needs Marrow. They walk for now; flight is planned. Build one to find the enemy and to hunt workers and artillery that stand alone.",
             notes: [],
             tips: [
                 (icon: Bow, text: "Scout with War Kites: they are fast, so get them out again before anything reaches them."),
@@ -139,14 +139,12 @@
         ),
         (
             name: "Forge",
-            blurb: "Nothing to research here yet, so it cannot be built. Weapon and armour upgrades are planned.",
-            summary: "Meant to research weapon and armour upgrades. None are designed or built yet, so your Hands cannot raise one: the build menu shows it greyed. Some Siege towns already stand one.",
-            notes: [
-                ("Research", "Weapon and armour upgrades are planned for the Forge. No research, costs or times are designed or built yet, so nothing can be bought here today."),
-            ],
+            blurb: "Studies steel, plate and nerve for every regiment, and at tier 3 one of two great works.",
+            summary: "Studies Folded Steel, Lacquered Plate and Way of the Vigil, three levels each, and at tier 3 either Thunder of Hooves or Endless Quivers. One study at a time. A finished study reaches every regiment you have or raise. Call it off for three quarters back; if the Forge falls, the study is lost.",
+            notes: [],
             tips: [
-                (icon: Book, text: "The build menu greys it until research is built."),
-                (icon: Grub, text: "Spend early Grub on Hands and the Dojo instead."),
+                (icon: Book, text: "Study once you have about six regiments; before that another regiment is worth more."),
+                (icon: Spear, text: "Pick one great work: taking one shuts the other out for the match."),
             ],
         ),
         (
@@ -154,7 +152,7 @@
             blurb: "Two archers that shoot ground and air. A cheap guard for seeps and approaches against lone raiders and scouts.",
             summary: "Two archers that shoot ground and air: siege engines first, then whoever attacks your buildings, then the nearest. Right-click an enemy with it selected to pick its target. A cheap deterrent for seeps and approaches: it will not stop an army, but it punishes lone raiders and scouts. It is Fortified, so rams still beat it.",
             notes: [
-                ("Fire-Arrow Watchtower", "Level 2 at tier 2, upgraded in place with V: 1.5 times the hit points, more damage a shot, 4 tiles more range and fire arrows that set woods and scrub alight."),
+                ("Fire-Arrow Watchtower", "Level 2 at tier 2, upgraded in place with {Slot12}: 1.5 times the hit points, more damage a shot, 4 tiles more range and fire arrows that set woods and scrub alight."),
             ],
             tips: [
                 (icon: Alarm, text: "Place it at seeps and approaches to punish lone raiders and scouts, since it will not stop an army."),
@@ -164,13 +162,13 @@
         ),
         (
             name: "Fire-Arrow Watchtower",
-            blurb: "Level 2 of the Watchtower: more range, damage and hit points, and fire arrows that set woods alight. Press V.",
-            summary: "Level 2 of the Watchtower, upgraded in place. Its two archers hit for 6 a shot (up from 5), reach 36 tiles (up from 32) and have 1500 hit points (up from 1000). Its fire arrows set woods and scrub alight. It costs 75 Grub and 50 Marrow. Press V on a finished Watchtower (tier 2); it takes 30 seconds and keeps firing.",
+            blurb: "Level 2 of the Watchtower: more range, damage and hit points, and fire arrows that set woods alight. Press {Slot12}.",
+            summary: "Level 2 of the Watchtower, upgraded in place. Its two archers hit for 6 a shot (up from 5), reach 36 tiles (up from 32) and have 1500 hit points (up from 1000). Its fire arrows set woods and scrub alight. It costs 75 Grub and 50 Marrow. Press {Slot12} on a finished Watchtower (tier 2); it takes 30 seconds and keeps firing.",
             notes: [],
             tips: [
                 (icon: Alarm, text: "Its fire arrows set woods and scrub alight, so keep it away from woods you want kept whole."),
                 (icon: Marrow, text: "Save 50 Marrow for it, since the upgrade costs 75 Grub and 50 Marrow."),
-                (icon: Hammer, text: "Upgrade it with V; it keeps shooting for the 30 seconds it takes."),
+                (icon: Hammer, text: "Upgrade it with {Slot12}; it keeps shooting for the 30 seconds it takes."),
             ],
         ),
         (
@@ -178,7 +176,7 @@
             blurb: "Bolt tower: a heavy bolt down a file of soldiers, hard on monsters and riders; pick its target.",
             summary: "Bolt tower: one heavy bolt every 5 seconds that runs down a single file of soldiers, twice as hard on monsters, riders and engines. It shoots siege engines first, then big soldiers, then whoever attacks your buildings. Right-click an enemy with it selected to pick its target. A shield wall does not stop the bolt.",
             notes: [
-                ("Great Ballista Yagura", "Level 2 at tier 2, upgraded in place with V: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
+                ("Great Ballista Yagura", "Level 2 at tier 2, upgraded in place with {Slot12}: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
             ],
             tips: [
                 (icon: Alarm, text: "Strong against columns, monsters and cavalry, since each bolt runs down a whole file."),
@@ -188,8 +186,8 @@
         ),
         (
             name: "Great Ballista Yagura",
-            blurb: "Level 2 of the Ballista Yagura: more range, damage and hit points for its heavy bolts. Press V on one at tier 2.",
-            summary: "Level 2 of the Ballista Yagura, upgraded in place. Its bolt hits for 52 (up from 40), reaches 38 tiles (up from 34) and the tower has 1350 hit points (up from 900). It still fires one bolt every 5 seconds down a file of soldiers. It costs 105 Grub and 50 Marrow. Press V on a finished Ballista Yagura (tier 2); it takes 30 seconds and keeps firing.",
+            blurb: "Level 2 of the Ballista Yagura: more range, damage and hit points for its heavy bolts. Press {Slot12} on one at tier 2.",
+            summary: "Level 2 of the Ballista Yagura, upgraded in place. Its bolt hits for 52 (up from 40), reaches 38 tiles (up from 34) and the tower has 1350 hit points (up from 900). It still fires one bolt every 5 seconds down a file of soldiers. It costs 105 Grub and 50 Marrow. Press {Slot12} on a finished Ballista Yagura (tier 2); it takes 30 seconds and keeps firing.",
             notes: [],
             tips: [
                 (icon: Alarm, text: "Still strong against columns, monsters and cavalry, since each bolt runs down a whole file."),
@@ -202,7 +200,7 @@
             blurb: "Blast tower: fire-pots on packed blocks leave burning ground. Blind within 8 tiles, so guard it.",
             summary: "Blast tower: six shots every 6 seconds into the fullest enemy block in range, harder the more packed it is, with half splashing on nearby regiments. Siege engines first. It cannot hit enemies within 8 tiles of it, so guard it with troops. Its fire-pots leave burning ground for 8 seconds and set woods alight.",
             notes: [
-                ("Great Horoku Tower", "Level 2 at tier 2, upgraded in place with V: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
+                ("Great Horoku Tower", "Level 2 at tier 2, upgraded in place with {Slot12}: 1.5 times the hit points, more damage a shot and 4 tiles more range."),
             ],
             tips: [
                 (icon: Spear, text: "Guard it with spears close by, since nothing within 8 tiles of it can be hit."),
@@ -212,13 +210,13 @@
         ),
         (
             name: "Great Horoku Tower",
-            blurb: "Level 2 of the Horoku Tower: more range, damage and hit points for its fire-pots. Press V on one at tier 2.",
-            summary: "Level 2 of the Horoku Tower, upgraded in place. It fires six shots every 6 seconds, 6 damage each (up from 5), reaches 40 tiles (up from 36) and has 1350 hit points (up from 900). Its fire-pots still set woods and scrub alight. It costs 120 Grub and 75 Marrow. Press V on a finished Horoku Tower (tier 2); it takes 30 seconds.",
+            blurb: "Level 2 of the Horoku Tower: more range, damage and hit points for its fire-pots. Press {Slot12} on one at tier 2.",
+            summary: "Level 2 of the Horoku Tower, upgraded in place. It fires six shots every 6 seconds, 6 damage each (up from 5), reaches 40 tiles (up from 36) and has 1350 hit points (up from 900). Its fire-pots still set woods and scrub alight. It costs 120 Grub and 75 Marrow. Press {Slot12} on a finished Horoku Tower (tier 2); it takes 30 seconds.",
             notes: [],
             tips: [
                 (icon: Spear, text: "Guard it with spears close by, since nothing within 8 tiles of it can be hit."),
                 (icon: Marrow, text: "Save 75 Marrow for it, since the upgrade costs 120 Grub and 75 Marrow."),
-                (icon: Hammer, text: "Upgrade it with V; it keeps firing for the 30 seconds the upgrade takes."),
+                (icon: Hammer, text: "Upgrade it with {Slot12}; it keeps firing for the 30 seconds the upgrade takes."),
             ],
         ),
         (
@@ -229,32 +227,32 @@
                 ("Stone Wall", "Twice and a half as tough. Raise the stretch facing the enemy first."),
             ],
             tips: [
-                (icon: Alarm, text: "Close a choke point end to end, since regiments file through a gap just one tile wide."),
-                (icon: Hammer, text: "B plans it as a blueprint: workers pay tile by tile when you press A or right-click the blue tiles."),
-                (icon: Move, text: "Press O to ring your base: it leans on cliffs and marks where a Gate would suit."),
+                (icon: Alarm, text: "Close a choke point end to end: an end drawn near a cliff or deep water snaps to it."),
+                (icon: Hammer, text: "B plans it as a blueprint: workers pay tile by tile when you press {Slot5} or right-click the blue tiles."),
+                (icon: Move, text: "Press O to ring your base: gold spots show where a Gate and towers would suit. T hides them."),
             ],
         ),
         (
             name: "Stone Wall",
-            blurb: "Tier 2 of the Palisade: 2.5 times as tough. Select a Palisade and press U to raise its stretch.",
-            summary: "Level 2 of the Palisade: the logs set on a stone footing and bound in iron, with a walkway behind for your troops, 2.5 times as tough. Select a Palisade and press U: the whole joined stretch is paid now and a worker raises it a tile at a time, and the wall stays up meanwhile.",
+            blurb: "Tier 2 of the Palisade: 2.5 times as tough. Select a Palisade and press {Guide} to raise its stretch.",
+            summary: "Level 2 of the Palisade: the logs set on a stone footing and bound in iron, with a walkway behind for your troops, 2.5 times as tough. Select a Palisade and press {Guide}: the whole joined stretch is paid now and a worker raises it a tile at a time, and the wall stays up meanwhile.",
             notes: [
                 ("Castle Wall", "The toughest wall the Clans build: four times a Palisade. Needs a Castle Keep."),
             ],
             tips: [
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Hammer, text: "Select the wall and press U: the joined stretch is paid now, then raised a tile at a time."),
-                (icon: Alarm, text: "Raise the side facing the enemy first; it stays standing while workers raise it."),
+                (icon: Flag, text: "Right-click it with foot or archers to man it: they drop stones on whoever is at its foot."),
+                (icon: Alarm, text: "It fails in steps: cracked, parapet gone, then a gap foot can use. A worker can patch it."),
+                (icon: Move, text: "{Slot8} with it selected: all on it fall back to the next wall, and the gate shuts after."),
             ],
         ),
         (
             name: "Castle Wall",
-            blurb: "Tier 3 of the Palisade: 4 times as tough, with loopholes for archers. Needs a Castle Keep; press U on a Stone Wall.",
-            summary: "Level 3, the top: a castle wall with loopholes and corner turrets, 4 times as tough as a Palisade. Needs a Castle Keep. Select a Stone Wall and press U to raise its stretch. Its twist: a stone falls every 3 s on each regiment hacking at it, and your archers on it shoot through loopholes, a quarter faster.",
+            blurb: "Tier 3 of the Palisade: 4 times as tough, with loopholes for archers. Needs a Castle Keep; press {Guide} on a Stone Wall.",
+            summary: "Level 3, the top: a castle wall with loopholes and corner turrets, 4 times as tough as a Palisade. Needs a Castle Keep. Select a Stone Wall and press {Guide} to raise its stretch. Its twist: a stone falls every 3 s on each regiment hacking at it, and your archers on it shoot through loopholes, a quarter faster.",
             notes: [],
             tips: [
-                (icon: Flag, text: "Right-click it with foot or archers to man it: they shoot further and take half from arrows."),
-                (icon: Alarm, text: "Right-click an enemy raised wall with foot or archers to climb it; spears stop climbers."),
+                (icon: Flag, text: "Two ranks fit: spears at the parapet, archers behind. Plug a gap with spears and a barricade."),
+                (icon: Alarm, text: "Storm an enemy's raised wall (right-click it); hold by a gate 6 s to winch it open."),
                 (icon: Grub, text: "Each tile costs 20 Grub and 5 Marrow, paid for the whole stretch up front."),
             ],
         ),
@@ -266,20 +264,20 @@
                 ("Yagura Gatehouse", "Half as tough again, with a walkway over the door for archers or foot. It goes up on its own, with no worker, and the door keeps working."),
             ],
             tips: [
-                (icon: Flag, text: "Select it, then Q, W or E: Auto, Locked or Open. Lock it under attack; open it for a sally."),
+                (icon: Flag, text: "Select it, then {Slot1}, {Slot2} or {Slot3}: Auto, Locked or Open. Lock it under attack; open it for a sally."),
                 (icon: Hammer, text: "Place it on your own Palisade and it replaces that stretch: R turns it to run along the wall."),
-                (icon: Hammer, text: "Press V to raise it to a Yagura Gatehouse: archers or foot can man its top."),
+                (icon: Hammer, text: "Press {Slot12} to raise it to a Yagura Gatehouse: archers or foot can man its top."),
             ],
         ),
         (
             name: "Yagura Gatehouse",
-            blurb: "Tier 2 of the Gate: half as tough again, with a walkway for archers. Select a Gate and press V.",
-            summary: "Level 2 of the Gate: a stone gatehouse with a timber yagura on top, half as tough again. Select a Gate and press V: it goes up on its own, with no worker, and the door keeps working. Archers or foot can man the walkway over the door, and it joins a raised wall beside it into one walkway.",
+            blurb: "Tier 2 of the Gate: half as tough again, with a walkway for archers. Select a Gate and press {Slot12}.",
+            summary: "Level 2 of the Gate: a stone gatehouse with a timber yagura on top, half as tough again. Select a Gate and press {Slot12}: it goes up on its own, with no worker, and the door keeps working. Archers or foot can man the walkway over the door, and it joins a raised wall beside it into one walkway.",
             notes: [],
             tips: [
                 (icon: Flag, text: "Alt+right-click it with foot or archers to man it: they shoot further, take half from arrows."),
-                (icon: Alarm, text: "Enemies can climb it on ladders; spears stop climbers. Lock the door under attack."),
-                (icon: Move, text: "A raised wall touching it joins its walkway, so one regiment can hold both."),
+                (icon: Alarm, text: "Enemies 6 s on it or the wall beside it winch it open. Keep men on the wall by every gate."),
+                (icon: Move, text: "Two ranks fit: spears in front, archers behind. A raised wall beside it joins the walkway."),
             ],
         ),
         (
@@ -297,24 +295,24 @@
         ),
         (
             name: "Braced Timber Bridge",
-            blurb: "Tier 2 of the Timber Bridge: twice as tough. Select a bridge and press U to raise the whole joined span.",
-            summary: "Level 2 of the Timber Bridge: cross-bracing and doubled pilings under the deck, twice as tough. Select a bridge and press U: the whole joined bridge is paid now and a Hand raises it a span at a time, and troops keep crossing meanwhile.",
+            blurb: "Tier 2 of the Timber Bridge: twice as tough. Select a bridge and press {Guide} to raise the whole joined span.",
+            summary: "Level 2 of the Timber Bridge: cross-bracing, arches and doubled pilings under the deck, twice as tough. Select a bridge and press {Guide}: the whole joined bridge is paid now and a Hand raises it a span at a time, and troops keep crossing meanwhile.",
             notes: [
                 ("Stone-Footed Bridge", "More than three times as tough, and debris glances off its cutwaters."),
             ],
             tips: [
-                (icon: Hammer, text: "Select the bridge and press U: the joined bridge is paid now, then raised a span at a time."),
+                (icon: Hammer, text: "Select the bridge and press {Guide}: the joined bridge is paid now, then raised a span at a time."),
                 (icon: Move, text: "Troops keep crossing while it is raised; the deck never closes."),
                 (icon: Alarm, text: "Upgrade bridges on rivers an enemy can reach first: they take blows and debris best."),
             ],
         ),
         (
             name: "Stone-Footed Bridge",
-            blurb: "Tier 3 of the Timber Bridge: over three times as tough, and sheds debris. Needs a Castle Keep; press U on a braced one.",
-            summary: "Level 3, the top: stone-footed piers with pointed cutwaters facing upstream, more than three times a plain bridge's toughness, and it sheds debris instead of catching it. Needs a Castle Keep. Select a Braced Timber Bridge and press U.",
+            blurb: "Tier 3 of the Timber Bridge: over three times as tough, and sheds debris. Needs a Castle Keep; press {Guide} on a braced one.",
+            summary: "Level 3, the top: stone-footed piers with pointed cutwaters facing upstream, more than three times a plain bridge's toughness, and it sheds debris instead of catching it. Needs a Castle Keep. Select a Braced Timber Bridge and press {Guide}.",
             notes: [],
             tips: [
-                (icon: Hammer, text: "Select the bridge and press U: the joined bridge is paid now, then raised a span at a time."),
+                (icon: Hammer, text: "Select the bridge and press {Guide}: the joined bridge is paid now, then raised a span at a time."),
                 (icon: Move, text: "Troops keep crossing while it is raised; the deck never closes."),
                 (icon: Alarm, text: "Upgrade bridges on rivers an enemy can reach first: they take blows and debris best."),
             ],
@@ -322,11 +320,11 @@
         (
             name: "Stake Line",
             blurb: "Draw stakes that stop enemy riders and beasts dead; foot troops pass at half pace. Wears down each time.",
-            summary: "A line of sharpened stakes you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead, hurt and disordered. It wears down each time.",
+            summary: "A line of sharpened stakes you draw like a wall, at any angle, for 4 Grub a tile. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts that run onto it are stopped dead for 4 seconds, hurt and disordered, then pick their way on. It wears down each time.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Draw it like a wall, at any angle. It costs little and goes up fast."),
-                (icon: Spear, text: "Spearmen and archers can plant a free line with Plant stakes (C): stand 10 s."),
+                (icon: Spear, text: "Spearmen and archers can plant a free line with Plant stakes ({Slot11}): stand 10 s."),
                 (icon: Alarm, text: "Ranks that charge into it are stopped dead; keep your own charges off it."),
             ],
         ),
@@ -355,12 +353,12 @@
         (
             name: "Stone Weir",
             blurb: "Straight across a river with a ford: holds a reservoir. O opens the spillway to flood downstream.",
-            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub and 1 Marrow a tile. Finished bank to bank, it holds a reservoir that drowns the fords and low ground above it. Select it and press O to open the spillway: a flood comes down the river below. If a tile over the river falls, the whole reservoir comes down.",
+            summary: "Draw it straight across a river, 3 or 4 tiles deep ([ and ]), 10 Grub and 1 Marrow a tile. It drowns the fords above it, and the river below runs low. {ArmyShape} opens the spillway to flood downstream. If a tile over the river falls it bursts; a worker sent to a standing tile mends it.",
             notes: [],
             tips: [
                 (icon: Hammer, text: "Needs a river with a ford. Two dams each, six on the map."),
                 (icon: Alarm, text: "Check the blue tint first: your own buildings in it would drown."),
-                (icon: Move, text: "Press O on it to send a flood downstream. Mend a weak tile before it bursts."),
+                (icon: Move, text: "Press {ArmyShape} on it to send a flood downstream. Mend a weak tile before it bursts."),
             ],
         ),
         (
@@ -374,12 +372,34 @@
                 (icon: Move, text: "A column three abreast or the biggest monster climbs it at once."),
             ],
         ),
+        (
+            name: "Earth Bank",
+            blurb: "A low bank that holds a flood off the land behind it. Everyone walks over it.",
+            summary: "You draw it like a wall, a tile at a time, and Hands raise it. Anyone walks over it. From high ground to high ground, it holds a flood up to half a tile deep off the land behind it. A stone wall or gate holds a full tile; palisades, fences, ridges and light curtains hold none.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Run it from high ground to high ground: a gap lets the flood round behind."),
+                (icon: Alarm, text: "A flood over half a tile deep tops it. A stone wall holds a full tile."),
+                (icon: Move, text: "It stops no soldier, so it needs a wall or an army behind it in a fight."),
+            ],
+        ),
+        (
+            name: "Moat",
+            blurb: "A moat that fills from a river or lake. Full, nobody crosses it, nor any ladder or ram.",
+            summary: "Drawn like a wall and dug by Hands. It fills from a river or lake beside it, or a full channel tile. Nobody crosses a full one, so no ladder, ram or siege tower reaches the wall behind. Attackers fill in a tile by striking it, drain it with a dam upstream, or walk over when the rivers freeze.",
+            notes: [],
+            tips: [
+                (icon: Hammer, text: "Draw two lines, two tiles wide, and start at the water so nothing slips through."),
+                (icon: Move, text: "In front of your own gate it leaves a causeway, so your army can come out."),
+                (icon: Alarm, text: "A dam upstream or a hard frost leaves it open. Keep men on the wall."),
+            ],
+        ),
     ],
     units: [
         (
             name: "Hands",
             tagline: "Worker: gathers Grub and Marrow, builds and repairs.",
-            summary: "The Clans' worker. Carries 10 Grub or 5 Marrow a trip and builds every Clan structure. Poor fighters. They clear woods, scrub and thicket (S), and timber pays more Grub than elsewhere. Fell in (Z) drops bank woods into a river instead: no timber, but the logs ride the current into troops wading below.",
+            summary: "The Clans' worker. Carries 10 Grub or 5 Marrow a trip and builds every Clan structure. Poor fighters. They clear woods, scrub and thicket ({Slot6}), and timber pays more Grub than elsewhere. Fell in ({Slot9}) drops bank woods into a river instead: no timber, but the logs ride the current into troops wading below.",
         ),
         (
             name: "Yari Ashigaru",
@@ -394,37 +414,37 @@
         (
             name: "Battering Ram",
             tagline: "Siege: triple damage to Fortified buildings.",
-            summary: "A covered ram that breaks buildings, above all Fortified halls, towers and walls (triple). In a Siege it harms only structures and takes half damage from volleys. Escort it with spears. Build one or two before assaulting a base; cavalry and heavy infantry catch it.",
+            summary: "A ram that breaks buildings, above all Fortified halls, towers and walls (triple). It harms no troops. Arrows barely scratch it, blades do half, and its crew never runs, so stop it with bolt towers, monsters or several regiments at once. Escort yours with spears.",
         ),
         (
             name: "Katana Samurai",
             tagline: "Elite heavy infantry: your shock core.",
-            summary: "Elite swordsmen with strong attack and defence, and steady nerves. They beat light infantry and spears but fear archers and monsters. Tier 2 and Marrow: your shock core once the Keep stands.",
+            summary: "Elite swordsmen with strong attack and defence, and steady nerves. They shout as they meet the enemy, which shakes every enemy close by. They beat light infantry and spears but fear archers and monsters. Tier 2 and Marrow: your shock core once the Keep stands.",
         ),
         (
             name: "Mounted Samurai",
             tagline: "Shock cavalry: a huge charge.",
-            summary: "Heavy shock cavalry with the Clans' biggest charge bonus, and Wedge adds more. Spears and braced lines stop them; hit archers, artillery and flanks instead, from far enough off to reach a gallop, then Fall back (V) and charge again.",
+            summary: "Heavy shock cavalry with the Clans' biggest charge bonus, and Wedge adds more. Spears and braced lines stop them; hit archers, artillery and flanks instead, from far enough off to reach a gallop, then Fall back ({Slot12}) and charge again.",
         ),
         (
             name: "Yabusame Riders",
             tagline: "Horse archers: fast and hard to catch.",
-            summary: "Fast horse archers. Set them to skirmish (Z) and they step back from foes on foot. Good for picking off archers and chasing workers, weak when pinned in melee. Fast enough to run from spears.",
+            summary: "Fast horse archers. Set them to skirmish ({Slot9}) and they step back from foes on foot. Good for picking off archers and chasing workers, weak when pinned in melee. Fast enough to run from spears.",
         ),
         (
             name: "Ember Rocket Cart",
             tagline: "Artillery: long-range fire.",
-            summary: "Long-range artillery that outranges archers. Keep it behind a line of spears: it is helpless once cavalry arrives.",
+            summary: "Long-range artillery that outranges archers. Its rockets burst on whoever stands near where they land, friends too, and it cannot fire at troops closer than 10 tiles. Keep it behind a line of spears: arrows barely scratch it, but cavalry wrecks it.",
         ),
         (
             name: "War Kite",
             tagline: "Scout: fast and fragile.",
-            summary: "A fast, fragile scout. It walks for now; flight is planned. Use it to find the enemy and to catch workers and artillery that stand alone, and run from anything that fights back.",
+            summary: "A fast, fragile scout that sees further in the fog than any other troop. It walks for now; flight is planned. Use it to find the enemy and to catch workers and artillery that stand alone, and run from anything that fights back.",
         ),
         (
             name: "Oni-Bound",
             tagline: "Monster: huge hit points and crushing blows.",
-            summary: "A bound giant with huge hit points and crushing blows. Archers and heroes counter it, so keep it moving into the enemy's line. Tier 3.",
+            summary: "A bound giant with huge hit points and crushing blows. Every enemy near it loses heart. Archers and heroes counter it, so keep it moving into the enemy's line. Tier 3.",
         ),
         (
             name: "Spectral Samurai",
@@ -454,7 +474,7 @@
         (
             name: "Seiro",
             tagline: "Siege tower: docks on a raised wall and puts foot on it.",
-            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Its roof halves damage from volleys.",
+            summary: "A siege tower. Attackers train it at their main building in a Siege. Push it to a raised enemy wall over clear ground (no stakes, rubble, barricades or water in the last 6 tiles): it docks in 5 s, then two foot regiments go over it onto the walkway, four abreast. Arrows barely scratch it, blades do half, and its crew never runs.",
         ),
         (
             name: "Ishibiya",

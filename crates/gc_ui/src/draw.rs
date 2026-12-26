@@ -1,6 +1,8 @@
 //! A flat list of coloured rectangles, glyphs and pictures, in UI pixels,
 //! and the measures of the text they spell.
 
+use crate::keys::fill;
+use crate::skin::{PLAIN, Part};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -125,24 +127,33 @@ impl Rect {
         );
         (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
     }
-
-    /// Split off `w` pixels from the left: `(left, rest)`.
-    pub fn split_left(&self, w: i32) -> (Rect, Rect) {
-        let w = w.clamp(0, self.w);
-        (
-            Rect::new(self.x, self.y, w, self.h),
-            Rect::new(self.x + w, self.y, self.w - w, self.h),
-        )
-    }
 }
 
-/// The face and size of text at integer `scale`: body text at 1, and titles
-/// in the display face above it.
+/// The text scale of a small heading: the display face on a line of
+/// [`HEAD_H`].
+pub const HEAD: i32 = -1;
+const HEAD_PX: u8 = 19;
+pub const HEAD_H: i32 = 20;
+
+/// The text scale of a heading in a narrow place.
+pub const HEADLET: i32 = -3;
+const HEADLET_PX: u8 = 16;
+const HEADLET_H: i32 = 17;
+
+/// The text scale of a caption under something larger.
+pub const SMALL: i32 = -2;
+const SMALL_PX: u8 = 12;
+const SMALL_H: i32 = 13;
+
+/// The face and size of text at `scale`: body text at 1, a caption at
+/// [`SMALL`], a small heading at [`HEAD`], and titles in the display face above 1.
 pub fn face_of(scale: i32) -> (Face, u8) {
-    if scale <= 1 {
-        (Face::Body, BODY_PX)
-    } else {
-        (Face::Title, TITLE_PX.saturating_mul(scale.min(8) as u8))
+    match scale {
+        HEAD => (Face::Title, HEAD_PX),
+        HEADLET => (Face::Title, HEADLET_PX),
+        SMALL => (Face::Body, SMALL_PX),
+        ..=1 => (Face::Body, BODY_PX),
+        _ => (Face::Title, TITLE_PX.saturating_mul(scale.min(8) as u8)),
     }
 }
 
@@ -159,15 +170,22 @@ fn steps_of(text: &str, scale: i32) -> i32 {
 
 /// Width in pixels of `text` at integer text `scale`, rounded up.
 pub fn text_width(text: &str, scale: i32) -> i32 {
+    let text = &fill(text);
     (steps_of(text, scale) + STEPS - 1) / STEPS
 }
 
 pub fn text_height(scale: i32) -> i32 {
-    LINE_H * scale
+    match scale {
+        HEAD => HEAD_H,
+        HEADLET => HEADLET_H,
+        SMALL => SMALL_H,
+        _ => LINE_H * scale,
+    }
 }
 
 /// `text` cut to at most `width` pixels at `scale`, ending in `..` if cut.
 pub fn fit(text: &str, scale: i32, width: i32) -> String {
+    let text = &*fill(text);
     let room = width.max(0).saturating_mul(STEPS);
     if steps_of(text, scale) <= room {
         return text.to_string();
@@ -207,6 +225,7 @@ pub fn tail(text: &str, scale: i32, width: i32) -> &str {
 /// `text` broken into lines of at most `width` pixels at `scale`, at spaces
 /// where it can (a word longer than a line is cut).
 pub fn wrap(text: &str, scale: i32, width: i32) -> Vec<String> {
+    let text = &*fill(text);
     let room = width.max(0).saturating_mul(STEPS);
     let space = steps(' ', scale);
     let mut lines = Vec::new();
@@ -310,7 +329,14 @@ impl DrawList {
     /// A picture quad. One that starts off the left or top edge is left
     /// out: its picture would be stretched into what shows.
     fn image(&mut self, r: Rect, code: u32, color: Color) {
-        if r.w <= 0 || r.h <= 0 || r.x < 0 || r.y < 0 || color[3] == 0 {
+        if r.x >= 0 && r.y >= 0 {
+            self.quad(r, code, color);
+        }
+    }
+
+    /// A quad of any kind, on the screen's side of its top left corner.
+    pub(crate) fn quad(&mut self, r: Rect, code: u32, color: Color) {
+        if r.w <= 0 || r.h <= 0 || color[3] == 0 {
             return;
         }
         self.push(Quad {
@@ -355,6 +381,7 @@ impl DrawList {
 
     /// [`DrawList::text`] with the pen given in eighths of a pixel.
     fn text_from(&mut self, mut pen: i32, y: i32, scale: i32, color: Color, text: &str) {
+        let text = &*fill(text);
         let (face, size) = face_of(scale);
         let height = clamp16(text_height(scale));
         for (ch, steps) in gc_type::set(face, size, text) {
@@ -390,6 +417,19 @@ impl DrawList {
         self.rect(Rect::new(track.x, track.y, w, track.h), color);
     }
 
+    /// Put what was drawn since the list was `from` long under everything
+    /// from place `at` on: how much that was.
+    pub fn tuck(&mut self, from: usize, at: usize) -> usize {
+        let n = self.quads.len() - from;
+        self.quads[at..].rotate_right(n);
+        n
+    }
+
+    /// Text right-aligned to `right`.
+    pub fn text_right(&mut self, right: i32, y: i32, scale: i32, color: Color, text: &str) {
+        self.text(right - text_width(text, scale), y, scale, color, text);
+    }
+
     /// Text centred in `r`.
     pub fn text_centered(&mut self, r: Rect, scale: i32, color: Color, text: &str) {
         let x = r.x + (r.w - text_width(text, scale)) / 2;
@@ -405,65 +445,24 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     [ch(0), ch(1), ch(2), a[3]]
 }
 
-/// Length and gap of a stitch, in pixels.
-const STITCH: i32 = 6;
-const STITCH_GAP: i32 = 3;
-
 impl DrawList {
-    /// A row of embroidery stitches `t` pixels thick just inside `r`: dashes
-    /// in madder, woad, weld and wode wool in turn, as along the Bayeux
-    /// tapestry's borders.
-    pub fn stitched_border(&mut self, r: Rect, t: i32) {
-        use crate::ui::theme;
-        let dyes = [theme::MADDER, theme::WOAD, theme::WELD, theme::WODE];
-        let mut n = 0usize;
-        let mut run = |d: &mut DrawList, x: i32, y: i32, len: i32, horizontal: bool| {
-            let mut at = 0;
-            while at < len {
-                let l = STITCH.min(len - at);
-                let rect = if horizontal {
-                    Rect::new(x + at, y, l, t)
-                } else {
-                    Rect::new(x, y + at, t, l)
-                };
-                d.rect(rect, dyes[n % dyes.len()]);
-                n += 1;
-                at += STITCH + STITCH_GAP;
-            }
-        };
-        run(self, r.x, r.y, r.w, true);
-        run(self, r.x, r.y + t, r.h - 2 * t, false);
-        run(self, r.x, r.bottom() - t, r.w, true);
-        run(self, r.right() - t, r.y + t, r.h - 2 * t, false);
-    }
-
-    /// One horizontal row of stitches `t` thick from `x` across `len`.
-    pub fn stitch_row(&mut self, x: i32, y: i32, len: i32, t: i32) {
-        use crate::ui::theme;
-        let dyes = [theme::MADDER, theme::WOAD, theme::WELD, theme::WODE];
-        let (mut at, mut n) = (0, 0usize);
-        while at < len {
-            let l = STITCH.min(len - at);
-            self.rect(Rect::new(x + at, y, l, t), dyes[n % dyes.len()]);
-            n += 1;
-            at += STITCH + STITCH_GAP;
-        }
-    }
-
-    /// A linen cloth panel: `fill`, a dark ink outline and a stitched strip
-    /// just inside it. Returns the room left for content.
-    pub fn cloth(&mut self, r: Rect, fill: Color) -> Rect {
-        use crate::ui::theme;
-        self.rect(r, fill);
-        self.border(r, 2, theme::INK);
-        self.stitched_border(r.inset(4), 2);
+    /// A light panel: dark leather in a thin bronze frame, with a shadow
+    /// under it. `fill` is the leather's colour. Returns the room left for
+    /// content.
+    pub fn plate(&mut self, r: Rect, fill: Color) -> Rect {
+        self.shade(r, 14, [0, 0, 0, 170]);
+        self.leather(r.inset(2), 6, fill);
+        self.frame(r, Part::Tip, PLAIN);
         r.inset(9)
     }
 
-    /// A flat button or card: `fill` with an ink outline `t` thick.
+    /// A flat button or card: `fill`, lit from above, with a dark outline
+    /// `t` thick and a thread of light inside it.
     pub fn boxed(&mut self, r: Rect, fill: Color, t: i32) {
-        self.rect(r, fill);
-        self.border(r, t, crate::ui::theme::INK);
+        use crate::ui::theme;
+        self.fill(r, 3, 2, theme::EDGE);
+        self.fill(r.inset(t), 2, 2, fill);
+        self.outline(r.inset(t), 2, 2, theme::LIT_EDGE);
     }
 
     /// Text drawn twice, three eighths of a pixel apart, so it reads as
@@ -473,9 +472,10 @@ impl DrawList {
         self.text_from(x.saturating_mul(STEPS) + 3, y, scale, color, text);
     }
 
-    /// A hard drop shadow under `r`, offset down and right by `d`.
+    /// A soft shadow under `r`, falling down by `d`.
     pub fn shadow(&mut self, r: Rect, d: i32) {
-        self.rect(Rect::new(r.x + d, r.y + d, r.w, r.h), [20, 12, 6, 90]);
+        let blur = d * 2 + 2;
+        self.shade(Rect::new(r.x, r.y + d, r.w, r.h), blur, [0, 0, 0, 150]);
     }
 }
 
@@ -561,32 +561,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stitched_border_cycles_the_four_dyes_inside_its_rect() {
-        use crate::ui::theme;
-        let r = Rect::new(10, 10, 100, 40);
+    fn a_plate_returns_the_room_inside_its_frame() {
+        let r = Rect::new(20, 20, 100, 50);
         let mut d = DrawList::default();
-        d.stitched_border(r, 2);
-        assert!(d.quads.len() > 20);
-        let colours: std::collections::HashSet<Color> = d.quads.iter().map(|q| q.color).collect();
-        for dye in [theme::MADDER, theme::WOAD, theme::WELD, theme::WODE] {
-            assert!(colours.contains(&dye));
-        }
-        for q in &d.quads {
-            let q = Rect::new(
-                i32::from(q.pos[0]),
-                i32::from(q.pos[1]),
-                i32::from(q.size[0]),
-                i32::from(q.size[1]),
-            );
-            assert_eq!(q.intersect(r), Some(q));
-        }
-    }
-
-    #[test]
-    fn cloth_returns_the_room_inside_its_stitching() {
-        let r = Rect::new(0, 0, 100, 50);
-        let mut d = DrawList::default();
-        assert_eq!(d.cloth(r, [1; 4]), r.inset(9));
+        assert_eq!(d.plate(r, [1; 4]), r.inset(9));
         assert_eq!(
             mix([0, 0, 0, 255], [100, 200, 50, 0], 0.5),
             [50, 100, 25, 255]

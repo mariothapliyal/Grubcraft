@@ -13,28 +13,42 @@
 use gc_platform::logln;
 
 mod baked;
+mod beyond;
+mod bridge_bend;
 mod budget;
+mod calm;
 mod contact;
+mod covered;
 mod debug_font;
 mod detail;
 mod ecology;
 mod effects;
+mod faction_ground;
+mod families;
 mod grade_lut;
+mod grass;
+mod ground_cut;
 mod ground_ultra;
 mod kept_ground;
 mod lights;
 mod look;
 mod looks;
+mod motion;
 mod overlay;
 mod particle_atlas;
 mod particles;
+mod plant_maps;
+mod plants;
 mod post;
 mod quality;
+mod real;
 mod rock;
 mod scenery;
 mod scenery_ultra;
 mod screen;
+mod scroll;
 mod settle;
+mod shader;
 mod shadow_ultra;
 mod shadows;
 mod soldiers;
@@ -42,13 +56,17 @@ mod soldiers_ultra;
 mod still;
 mod still_plan;
 mod surface;
+mod temporal;
 mod timing;
 mod trample;
 mod ui_pictures;
 mod ui_text;
 mod upload;
 mod variant;
+mod water;
 mod water_data;
+mod water_waves;
+mod weather;
 
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -70,6 +88,7 @@ const CHUNK_QUADS: u32 = 64;
 const TERRAIN_LEVELS: usize = 4;
 // A level takes two bits of the packed instance word (`chunk_instance`).
 const _: () = assert!(TERRAIN_LEVELS <= 4);
+pub use real::set_realistic;
 pub use rock::RELIEF_MAX;
 /// How far from the eye (in tiles, to the nearest point of the chunk's box)
 /// a chunk stays at level 0, 1 and 2; beyond the last it is level 3.
@@ -90,31 +109,41 @@ const CHUNK_INSTANCE_BYTES: u64 = 12;
 /// Fixed capacity of the box instance buffer (soldiers and markers); never reallocated.
 pub const MAX_BOX_INSTANCES: usize = 65_536;
 pub use baked::BakedTerrain;
+pub use beyond::{Image, images};
+pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
+pub use families::{Families, drawable};
+pub use ground_cut::GroundCut;
 pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
 pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
+pub use particles::battle_fx::ReadSheets;
+pub use particles::spells::{Band, Mark, Ribbon, Rim, Sigil};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
 pub use quality::{
     Air, Quality, SHED_FLUTTER_AT, SHED_LIGHTS_AT, SHED_MARKS_AT, SHED_NEAR_AT, SHED_ORDER,
-    SHED_PCSS_AT, SHED_SHAFTS_AT, SHED_STEPS, Tier,
+    SHED_PCSS_AT, SHED_SHAFTS_AT, SHED_STEPS, Spend, Tier,
 };
+pub use screen::Photograph;
+pub use scroll::{SCROLL_SCENES, SCROLL_STRIP, SCROLL_WIDE, ScrollStrip, ScrollView};
 pub use timing::GpuTimes;
 pub use trample::{Resolved as ResolvedMark, Stamp, StampKind};
-pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE};
+pub use ui_pictures::{PICTURE_SIDE, PORTRAIT_SIDE, decode_rgba};
+pub use water::{ChannelWater, WaterTile};
 pub use water_data::flow_vector;
+pub use weather::draws_ground_fog;
 /// Most quads one frame of menu UI may draw.
 pub const MAX_UI_QUADS: usize = 8192;
 pub use budget::Figure;
 use scenery::Part;
 pub use scenery::{MAX_SCENERY_INSTANCES, SceneryBatch, SceneryInstance, surface_kind};
 pub use soldiers::{
-    Budgeted, FEET_AS_POSED, GHOST_HIGHLIGHT, LAYER_ADDITIVE, MAX_JOBS, MAX_SOLDIER_INSTANCES,
-    POSE_LAYERS, PoseLayer, SHADOW_MIN_LOD, SoldierBatch, SoldierInstance, TONE_NEUTRAL,
-    measure_budget, pitch_bytes,
+    BEACON_HIGHLIGHT, Budgeted, FEET_AS_POSED, GHOST_HIGHLIGHT, LAYER_ADDITIVE, MAX_JOBS,
+    MAX_SOLDIER_INSTANCES, POSE_LAYERS, PoseLayer, SHADOW_MIN_LOD, SoldierBatch, SoldierInstance,
+    TONE_ENGINE, TONE_NEUTRAL, measure_budget, pitch_bytes,
 };
 pub use still::{STILL_CACHE_BYTES, STILL_CACHE_BYTES_BATTERY};
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -251,15 +280,6 @@ pub const GROUND_MOSS: u8 = 12;
 /// draws the world at.
 pub const MIN_WORLD_SCALE: f32 = 0.5;
 
-/// The most of the window's height [`Renderer::set_covered`] takes as
-/// covered.
-const MAX_COVERED: f32 = 0.9;
-/// How much less than the covered share the world pass leaves undrawn, as a
-/// share of the window's height: the screen shake moves the picture by up to
-/// 0.7% and zooms it by up to 1.4%, and the tilt-shift blur and the glow
-/// read a few texels past what shows.
-const COVER_MARGIN: f32 = 0.03;
-
 /// How the renderer is set up. The draw switches exist to measure what each
 /// part of the frame costs on real machines.
 #[derive(Clone, Copy, Debug)]
@@ -326,6 +346,9 @@ pub struct RendererOptions {
     /// who starts on High does not wait for both; the other text's are made
     /// when the tier first needs them.
     pub first_tier: Tier,
+    /// How many times the sides of the models', plants' and Ultra ground's
+    /// textures are halved.
+    pub halve_maps: u8,
 }
 
 impl Default for RendererOptions {
@@ -347,6 +370,7 @@ impl Default for RendererOptions {
             ultra_shadows: true,
             filmic: true,
             first_tier: Tier::Standard,
+            halve_maps: 0,
         }
     }
 }
@@ -394,14 +418,15 @@ pub struct RenderStats {
 }
 
 /// What a frame draws, for leaving out the soldiers nobody would see: the
-/// camera's view less what the interface covers, and, with shadows on, what
+/// camera's view less what the interface covers and, with shadows on, what
 /// can cast a shadow into it (a soldier outside the screen can still be
 /// seen by his shadow). Also the camera's whole view, for sounds and effects
 /// that should start under the interface too (`in_view`).
 #[derive(Clone, Copy, Debug)]
 pub struct Cull {
     camera: [Vec4; 6],
-    view: [Vec4; 6],
+    /// What opaque interface hides, each a wedge from the eye.
+    covered: [Option<[Vec4; 5]>; CULL_RECTS],
     sun: Option<SunCull>,
 }
 
@@ -425,6 +450,9 @@ pub(crate) struct Sweep {
     /// How far past a caster's own width its shadow's soft edge reaches.
     pub soft: f32,
 }
+
+/// The most covered rectangles a [`Cull`] knows.
+const CULL_RECTS: usize = 2;
 
 /// Where a figure is seen ([`Cull::shown`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -462,21 +490,21 @@ impl Cull {
     /// Sees everything; for before the first frame.
     pub const EVERYTHING: Cull = Cull {
         camera: [Vec4::new(0.0, 0.0, 0.0, 1.0); 6],
-        view: [Vec4::new(0.0, 0.0, 0.0, 1.0); 6],
+        covered: [None; CULL_RECTS],
         sun: None,
     };
 
-    /// `camera` is what is drawn of `view`; `sun` the sun's map and, to test
+    /// `camera` is the camera's view; `sun` the sun's map and, to test
     /// casters against the view, how far their shadows run.
-    fn new(camera: Mat4, view: Mat4, sun: Option<(Mat4, Option<Sweep>)>) -> Cull {
+    fn new(camera: Mat4, sun: Option<(Mat4, Option<Sweep>)>) -> Cull {
         // A broken matrix (a window with no size yet) draws everything
         // rather than nothing.
-        if !camera.is_finite() || !view.is_finite() || sun.is_some_and(|(m, _)| !m.is_finite()) {
+        if !camera.is_finite() || sun.is_some_and(|(m, _)| !m.is_finite()) {
             return Cull::EVERYTHING;
         }
         Cull {
             camera: unit_planes(frustum_planes(camera)),
-            view: unit_planes(frustum_planes(view)),
+            covered: [None; CULL_RECTS],
             sun: sun.map(|(m, sweep)| SunCull {
                 planes: unit_planes(frustum_planes(m)),
                 sweep,
@@ -502,26 +530,40 @@ impl Cull {
             map_size,
             max_height,
             shadows::SHADOW_RANGE,
+            SHADOW_SIZE,
         );
         let sweep = sweep.then_some(Sweep {
             toward_sun,
             floor: floor - FLOOR_MARGIN,
             soft: texel * SOFT_TEXELS,
         });
-        Cull::new(view_proj, view_proj, Some((sun, sweep)))
+        Cull::new(view_proj, Some((sun, sweep)))
+    }
+
+    /// This cull with `hidden`, in the pixels of a world drawn at `size`,
+    /// covered too.
+    fn beside(mut self, view_proj: Mat4, hidden: &[covered::Pixels], size: (u32, u32)) -> Cull {
+        if view_proj.is_finite() {
+            for (c, &r) in self.covered.iter_mut().zip(hidden) {
+                *c = Some(covered::wedge(view_proj, r, size));
+            }
+        }
+        self
     }
 
     /// Whether a sphere of `radius` around `center` touches the camera's
     /// whole view, the part under the interface too: for sounds, and for
     /// effects that may rise into what is drawn.
     pub fn in_view(&self, center: Vec3, radius: f32) -> bool {
-        inside(&self.view, center, radius)
+        inside(&self.camera, center, radius)
     }
 
     /// Whether a sphere of `radius` around `center` touches the camera's
-    /// view (not only the sun's).
+    /// view (not only the sun's), and not all of it is under the interface.
     pub fn on_screen(&self, center: Vec3, radius: f32) -> bool {
-        inside(&self.camera, center, radius)
+        self.in_view(center, radius)
+            && !(self.covered.iter().flatten())
+                .any(|w| w.iter().all(|p| p.truncate().dot(center) + p.w >= radius))
     }
 
     /// Where a caster within `radius` of `center` is seen. With the sweep
@@ -627,7 +669,15 @@ struct Globals {
     /// window's corner in tiles, z the share of the marks drawn (0 off, 1 on,
     /// a half under Clarity), w 1 with Full blood (blood is drawn red), else 0.
     marks: [f32; 4],
+    /// Which lights reach where ([`lights::cells`]).
+    light_area: [f32; 4],
+    light_cells: [[u32; 4]; lights::CELLS * lights::CELLS / 2],
+    /// The Gut Fog's banks ([`Renderer::set_gut_fog`]).
+    gut: [[f32; 4]; GUT_BANKS],
 }
+
+/// The most banks of Gut Fog there can be.
+const GUT_BANKS: usize = 4;
 
 /// The most a world colour may be before the samples are averaged, in the
 /// HDR scale (sunlit white paint is about 1.7): High and Ultra only.
@@ -663,7 +713,12 @@ struct TerrainGpu {
     near_bind_group: wgpu::BindGroup,
     /// The heightmap's samples, to stand the near map's square on the ground.
     heights: Vec<u16>,
+    /// What `WorldViews::ecology` shows, which says where ditches are.
+    ecology_map: wgpu::Texture,
+    ecology: Vec<[u8; 4]>,
     heights_side: u32,
+    /// The lowest and highest ground about each height sample ([`reaches`]).
+    reaches: Vec<[u16; 2]>,
     /// The lowest ground of each chunk, in tiles ([`chunk_floors`]).
     chunk_floors: Vec<f32>,
     tiles: u32,
@@ -674,9 +729,11 @@ struct TerrainGpu {
     /// The map's own water line, which `water_level` is raised from by a
     /// flood (the difference is the silt's cue, `Globals.ext.x`).
     map_water_level: f32,
-    /// One texel per tile: how much of the ground is in view (see
-    /// [`Renderer::set_fog`]).
+    /// Two bytes per tile: how much of the ground is in view (see
+    /// [`Renderer::set_fog`]), and what is calm there ([`calm`]).
     fog_map: wgpu::Texture,
+    /// What the fog map holds.
+    calm: calm::Calm,
     /// Whether the fog map holds anything but all-clear.
     fogged: bool,
     /// One RGBA texel per tile: where a faction's land has spread over the
@@ -704,15 +761,36 @@ struct TerrainGpu {
 }
 
 impl TerrainGpu {
+    /// The fog map as `calm` has it.
+    fn write_fog(&self, queue: &wgpu::Queue) {
+        let texels = bytemuck::cast_slice(&self.calm.texels);
+        Renderer::write_tile_map(queue, &self.fog_map, self.tiles, 2, texels);
+    }
+
     /// The ground's height at `xz` tiles, from the nearest height sample.
     fn ground_height(&self, xz: glam::Vec2) -> f32 {
-        if self.heights.is_empty() || self.heights_side == 0 {
-            return 0.0;
-        }
-        let side = i64::from(self.heights_side);
-        let at = |v: f32| ((v * self.samples_per_tile as f32).round() as i64).clamp(0, side - 1);
-        let h = self.heights[(at(xz.y) * side + at(xz.x)) as usize];
+        let h = self.heights.get(self.sample(xz)).copied().unwrap_or(0);
         f32::from(h) * (self.max_height / 65535.0)
+    }
+
+    /// Between which heights the drawn ground at `xz` tiles is: its relief
+    /// raises it, and reads the map up to half a tile to the side.
+    fn ground_range(&self, xz: glam::Vec2) -> [f32; 2] {
+        let reach = self.reaches.get(self.sample(xz)).copied();
+        let [low, high] = reach.unwrap_or([0, u16::MAX]);
+        let tiles = |h: u16| f32::from(h) * (self.max_height / 65535.0);
+        [tiles(low), tiles(high) + RELIEF_MAX]
+    }
+
+    /// The nearest height sample to `xz` tiles.
+    fn sample(&self, xz: glam::Vec2) -> usize {
+        let side = i64::from(self.heights_side.max(1));
+        let at = |v: f32| {
+            // (Past the map's edge the land is the map's, in a mirror.)
+            let v = beyond::fold(v, self.tiles as f32) * self.samples_per_tile as f32;
+            (v.round() as i64).clamp(0, side - 1)
+        };
+        (at(xz.y) * side + at(xz.x)) as usize
     }
 }
 
@@ -739,6 +817,8 @@ pub struct Renderer {
     terrain_shadow_pipeline: wgpu::RenderPipeline,
     block_shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
+    /// The realistic look's sky and weather pictures (weather.rs).
+    weather: weather::WeatherGpu,
     shadow_map: wgpu::TextureView,
     shadow_texture: wgpu::Texture,
     /// Ultra's near shadow map, made with the Ultra ground, and the buffers
@@ -772,6 +852,9 @@ pub struct Renderer {
     /// Counts the ground's reshapings (`set_terrain`, `set_river_water`),
     /// which the kept shadow map is drawn again after.
     land_changes: u64,
+    /// Counts the maps (`set_terrain`), after which the frames gathered over
+    /// time start anew. A river that rises or a ditch is no new picture.
+    maps: u64,
     shadow_sampler: wgpu::Sampler,
     /// Soft edges for the fog map, and the ground tint blended between
     /// its texels.
@@ -797,6 +880,13 @@ pub struct Renderer {
     /// text, made when the tier first wants them (see looks.rs).
     first_high: bool,
     other: Option<looks::OtherLooks>,
+    /// The water's own surface, for the realistic look (water.rs), and what it
+    /// needs of the map.
+    water: Option<water::Water>,
+    /// The ground cut away under dug channels (ground_cut.rs).
+    cuts: ground_cut::Cuts,
+    water_ground: Option<water::WaterGround>,
+    water_said: water::WaterSaid,
     other_failed: bool,
     /// The Ultra ground could not be made (said once, not tried again).
     ultra_failed: bool,
@@ -811,6 +901,8 @@ pub struct Renderer {
     no_shadow_map: wgpu::TextureView,
     post: post::PostGpu,
     post_targets: post::PostTargets,
+    /// Gathers the frames into one picture, in place of multisampling.
+    temporal: Option<temporal::Temporal>,
     /// How the world is lit and the frame graded (see [`Renderer::set_look`]).
     look: Look,
     /// The frame's point lights (see [`Renderer::set_lights`]).
@@ -822,8 +914,6 @@ pub struct Renderer {
     quality: Quality,
     /// What the weather puts in the air (see [`Renderer::set_air`]).
     air: Air,
-    /// The display's peak white, in the HDR scale (1 for an ordinary screen).
-    peak_white: f32,
     /// The tuning panel's switch for the film curve ([`Renderer::set_filmic`]).
     filmic_tuned: bool,
     /// The contact and canopy occlusion field (contact.rs).
@@ -842,6 +932,8 @@ pub struct Renderer {
     full_blood: bool,
     /// The wind in tiles a second along x and z (see [`Renderer::set_wind`]).
     wind: [f32; 2],
+    /// The Gut Fog's banks (see [`Renderer::set_gut_fog`]).
+    gut_fog: [[f32; 4]; GUT_BANKS],
     /// How deep into the view a contact shadow has faded to nothing, in
     /// tiles; 0 for never ([`Renderer::set_contact_reach`]).
     contact_reach: f32,
@@ -878,18 +970,29 @@ pub struct Renderer {
     /// The picture's shake and letterbox bars (see [`Cinema`]).
     cinema: Cinema,
     last_frame_time: Option<f32>,
+    waited: std::time::Duration,
     /// Menu and lobby screens, drawn under the dev overlay.
     ui: ui_text::UiPass,
     /// Skip every frame as a hidden window does (see
     /// [`Renderer::pretend_hidden`]).
     hidden: bool,
+    /// The last frame handed to the GPU, when drawing into an image.
+    image_frame: Option<wgpu::SubmissionIndex>,
     /// GPU timings per pass, where the GPU can take them; written only
     /// while `timing` is on (see [`Renderer::set_gpu_timing`]).
     timer: Option<timing::GpuTimer>,
     timing: bool,
-    /// The share of the window's height that opaque interface covers at its
-    /// foot (see [`Renderer::set_covered`]).
-    covered: f32,
+    /// What opaque interface hides, as shares of the window (see
+    /// [`Renderer::set_covered`]), and the mask it is drawn as.
+    covered: Vec<[f32; 4]>,
+    /// The war scroll, while one hangs over the window.
+    scroll: Option<scroll::Scroll>,
+    /// A photograph of the world was asked for, and the last one taken.
+    photo_wanted: bool,
+    photo: Option<Photograph>,
+    mask: covered::Mask,
+    /// Screen pixels per UI pixel, as last given to [`Renderer::set_ui`].
+    ui_scale: f32,
     /// The 3D world's resolution as a share of the frame's, each way (see
     /// [`Renderer::set_world_scale`]).
     world_scale: f32,
@@ -1103,7 +1206,7 @@ fn check_adapter(adapter: &wgpu::Adapter) -> Result<(), InitError> {
     }
     if adapter.limits().max_storage_buffers_per_shader_stage < soldiers::POSE_STORAGE_BUFFERS {
         return Err(InitError::Unsupported(
-            "bind the eight storage buffers soldier posing needs",
+            "bind the seven storage buffers soldier posing needs",
         ));
     }
     Ok(())
@@ -1118,7 +1221,9 @@ impl Renderer {
         options: RendererOptions,
     ) -> Result<Renderer, InitError> {
         let (surface, adapter) = open_adapter(target).await?;
-        Renderer::build(Some(surface), adapter, window_width, window_height, options).await
+        // `GC_SHOT` draws into an image, so a covered window still draws.
+        let surface = screen::shot_wanted().is_none().then_some(surface);
+        Renderer::build(surface, adapter, window_width, window_height, options).await
     }
 
     /// A renderer that draws into an image in memory instead of a window,
@@ -1185,14 +1290,12 @@ impl Renderer {
                     // each: ask for all the GPU has (2,048 on every desktop
                     // GPU we target).
                     max_texture_array_layers: adapter.limits().max_texture_array_layers,
-                    // The skinning pass reads every model vertex, buildings
-                    // included: as much at once as the GPU binds (it splits
-                    // them in two where that is under the vertices' size).
+                    // All the models' skeletons and moves are read at once.
                     max_storage_buffer_binding_size: adapter
                         .limits()
                         .max_storage_buffer_binding_size,
                     max_buffer_size: adapter.limits().max_buffer_size,
-                    // Eight for posing and skinning soldiers (see
+                    // Seven for posing and skinning soldiers (see
                     // `POSE_STORAGE_BUFFERS`); every desktop GPU has them.
                     max_storage_buffers_per_shader_stage: adapter
                         .limits()
@@ -1355,7 +1458,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 6,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -1385,7 +1488,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 9,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -1451,7 +1554,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 16,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -1461,7 +1564,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 17,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -1471,7 +1574,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 18,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -1492,7 +1595,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 20,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -1535,7 +1638,7 @@ impl Renderer {
                 // The ground marks (trample.rs): read in the fragment stage.
                 wgpu::BindGroupLayoutEntry {
                     binding: 24,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -1567,6 +1670,8 @@ impl Renderer {
                     },
                     count: None,
                 },
+                weather::layout_entry(27),
+                weather::layout_entry(28),
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1575,20 +1680,26 @@ impl Renderer {
             immediate_size: 0,
         });
         let first_high = options.first_tier != Tier::Standard;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("world.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(rock::world_source_for(first_high).into()),
-        });
+        let shader =
+            crate::shader::module(&device, "world.wgsl", rock::world_source_for(first_high));
 
-        let hdr_format = if small_hdr {
+        // (Frames gathered over time smooth the edges instead of the
+        // multisampling below, where they are. The gathering reads the marks
+        // that clouds and lights leave in the alpha, which the small format
+        // does not have.)
+        let gathers = options.msaa >= 4 && temporal::wanted();
+        let hdr_format = if small_hdr && !gathers {
             wgpu::TextureFormat::Rg11b10Ufloat
         } else {
             wgpu::TextureFormat::Rgba16Float
         };
         // Anti-aliasing needs the HDR image drawn multisampled and resolved.
+        let temporal =
+            gathers.then(|| temporal::Temporal::new(&device, (config.width, config.height)));
         let samples = {
             let f = adapter.get_texture_format_features(hdr_format);
             let ok = options.msaa >= 4
+                && temporal.is_none()
                 && f.flags.sample_count_supported(4)
                 && f.flags
                     .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
@@ -1619,6 +1730,7 @@ impl Renderer {
         let terrain_pipeline = terrain(Target::Color(hdr_target, "fs_terrain"));
         let terrain_shadow_pipeline = terrain(Target::Shadow);
         let kept_ground = (options.keep_ground
+            && temporal.is_none()
             && downlevel.contains(wgpu::DownlevelFlags::FRAGMENT_WRITABLE_STORAGE))
         .then(|| {
             let layouts = kept_ground::KeptGround::layouts(&device);
@@ -1643,39 +1755,9 @@ impl Renderer {
         let block = |color, entry| make_block_pipeline(&device, &layout, &shader, color, entry);
         let block_pipeline = block(Target::Color(hdr_target, "fs_block"), "vs_block");
         let block_shadow_pipeline = block(Target::Shadow, "vs_block_shadow");
-        // The sky: one triangle at the far plane, drawn after everything else.
-        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("sky"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_sky"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: hdr_target.multisample(),
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_sky"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: hdr_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let sky_pipeline = make_sky_pipeline(&device, &layout, &shader, hdr_target);
 
+        let mask = covered::Mask::new(&device, hdr_target);
         let mut soldiers =
             soldiers::make(&device, &bind_group_layout, &layout, &shader, hdr_target);
         if !options.keep_still {
@@ -1684,37 +1766,17 @@ impl Renderer {
         let scenery = scenery::make(&device, &layout, hdr_target, first_high);
         let particles =
             particles::make(&device, &queue, &bind_group_layout, hdr_target, first_high);
-        let depth_map = |label, side, usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: side,
-                    height: side,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: SHADOW_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
-                view_formats: &[],
-            })
-        };
         let shadow_side = if options.shadows { SHADOW_SIZE } else { 1 };
-        let shadow_texture = depth_map(
-            "sun shadow map",
-            shadow_side,
-            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        );
+        let [shadow_texture, shadow_still] = sun_maps(&device, shadow_side);
         let shadow_map = shadow_texture.create_view(&Default::default());
-        let shadow_still = depth_map(
-            "sun shadow of what holds still",
-            shadow_side,
-            wgpu::TextureUsages::COPY_SRC,
-        );
         let shadow_still_view = shadow_still.create_view(&Default::default());
-        let no_shadow_map = depth_map("no shadow map", 1, wgpu::TextureUsages::TEXTURE_BINDING)
-            .create_view(&Default::default());
+        let no_shadow_map = depth_map(
+            &device,
+            "no shadow map",
+            1,
+            wgpu::TextureUsages::TEXTURE_BINDING,
+        )
+        .create_view(&Default::default());
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("sun shadow"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1726,6 +1788,9 @@ impl Renderer {
             label: Some("fog of war and ground tint"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            // The land past the map's edge mirrors it (beyond.rs).
+            address_mode_u: wgpu::AddressMode::MirrorRepeat,
+            address_mode_v: wgpu::AddressMode::MirrorRepeat,
             ..Default::default()
         });
         let rock = rock::load(&device, &queue);
@@ -1781,18 +1846,19 @@ impl Renderer {
             (config.width, config.height),
             hdr_target,
             adapter_info.transient_saves_memory == Some(true),
+            false,
         );
         let contact = contact::Contact::new(&device);
         let trample_blank = trample_blank_view(&device, &queue);
+        let weather = weather::WeatherGpu::new(&device);
         let static_gpu_bytes = rock.bytes
+            + weather.gpu_bytes()
             + contact.bytes()
             + ground.bytes
             + scenery_detail.bytes
             + 3 * size_of::<Globals>() as u64
             + size_of::<NearShadow>() as u64
-            + 2 * u64::from(shadow_side)
-                * u64::from(shadow_side)
-                * u64::from(SHADOW_FORMAT.block_copy_size(None).unwrap_or(4))
+            + 2 * shadows::map_bytes(shadow_side)
             + chunk_indices.size()
             + box_instances.size()
             + soldiers.instances.size()
@@ -1818,6 +1884,7 @@ impl Renderer {
             terrain_shadow_pipeline,
             block_shadow_pipeline,
             sky_pipeline,
+            weather,
             shadow_map,
             shadow_texture,
             near_shadow: None,
@@ -1832,6 +1899,7 @@ impl Renderer {
             sun_chunks_before: ChunkList::default(),
             chunk_changes: 0,
             land_changes: 0,
+            maps: 0,
             shadow_sampler,
             soft_sampler,
             rock,
@@ -1843,6 +1911,10 @@ impl Renderer {
             ultra_failed: false,
             first_high,
             other: None,
+            water: None,
+            cuts: ground_cut::Cuts::default(),
+            water_ground: None,
+            water_said: Default::default(),
             other_failed: false,
             detail_pack: None,
             soldier_ultra_failed: false,
@@ -1850,13 +1922,17 @@ impl Renderer {
             no_shadow_map,
             post,
             post_targets,
+            temporal,
             look: Look::default(),
             lights: Vec::new(),
             distortions: Vec::new(),
-            quality: Quality::default(),
+            // The game's first tier, so that nothing is made for another.
+            quality: Quality {
+                tier: options.first_tier,
+                ..Quality::default()
+            },
             air: Air::default(),
             filmic_tuned: true,
-            peak_white: 1.0,
             contact,
             trample: None,
             trample_carry: Vec::new(),
@@ -1864,6 +1940,7 @@ impl Renderer {
             trample_gate: 0.0,
             full_blood: false,
             wind: [0.0; 2],
+            gut_fog: [[0.0; 4]; GUT_BANKS],
             contact_reach: 0.0,
             chunk_indices,
             chunk_instances,
@@ -1886,15 +1963,26 @@ impl Renderer {
             fx_speed: 1.0,
             cinema: Cinema::default(),
             last_frame_time: None,
+            waited: std::time::Duration::ZERO,
             ui,
             hidden: false,
+            image_frame: None,
             timer,
             timing: false,
-            covered: 0.0,
+            covered: Vec::new(),
+            scroll: None,
+            photo_wanted: false,
+            photo: None,
+            mask,
+            ui_scale: 1.0,
             world_scale: 1.0,
             world_share,
         };
-        if world_share < 1.0 {
+        if let Some(t) = &renderer.temporal {
+            let motion = motion::Motion::new(&renderer.device);
+            renderer.soldiers.motion = Some((motion, t.views().clone()));
+        }
+        if world_share < 1.0 || renderer.temporal.is_some() {
             renderer.remake_world_targets();
         }
         Ok(renderer)
@@ -1947,37 +2035,117 @@ impl Renderer {
 
     /// Light and grade the world as `look` says, from the next frame on.
     pub fn set_look(&mut self, look: Look) {
-        self.look = look;
+        self.look = real::look(look);
     }
 
     /// Which looks to draw from the next frame on: the Graphics preset's
-    /// tier and Clarity. Nothing is rebuilt; the shaders read it each
-    /// frame, so it may change as often as the game likes.
+    /// tier, its spend and Clarity. The shaders read them each frame, so most
+    /// changes cost nothing; another `spend.size` or `spend.shadow_halved`
+    /// makes the images it sizes again.
     ///
-    /// On Ultra the ground is the Ultra roster (see
-    /// [`Renderer::set_ground_pack`]), made when the tier first is Ultra
-    /// (a hitch of a fraction of a second, so the game sets the tier before
-    /// the map loads) and dropped again when it falls.
+    /// On Ultra, and at every tier of the realistic look, the ground is the
+    /// Ultra roster (see [`Renderer::set_ground_pack`]), made when it is
+    /// first wanted (a hitch of a fraction of a second, so the game sets the
+    /// tier before the map loads) and dropped when it no longer is.
     pub fn set_quality(&mut self, quality: &Quality) {
+        let size = self.world_size();
         self.quality = *quality;
+        if self.world_size() != size {
+            self.remake_world_targets();
+        }
+        self.refresh_sun_maps();
         self.particles
             .prepare(&self.device, &self.queue, quality.tier);
-        if (quality.tier == Tier::Ultra) != self.ultra.is_some() {
-            self.refresh_ultra();
-        }
+        self.refresh_ultra(None);
         self.refresh_near();
         self.refresh_trample();
         self.refresh_other();
+        self.refresh_water();
         // The Ultra soldier detail is made when the tier first is Ultra and
-        // kept while it is High or Ultra (the frame-time governor steps
-        // between the two, and making it again costs a shader compile and
-        // the pack's upload in the middle of a match); the draw takes the
-        // pipeline of the tier it is at. It is dropped when the tier falls to
-        // Standard (the preset left Ultra), the models change or the pack does.
+        // kept while the preset is Ultra (the frame-time governor steps the
+        // tier down and up again, and making it again costs a shader compile
+        // and the pack's upload in the middle of a match); the draw takes the
+        // pipeline of the tier it is at. It is dropped when the preset leaves
+        // Ultra, the models change or the pack does.
         self.soldiers.ultra_on = quality.tier == Tier::Ultra;
         let has = self.soldiers.ultra.is_some();
-        if (quality.tier == Tier::Ultra && !has) || (quality.tier == Tier::Standard && has) {
+        if has != quality.may_reach(Tier::Ultra) && (has || quality.tier == Tier::Ultra) {
             self.refresh_soldier_ultra();
+        }
+    }
+
+    /// Make the water's surface when a tier first wants it.
+    fn refresh_water(&mut self) {
+        if self.water.is_some() || !real::on() || self.quality.tier == Tier::Standard {
+            return;
+        }
+        match water::Water::new(
+            &self.device,
+            &self.queue,
+            &self.bind_group_layout,
+            self.hdr_target,
+        ) {
+            Ok(mut w) => {
+                if let Some(ground) = &self.water_ground {
+                    w.set_map(&self.device, &self.queue, ground);
+                    w.catch_up(&self.water_said);
+                }
+                self.water = Some(w);
+            }
+            Err(e) => logln!("grubcraft: no water: {e}"),
+        }
+    }
+
+    /// How far each river tile's water runs below its level, a byte a tile as
+    /// [`Renderer::set_river_water`]'s are; `None` for none.
+    pub fn set_river_low(&mut self, values: Option<&[u8]>) {
+        self.water_said.low = values.map(<[u8]>::to_vec);
+        if let Some(w) = &mut self.water {
+            w.set_low(values);
+        }
+    }
+
+    /// The ice on each tile's water and the holes in it; `None` for none.
+    pub fn set_water_tiles(&mut self, tiles: Option<&[WaterTile]>) {
+        self.water_said.tiles = tiles.map(<[WaterTile]>::to_vec);
+        if let Some(w) = &mut self.water {
+            w.set_tiles(tiles);
+        }
+    }
+
+    /// The dug channels that hold water now. Cheap when nothing changed.
+    pub fn set_channels(&mut self, channels: &[ChannelWater]) {
+        if self.water_said.channels == channels {
+            return;
+        }
+        self.water_said.channels = channels.to_vec();
+        if let Some(w) = &mut self.water {
+            w.set_channels(channels);
+        }
+    }
+
+    /// Whether the water of [`Renderer::set_channels`] is drawn, on this
+    /// tier.
+    pub fn draws_channels(&self) -> bool {
+        self.water.is_some() && self.quality.tier != Tier::Standard
+    }
+
+    /// The ditches the ground is cut away for, all of them each time: the
+    /// middle lines of the channels dug now. Cheap when nothing changed.
+    pub fn set_ground_cuts(&mut self, cuts: &[GroundCut]) {
+        let Some(terrain) = &mut self.terrain else {
+            return;
+        };
+        if (self.cuts).set(&self.device, &self.queue, cuts, terrain.chunks_per_side) {
+            self.cuts.clear_grass(&mut terrain.ecology, terrain.tiles);
+            Self::write_tile_map(
+                &self.queue,
+                &terrain.ecology_map,
+                terrain.tiles,
+                4,
+                bytemuck::cast_slice(&terrain.ecology),
+            );
+            self.land_changes += 1;
         }
     }
 
@@ -1990,15 +2158,7 @@ impl Renderer {
         if self.other.is_some() || self.other_failed || !self.wants_other() {
             return;
         }
-        let keep_layouts = self
-            .kept_ground
-            .as_ref()
-            .map(|k| k.pipeline_layouts(&self.device, &self.bind_group_layout));
-        let layouts = ground_ultra::Layouts {
-            world: &self.world_layout,
-            keep: keep_layouts.as_ref().map(|l| &l.0),
-            kept: keep_layouts.as_ref().map(|l| &l.1),
-        };
+        let layouts = self.ground_layouts();
         match looks::OtherLooks::new(
             &self.device,
             !self.first_high,
@@ -2022,8 +2182,7 @@ impl Renderer {
     }
 
     /// The Ultra surface detail (`assets/detail-ultra.pak`: the fifteen
-    /// classes at 512 px and the soldier materials' class maps), embedded by
-    /// the game. Nothing is uploaded until the tier is Ultra; it is layered
+    /// classes at 512 px), embedded by the game. Nothing is uploaded until the tier is Ultra; it is layered
     /// over buildings and units in place of the Standard 256 px pack.
     pub fn set_detail(&mut self, pack: Option<gc_assets::detail::Detail<'static>>) {
         self.detail_pack = pack;
@@ -2042,7 +2201,7 @@ impl Renderer {
     /// Make or drop the Ultra soldier detail to match the tier and the
     /// models (made on Ultra, kept on High once made).
     fn refresh_soldier_ultra(&mut self) {
-        let kept = self.quality.tier == Tier::High && self.soldiers.ultra.is_some();
+        let kept = self.quality.may_reach(Tier::Ultra) && self.soldiers.ultra.is_some();
         let want = (self.quality.tier == Tier::Ultra || kept)
             && self.options.ultra_detail
             && self.detail_pack.is_some()
@@ -2065,7 +2224,8 @@ impl Renderer {
             match soldiers_ultra::UltraSoldiers::new(
                 &mut up,
                 &pack,
-                &self.bind_group_layout,
+                &self.soldiers.textured_layout,
+                &self.soldiers.models_layout,
                 self.hdr_target,
             ) {
                 Ok(u) => {
@@ -2086,12 +2246,16 @@ impl Renderer {
     /// The Ultra ground textures (`assets/terrain-ultra.pak`) and the Ultra rock
     /// and bark kits (`assets/scenery-ultra.pak`), embedded by the game, as one
     /// pair that is used together. Nothing is uploaded until the tier is Ultra.
+    /// `factions`, the ground of each faction's land, goes behind them in the
+    /// realistic look. That look uploads all three here and keeps them, so
+    /// `factions` is not held after this returns.
     pub fn set_ground_pack(
         &mut self,
         pack: Option<(
             gc_assets::ground::Ground<'static>,
             gc_assets::ground::Ground<'static>,
         )>,
+        factions: Option<&gc_assets::ground::Ground<'_>>,
     ) {
         self.ground_pack = pack;
         self.ultra_failed = false;
@@ -2100,37 +2264,48 @@ impl Renderer {
             self.static_gpu_bytes -= u.bytes;
             self.rebind_world();
         }
-        if self.quality.tier == Tier::Ultra {
-            self.refresh_ultra();
+        if self.wants_ultra_ground() {
+            self.refresh_ultra(factions);
         }
         self.refresh_near();
+    }
+
+    /// Make the sun's maps again when the preset asks for another size.
+    fn refresh_sun_maps(&mut self) {
+        let old = self.shadow_texture.width();
+        let side = SHADOW_SIZE >> self.quality.spend.shadow_halved;
+        if !self.options.shadows || side == old {
+            return;
+        }
+        [self.shadow_texture, self.shadow_still] = sun_maps(&self.device, side);
+        self.shadow_map = self.shadow_texture.create_view(&Default::default());
+        self.shadow_still_view = self.shadow_still.create_view(&Default::default());
+        self.static_gpu_bytes += 2 * shadows::map_bytes(side);
+        self.static_gpu_bytes -= 2 * shadows::map_bytes(old);
+        // The kept map is empty.
+        self.land_changes += 1;
+        self.rebind_world();
     }
 
     /// Make or drop Ultra's near shadow map (the far map's size, 8 MB) to
     /// match the Ultra ground, whose shader text reads it, and bind it.
     fn refresh_near(&mut self) {
-        let want = self.ultra.is_some() && self.options.shadows && self.options.ultra_shadows;
+        let want = self.ultra.is_some()
+            && self.quality.tier == Tier::Ultra
+            && self.options.shadows
+            && self.options.ultra_shadows;
         if want == self.near_shadow.is_some() {
             return;
         }
         if want {
-            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("near sun shadow map"),
-                size: wgpu::Extent3d {
-                    width: SHADOW_SIZE,
-                    height: SHADOW_SIZE,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: SHADOW_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
+            let texture = depth_map(
+                &self.device,
+                "near sun shadow map",
+                SHADOW_SIZE,
+                wgpu::TextureUsages::TEXTURE_BINDING,
+            );
             let view = texture.create_view(&Default::default());
-            let bytes = shadows::near_map_bytes();
+            let bytes = shadows::map_bytes(SHADOW_SIZE);
             self.near_shadow = Some(NearMap {
                 _texture: texture,
                 view,
@@ -2143,10 +2318,43 @@ impl Renderer {
         self.rebind_world();
     }
 
-    /// Make or drop the Ultra ground to match the tier, and bind the arrays
-    /// that are in use to the map's world bind groups.
-    fn refresh_ultra(&mut self) {
-        let want = self.quality.tier == Tier::Ultra && self.ground_pack.is_some();
+    /// Whether the ground is the Ultra roster: on Ultra, and at every tier of
+    /// the realistic look, which has no other.
+    fn wants_ultra_ground(&self) -> bool {
+        self.quality.tier == Tier::Ultra || real::on()
+    }
+
+    /// The pipeline layouts the Ultra ground is drawn with.
+    fn ground_layouts(&self) -> ground_ultra::Layouts {
+        let (keep, kept) = (self.kept_ground.as_ref())
+            .map(|k| k.pipeline_layouts(&self.device, &self.bind_group_layout))
+            .unzip();
+        ground_ultra::Layouts {
+            world: self.world_layout.clone(),
+            keep,
+            kept,
+        }
+    }
+
+    /// `tier` may be drawn at soon (the frame-time governor's next step down):
+    /// make what it needs beside the game, so going there is no hitch. Cheap
+    /// once that has begun.
+    pub fn make_ready_for(&mut self, tier: Tier) {
+        // (The painted look drops the Ultra ground on any other tier.)
+        if !real::on() || self.ultra.as_ref().is_none_or(|u| u.ready_for(tier)) {
+            return;
+        }
+        let layouts = self.ground_layouts();
+        if let Some(u) = &mut self.ultra {
+            u.make_ready(&self.device, layouts, self.hdr_target, tier);
+        }
+    }
+
+    /// Make or drop the Ultra ground to match the tier, with that tier's
+    /// pipelines, and bind the arrays that are in use to the map's world bind
+    /// groups. `factions` is for the arrays' making.
+    fn refresh_ultra(&mut self, factions: Option<&gc_assets::ground::Ground<'_>>) {
+        let want = self.wants_ultra_ground() && self.ground_pack.is_some();
         if !want {
             if let Some(u) = self.ultra.take() {
                 self.static_gpu_bytes -= u.bytes;
@@ -2154,23 +2362,34 @@ impl Renderer {
             }
             return;
         }
-        if self.ultra.is_some() || self.ultra_failed {
+        let tier = self.quality.tier;
+        let made = (self.ultra.as_ref()).is_some_and(|u| u.draws_at() == tier);
+        if made || self.ultra_failed {
             return;
         }
         let Some((pack, extra)) = self.ground_pack else {
             return;
         };
-        let keep_layouts = self
-            .kept_ground
-            .as_ref()
-            .map(|k| k.pipeline_layouts(&self.device, &self.bind_group_layout));
-        let layouts = ground_ultra::Layouts {
-            world: &self.world_layout,
-            keep: keep_layouts.as_ref().map(|l| &l.0),
-            kept: keep_layouts.as_ref().map(|l| &l.1),
-        };
+        let layouts = self.ground_layouts();
+        if let Some(u) = &mut self.ultra {
+            if let Err(e) = u.draw_at(&self.device, &layouts, self.hdr_target, tier) {
+                logln!("grubcraft: Ultra ground off: {e}");
+                self.static_gpu_bytes -= u.bytes;
+                self.ultra = None;
+                self.ultra_failed = true;
+                self.rebind_world();
+            }
+            return;
+        }
         let mut up = upload::Uploader::new(&self.device, &self.queue);
-        match ground_ultra::UltraGround::new(&mut up, &pack, &extra, &layouts, self.hdr_target) {
+        match ground_ultra::UltraGround::new(
+            &mut up,
+            (&pack, &extra, factions),
+            &layouts,
+            self.hdr_target,
+            tier,
+            self.options.halve_maps,
+        ) {
             Ok(u) => {
                 drop(up);
                 self.static_gpu_bytes += u.bytes;
@@ -2218,6 +2437,16 @@ impl Renderer {
         self.wind = wind;
     }
 
+    /// The banks of Gut Fog, from the next frame on: each one's middle, its
+    /// reach and the height of the ground there, in tiles. The realistic look
+    /// draws them as fog on High and Ultra.
+    pub fn set_gut_fog(&mut self, banks: impl Iterator<Item = [f32; 4]>) {
+        self.gut_fog = [[0.0; 4]; GUT_BANKS];
+        for (to, bank) in self.gut_fog.iter_mut().zip(banks) {
+            *to = bank;
+        }
+    }
+
     /// Keep at most `bytes` of posed meshes for what stands still
     /// ([`STILL_CACHE_BYTES`] from the start), 0 to skin everything every
     /// frame. A change drops what is kept.
@@ -2249,13 +2478,6 @@ impl Renderer {
     /// A/B of the tuning panel, F10), from the next frame on.
     pub fn set_filmic(&mut self, on: bool) {
         self.filmic_tuned = on;
-    }
-
-    /// The display's peak white as a multiple of an ordinary screen's, from
-    /// the next frame on: 1 for SDR. A bright (HDR) display raises it, and the
-    /// ceiling on a world colour and the grade's peak follow.
-    pub fn set_peak_white(&mut self, peak: f32) {
-        self.peak_white = peak.clamp(1.0, 8.0);
     }
 
     /// What the weather puts in the air, from the next frame on: the mist
@@ -2314,70 +2536,37 @@ impl Renderer {
         self.stats
     }
 
-    /// What a frame seen through `view_proj` will draw, for [`Cull::sees`].
-    pub fn cull(&self, view_proj: Mat4) -> Cull {
-        let seen = self.seen(view_proj);
+    /// What a frame seen through `view_proj` will draw, for [`Cull::sees`],
+    /// under interface that will surely be opaque at `covered`: left, top,
+    /// right and bottom as shares of the window, two at most.
+    pub fn cull(&self, view_proj: Mat4, covered: &[[f32; 4]]) -> Cull {
         let sun = self.terrain.as_ref().and_then(|t| {
-            let (m, texel) = self.sun_view(seen, t)?;
+            let (m, texel) = self.sun_view(view_proj, t)?;
             let sweep = self.options.sweep_casters.then(|| Sweep {
                 toward_sun: self.look.sun_dir(),
-                floor: t.floor_in_view(&frustum_planes(seen)) - FLOOR_MARGIN,
+                floor: t.floor_in_view(&frustum_planes(view_proj)) - FLOOR_MARGIN,
                 soft: texel * SOFT_TEXELS,
             });
             Some((m, sweep))
         });
-        Cull::new(seen, view_proj, sun)
+        let size = self.world_size();
+        let mut hidden = Vec::new();
+        covered::hidden(covered, size, &mut hidden);
+        Cull::new(view_proj, sun).beside(view_proj, &hidden, size)
     }
 
-    /// Tell the renderer that opaque interface (the match's bottom bar)
-    /// covers this share of the window's height at its foot, from the next
-    /// [`Renderer::cull`] on: the world under it is neither drawn nor shaded,
-    /// nothing only it would show is drawn, and the sun's shadow map covers
-    /// only the ground left in view (so its texels are finer). 0 for none.
-    pub fn set_covered(&mut self, share: f32) {
-        self.covered = if share.is_finite() {
-            share.clamp(0.0, MAX_COVERED)
-        } else {
-            0.0
-        };
-    }
-
-    /// The share of the frame's height left undrawn at its foot: what the
-    /// interface covers, less a margin for the screen shake and the
-    /// picture's blurs, which read a little past what shows.
-    fn cut(&self) -> f32 {
-        (self.covered - COVER_MARGIN).max(0.0)
-    }
-
-    /// The part of `view_proj`'s view that is drawn: its foot cut off where
-    /// the interface covers it (less a margin for the screen shake and the
-    /// picture's blurs, which read a little past what shows), as a view whose
-    /// clip space spans just that part. The view itself when nothing covers it.
-    fn seen(&self, view_proj: Mat4) -> Mat4 {
-        let cut = self.cut();
-        if cut <= 0.0 {
-            return view_proj;
-        }
-        // Clip-space y runs from -1 at the window's foot to 1 at its top;
-        // the drawn part starts at `low`. Stretch it to fill -1 to 1.
-        let low = -1.0 + 2.0 * cut;
-        let a = 2.0 / (1.0 - low);
-        let b = -(1.0 + low) / (1.0 - low);
-        let stretch = Mat4::from_cols(
-            Vec4::X,
-            Vec4::new(0.0, a, 0.0, 0.0),
-            Vec4::Z,
-            Vec4::new(0.0, b, 0.0, 1.0),
+    /// Tell the renderer which parts of the UI last given to
+    /// [`Renderer::set_ui`] are opaque: left, top, right and bottom in its
+    /// pixels, eight at most. The world under them is not shaded. Every
+    /// `set_ui` starts with none.
+    pub fn set_covered(&mut self, rects: impl IntoIterator<Item = [f32; 4]>) {
+        let scale = self.ui_scale;
+        let (w, h) = (self.config.width as f32, self.config.height as f32);
+        self.covered.clear();
+        self.covered.extend(
+            (rects.into_iter().take(covered::MAX_RECTS))
+                .map(|r| [r[0] / w, r[1] / h, r[2] / w, r[3] / h].map(|v| v * scale)),
         );
-        stretch * view_proj
-    }
-
-    /// The rows of the frame the world pass draws, from the top: all but
-    /// what [`Renderer::seen`] cuts off.
-    fn drawn_rows(&self) -> u32 {
-        let cut = self.cut();
-        let h = self.world_size().1;
-        ((h as f32 * (1.0 - cut)).ceil() as u32).clamp(1, h)
     }
 
     /// The sun's view and projection, and the size of one shadow texel in
@@ -2390,6 +2579,7 @@ impl Renderer {
                 terrain.tiles as f32,
                 terrain.max_height + RELIEF_MAX,
                 self.shadow_range,
+                self.shadow_texture.width(),
             )
         })
     }
@@ -2437,6 +2627,30 @@ impl Renderer {
         self.shadow_range = tiles.unwrap_or(shadows::SHADOW_RANGE);
     }
 
+    /// What the graphics driver holds for the renderer, by label, biggest
+    /// first (where wgpu keeps count: not through Metal).
+    pub fn print_allocations(&self) {
+        let Some(report) = self.device.generate_allocator_report() else {
+            return;
+        };
+        let mut by_name = std::collections::BTreeMap::<&str, (u64, u32)>::new();
+        for a in &report.allocations {
+            let sum = by_name.entry(&a.name).or_default();
+            *sum = (sum.0 + a.size, sum.1 + 1);
+        }
+        let mut all: Vec<_> = by_name.into_iter().collect();
+        all.sort_unstable_by_key(|&(name, (bytes, _))| (std::cmp::Reverse(bytes), name));
+        let mb = |bytes: u64| bytes as f64 / f64::from(1 << 20);
+        eprintln!(
+            "graphics memory by label (MB): {:.1} in use, {:.1} reserved",
+            mb(report.total_allocated_bytes),
+            mb(report.total_reserved_bytes)
+        );
+        for (name, (bytes, n)) in all.into_iter().take(40) {
+            eprintln!("  {:>8.1}  {n:>4}  {name}", mb(bytes));
+        }
+    }
+
     /// GPU memory allocated by the renderer itself, in bytes: the sizes of the
     /// buffers and textures it creates, added up by hand (there is no
     /// allocation wrapper), so a figure to read, not to enforce.
@@ -2445,13 +2659,16 @@ impl Renderer {
             + self.near_shadow.as_ref().map_or(0, |n| n.bytes)
             + self.particles.rich_bytes()
             + self.terrain_gpu_bytes
+            + self.cuts.bytes()
             + self.world_targets.bytes
             + self
                 .kept_ground
                 .as_ref()
                 .map_or(0, kept_ground::KeptGround::bytes)
             + self.trample.as_ref().map_or(0, trample::Trample::bytes)
+            + self.water.as_ref().map_or(0, |w| w.bytes)
             + self.post_targets.gpu_bytes
+            + self.temporal.as_ref().map_or(0, temporal::Temporal::bytes)
             + self.overlay.gpu_bytes
             + self.ui.gpu_bytes()
             + self.scenery.model_bytes()
@@ -2462,11 +2679,14 @@ impl Renderer {
                 .map_or(0, soldiers::ModelGpu::gpu_bytes)
     }
 
-    /// Upload the soldier models and their bone animation texture.
-    /// `detail` is the shared surface detail layered over their textures.
+    /// Upload what the soldier models share, their bone animation texture and
+    /// skeletons, and take their meshes and maps from `source` as they are
+    /// wanted ([`Renderer::want_models`]). `detail` is the shared surface
+    /// detail layered over their textures.
     pub fn set_models(
         &mut self,
         models: &gc_assets::model::Models<'_>,
+        source: std::sync::Arc<dyn Families>,
         detail: Option<&gc_assets::detail::Detail<'_>>,
     ) -> Result<(), String> {
         let limit = self.device.limits().max_texture_dimension_2d;
@@ -2481,7 +2701,9 @@ impl Renderer {
             &self.queue,
             &self.soldiers,
             models,
+            source,
             detail,
+            self.options.halve_maps,
         )?);
         // The kept shadow map may hold shadows of the old ones.
         self.land_changes += 1;
@@ -2494,9 +2716,62 @@ impl Renderer {
         Ok(())
     }
 
+    /// Read the art of `models` (their numbers) ahead of when they are drawn:
+    /// a frame that draws a model whose art is not here waits for it.
+    pub fn want_models(&mut self, models: impl Iterator<Item = usize>) {
+        if let Some(m) = &mut self.soldiers.models {
+            m.want(models);
+        }
+    }
+
+    /// Let go of the art of every model but `models`, and those that come
+    /// with them.
+    pub fn hold_models(&mut self, models: impl Iterator<Item = usize>) {
+        if let Some(m) = &mut self.soldiers.models {
+            m.hold_only(models);
+        }
+    }
+
+    /// Whether the art of a model that was wanted could not be read, so that
+    /// nothing draws it till the next [`Renderer::hold_models`].
+    pub fn models_lost(&self) -> bool {
+        self.soldiers.models.as_ref().is_some_and(|m| m.lost() > 0)
+    }
+
+    /// Bytes of models' art the last frame copied to the GPU.
+    pub fn model_bytes_copied(&self) -> u64 {
+        self.soldiers.models.as_ref().map_or(0, |m| m.copied)
+    }
+
     /// Upload the scenery models (trees, bushes, grass, rocks) once.
     pub fn set_scenery(&mut self, scenery: &gc_assets::scenery::Scenery<'_>) -> Result<(), String> {
         self.scenery.upload(&self.device, &self.queue, scenery)
+    }
+
+    /// Whether the realistic look is on (real.rs).
+    pub fn realistic() -> bool {
+        real::on()
+    }
+
+    /// Upload the realistic look's own scenery (plants.rs), after
+    /// [`Renderer::set_scenery`]: a batch's model past the scenery pack's is
+    /// one of these. The `n`th one's top moves `sways[n]` tiles in a gust.
+    pub fn set_plants(
+        &mut self,
+        models: &gc_assets::model::Models<'_>,
+        sways: &[f32],
+    ) -> Result<(), String> {
+        let plants = plants::Plants::new(
+            &self.device,
+            &self.queue,
+            &self.bind_group_layout,
+            self.hdr_target,
+            models,
+            sways,
+            self.options.halve_maps,
+        )?;
+        self.scenery.set_plants(plants);
+        Ok(())
     }
 
     /// Hand over the frame's scenery: `instances` in runs, each run a batch
@@ -2504,7 +2779,9 @@ impl Renderer {
     /// Instances past [`MAX_SCENERY_INSTANCES`] are left out and counted in
     /// [`RenderStats::dropped`]. Does nothing before [`Renderer::set_scenery`].
     pub fn set_scenery_frame(&mut self, instances: &[SceneryInstance], batches: &[SceneryBatch]) {
-        self.scenery.set_frame(&self.queue, instances, batches);
+        let plain_shadows = self.quality.spend.shadow_halved > 0;
+        self.scenery
+            .set_frame(&self.queue, instances, batches, plain_shadows);
     }
 
     /// Show `text` in the dev overlay (lines separated by `\n`), or hide it
@@ -2535,6 +2812,8 @@ impl Renderer {
         let scale = (scale * self.options.render_scale).max(0.25);
         let quads = &quads[..quads.len().min(MAX_UI_QUADS)];
         self.ui.set(&self.device, &self.queue, quads, scale);
+        self.ui_scale = scale;
+        self.covered.clear();
     }
 
     /// The picture the UI's live-picture quads show: [`PICTURE_SIDE`] a
@@ -2542,6 +2821,38 @@ impl Renderer {
     /// last taken is not uploaded again.
     pub fn set_ui_picture(&mut self, id: u64, rgba: &[u8]) {
         self.ui.set_live(&self.queue, id, rgba);
+    }
+
+    /// Hang up a war scroll `height` rows tall, with nothing on it yet; or
+    /// put the one there away. Whether it hangs.
+    pub fn hang_scroll(&mut self, height: Option<u32>) -> bool {
+        self.scroll = height.and_then(|h| scroll::Scroll::new(&self.device, self.config.format, h));
+        self.scroll.is_some()
+    }
+
+    /// Give the scroll a strip of its sheet.
+    pub fn set_scroll_strip(&mut self, strip: &ScrollStrip) {
+        if let Some(s) = &self.scroll {
+            s.upload(&self.queue, strip);
+        }
+    }
+
+    /// How the scroll hangs from now on (`None`: it is not drawn).
+    pub fn set_scroll_view(&mut self, view: Option<ScrollView>) {
+        if let Some(s) = &mut self.scroll {
+            s.view = view;
+        }
+    }
+
+    /// Have the next frame drawn photographed: the finished picture of the
+    /// world, without the interface.
+    pub fn photograph(&mut self) {
+        self.photo_wanted = true;
+    }
+
+    /// The photograph asked for, once it is taken.
+    pub fn take_photograph(&mut self) -> Option<Photograph> {
+        self.photo.take()
     }
 
     /// The atlas the UI's portrait quads are cut from, a PNG of cells
@@ -2580,8 +2891,19 @@ impl Renderer {
             size,
             self.hdr_target,
             self.adapter_info.transient_saves_memory == Some(true),
+            self.temporal.is_some(),
         );
         self.post_targets = self.post.targets(&self.device, size.0, size.1);
+        if let Some(t) = &mut self.temporal {
+            t.read(
+                &self.device,
+                &self.post_targets.hdr,
+                &self.world_targets.depth,
+                (self.config.width, self.config.height),
+            );
+            self.post
+                .gather_from(&self.device, &mut self.post_targets, t.images());
+        }
         if let Some(k) = &mut self.kept_ground {
             k.resize(&self.device, size);
         }
@@ -2589,7 +2911,11 @@ impl Renderer {
 
     /// The size of the images the 3D world is drawn into.
     pub fn world_size(&self) -> (u32, u32) {
-        let scale = self.world_scale * self.world_share;
+        let mut scale = self.world_scale * self.world_share;
+        if self.temporal.is_some() {
+            scale = (scale * f32::from(self.quality.spend.size) / 100.0)
+                .max(temporal::LEAST_SHARE.min(scale));
+        }
         scaled(self.config.width, self.config.height, scale)
     }
 
@@ -2601,8 +2927,11 @@ impl Renderer {
     pub fn set_world_scale(&mut self, scale: f32) {
         let step = (scale.clamp(MIN_WORLD_SCALE, 1.0) * 20.0).round() / 20.0;
         if step.is_finite() && step != self.world_scale {
+            let size = self.world_size();
             self.world_scale = step;
-            self.remake_world_targets();
+            if self.world_size() != size {
+                self.remake_world_targets();
+            }
         }
     }
 
@@ -2618,8 +2947,14 @@ impl Renderer {
     /// Draw this ground from now on. What there was to work out about it is
     /// done ([`BakedTerrain::new`], off this thread on a loading screen):
     /// this only uploads it.
-    pub fn set_terrain(&mut self, t: BakedTerrain) {
+    pub fn set_terrain(&mut self, mut t: BakedTerrain) {
         let tiles = t.tiles;
+        self.water_ground = t.water.take();
+        self.water_said = Default::default();
+        self.cuts = ground_cut::Cuts::default();
+        if let (Some(w), Some(ground)) = (&mut self.water, &self.water_ground) {
+            w.set_map(&self.device, &self.queue, ground);
+        }
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("heightmap"),
             size: wgpu::Extent3d {
@@ -2655,6 +2990,7 @@ impl Renderer {
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.land_changes += 1;
+        self.maps += 1;
         // A new map is a new match: nothing of the last one's stays kept.
         if let Some(models) = &mut self.soldiers.models {
             models.forget_still();
@@ -2707,13 +3043,14 @@ impl Renderer {
         let cliff_view = mask("cliff mask", &t.cliff);
         let occlusion_view = mask("ground occlusion", &t.occlusion);
         // All clear until `set_fog` says otherwise.
-        let fog_map = self.tile_map("fog of war", wgpu::TextureFormat::R8Unorm, tiles);
+        let fog_map = self.tile_map("fog of war", wgpu::TextureFormat::Rg8Unorm, tiles);
+        let calm = calm::Calm::new(tiles, &t.look.texels);
         Self::write_tile_map(
             &self.queue,
             &fog_map,
             tiles,
-            1,
-            &vec![255; (tiles * tiles) as usize],
+            2,
+            bytemuck::cast_slice(&calm.texels),
         );
         let fog_view = fog_map.create_view(&wgpu::TextureViewDescriptor::default());
         // Bare ground (all zero, as a new texture is) until `set_land`.
@@ -2796,7 +3133,9 @@ impl Renderer {
         let bind_group = self.world_bind_group(&views, &self.globals, &self.shadow_map, near_map);
 
         let chunks_per_side = tiles.div_ceil(CHUNK_TILES);
-        let chunk_count = chunks_per_side * chunks_per_side;
+        // With the land past the edge.
+        let chunks_across = chunks_per_side + 2 * beyond::chunks(chunks_per_side);
+        let chunk_count = chunks_across * chunks_across;
         self.static_gpu_bytes -= self.chunk_instances.size();
         // The camera's visible chunks, then the sun's, then the near map's.
         self.chunk_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -2819,7 +3158,14 @@ impl Renderer {
             bind_group,
             shadow_bind_group,
             near_bind_group,
+            reaches: reaches(
+                t.heights.as_ref(),
+                t.size as usize,
+                t.samples_per_tile as usize,
+            ),
             heights: t.heights,
+            ecology_map,
+            ecology: t.ecology,
             heights_side: t.size,
             chunk_floors: t.chunk_floors,
             views,
@@ -2830,6 +3176,7 @@ impl Renderer {
             water_level: t.water_level,
             map_water_level: t.water_level,
             fog_map,
+            calm,
             fogged: false,
             land_map,
             landed: false,
@@ -2908,13 +3255,16 @@ impl Renderer {
     /// after Ultra). A new map starts empty; what the old held goes to the
     /// scars.
     fn refresh_trample(&mut self) {
+        let may_grow = self.quality.may_reach(Tier::Ultra);
         let want = match self.quality.tier {
             Tier::Standard => 0,
+            // Never shown at this preset.
+            _ if !may_grow && self.quality.trample_gate() == 0.0 => 0,
             Tier::High => trample::TEXELS_HIGH,
             Tier::Ultra => trample::TEXELS_ULTRA,
         };
         let have = self.trample.as_ref().map_or(0, |t| t.per);
-        if want == have || (want > 0 && have > want) {
+        if want == have || (want > 0 && have > want && may_grow) {
             return;
         }
         // What the old map held is not lost with it: it goes to the scars.
@@ -3057,6 +3407,14 @@ impl Renderer {
                     binding: 26,
                     resource: self.near_uniform.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 27,
+                    resource: wgpu::BindingResource::TextureView(&self.weather.dome),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 28,
+                    resource: wgpu::BindingResource::TextureView(&self.weather.noise),
+                },
             ],
         })
     }
@@ -3132,23 +3490,22 @@ impl Renderer {
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
         match values {
-            Some(v) if v.len() == n => {
-                Self::write_tile_map(&self.queue, &terrain.fog_map, tiles, 1, v);
-            }
-            None if terrain.fogged => {
-                Self::write_tile_map(&self.queue, &terrain.fog_map, tiles, 1, &vec![255; n]);
-            }
+            Some(v) if v.len() == n => {}
+            None if terrain.fogged => {}
             _ => return,
         }
+        terrain.calm.set_fog(values);
+        terrain.write_fog(&self.queue);
         terrain.fogged = values.is_some();
     }
 
     /// Draw the factions' lands over the ground: four bytes per map tile (red,
     /// green, blue, alpha), row by row from the north-west corner. Red is
     /// how much of the tile the land covers (0 bare, 255 fully), green is
-    /// whose it is (one of the `LAND_*` kinds), blue is its distance from
-    /// the nearest source in quarter tiles (the pulses run along it), alpha
-    /// is spare. Edges are blurred over about a tile. `None` is bare ground
+    /// whose it is (one of the `LAND_*` kinds, in the low three bits) and what
+    /// yard lies there (the next three), blue is its distance from the nearest
+    /// source in quarter tiles (the pulses run along it), alpha is how much of
+    /// the yard it is. Edges are blurred over about a tile. `None` is bare ground
     /// again, as after `set_terrain`; it costs nothing when the ground is
     /// already bare. Does nothing before `set_terrain`, or when `values` is
     /// not `tiles × tiles × 4` long.
@@ -3197,6 +3554,9 @@ impl Renderer {
             }
             _ => return,
         }
+        let marks: &[[u8; 4]] = values.map_or(&[], bytemuck::cast_slice);
+        terrain.calm.set(calm::MARKS, marks);
+        terrain.write_fog(&self.queue);
         terrain.scarred = values.is_some();
         if let Some(k) = &mut self.kept_ground {
             k.marks
@@ -3214,6 +3574,12 @@ impl Renderer {
         let Some(terrain) = &mut self.terrain else {
             return;
         };
+        self.water_said.rise = values.map(<[u8]>::to_vec);
+        if let Some(w) = &mut self.water
+            && (values.is_some() || terrain.rivered)
+        {
+            w.set_rise(values);
+        }
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
         let base = |i: usize| terrain.water_base.get(i).copied().unwrap_or(0.0);
@@ -3283,11 +3649,17 @@ impl Renderer {
     pub fn set_gpu_timing(&mut self, on: bool, splits: bool) {
         if let Some(t) = &mut self.timer {
             if on && !self.timing {
-                t.reset();
+                t.start();
             }
             t.splits = splits;
         }
         self.timing = on;
+    }
+
+    /// How long the last [`Renderer::render`] waited for the screen or the
+    /// GPU, rather than work.
+    pub fn waited(&self) -> std::time::Duration {
+        self.waited
     }
 
     /// Frames timed since timing was turned on or `reset_gpu_times`; 0
@@ -3328,11 +3700,15 @@ impl Renderer {
         self.fx_time += dt * self.fx_speed;
         self.particles
             .flush(&self.device, &self.queue, self.fx_time);
+        self.particles
+            .look(&self.queue, frame.view_proj, frame.camera_pos);
 
         let Some(terrain) = self.terrain.as_ref().filter(|_| !self.hidden) else {
             return self.skip();
         };
         let mut reconfigure = false;
+        let asked = std::time::Instant::now();
+        self.waited = std::time::Duration::ZERO;
         let surface_texture = match &mut self.surface {
             screen::Screen::Image(t) => screen::Drawn::Image(t.clone()),
             screen::Screen::Window(surface) => match surface.get_current_texture() {
@@ -3352,6 +3728,7 @@ impl Renderer {
                 | wgpu::CurrentSurfaceTexture::Validation => return self.skip(),
             },
         };
+        self.waited = asked.elapsed();
 
         let look = self.look;
         let sun = look.sun_dir();
@@ -3359,7 +3736,7 @@ impl Renderer {
         let haze = look.hdr(look.haze);
         let shadows = self.options.shadows;
         let (sun_view_proj, texel) = self
-            .sun_view(self.seen(frame.view_proj), terrain)
+            .sun_view(frame.view_proj, terrain)
             .unwrap_or((Mat4::IDENTITY, 0.0));
         // Ultra's shadows: which of the three looks are on (the governor
         // sheds shafts, then the near map, then the hardening edges), and the
@@ -3375,7 +3752,7 @@ impl Renderer {
             .then(|| self.near_view(frame, terrain, sun))
             .flatten();
         self.near_drawn = near_fit.is_some();
-        let near_uniform = NearShadow {
+        let mut near_uniform = NearShadow {
             view_proj: near_fit.map_or(Mat4::IDENTITY, |n| n.0).to_cols_array_2d(),
             near: [
                 near_fit.map_or(0.0, |n| n.1 * 1.5),
@@ -3406,13 +3783,27 @@ impl Renderer {
                 0.0,
             ],
         };
-        let (lights_base, lights_extra) =
-            lights::pack(&self.lights[..self.lights.len().min(self.light_cap())]);
+        let (drawn_view, noise) = {
+            let size = self.world_size();
+            match &mut self.temporal {
+                Some(t) => {
+                    let map = self.maps;
+                    let begun = t.begin(&self.queue, frame.view_proj, frame.camera_pos, map, size);
+                    self.post_targets.now = t.now();
+                    begun
+                }
+                None => (frame.view_proj, 0.0),
+            }
+        };
+        near_uniform.shaft[2] = noise;
+        let lit = &self.lights[..self.lights.len().min(self.light_cap())];
+        let (lights_base, lights_extra) = lights::pack(lit);
+        let (light_area, light_cells) = lights::cells(lit);
         self.trample_gate = self.quality.trample_gate();
         let mut globals = Globals {
-            view_proj: frame.view_proj.to_cols_array_2d(),
-            camera_pos: frame.camera_pos.extend(1.0).to_array(),
-            sun_dir: sun.extend(0.0).to_array(),
+            view_proj: drawn_view.to_cols_array_2d(),
+            camera_pos: frame.camera_pos.extend(self.air.rain).to_array(),
+            sun_dir: sun.extend(look.moonlit()).to_array(),
             map: [
                 terrain.samples_per_tile as f32,
                 terrain.max_height,
@@ -3431,9 +3822,15 @@ impl Renderer {
                 texel * 1.5,
                 if shadows { 1.0 } else { 0.0 },
                 shadows::SHADOW_FADE,
-                0.0,
+                // Textures are read as finely as the gathered picture shows
+                // them, not as the smaller one drawn would.
+                if self.temporal.is_some() {
+                    self.world_size().1 as f32 / self.config.height.max(1) as f32
+                } else {
+                    1.0
+                },
             ],
-            inv_view_proj: frame.view_proj.inverse().to_cols_array_2d(),
+            inv_view_proj: drawn_view.inverse().to_cols_array_2d(),
             sun_color: rgba(look.sun_color, look.foliage_glow),
             sky_ambient: rgba(look.sky_ambient, look.rim),
             ground_ambient: rgba(look.ground_ambient, look.cloud_shadows),
@@ -3447,7 +3844,7 @@ impl Renderer {
                 look.autumn.clamp(0.0, 1.0),
             ],
             sky_top: rgba(look.hdr(look.sky_top), look.ice.clamp(0.0, 1.0)),
-            sky_horizon: rgba(look.hdr(look.sky_horizon), 0.0),
+            sky_horizon: rgba(look.hdr(look.sky_horizon), look.flash),
             light_meta: [
                 // Standard's text reads only the first BASE_LIGHTS.
                 self.lights.len().min(self.light_cap()).min(BASE_LIGHTS) as f32,
@@ -3499,7 +3896,7 @@ impl Renderer {
                 if self.quality.tier == Tier::Standard {
                     0.0
                 } else {
-                    WORLD_CEILING * self.peak_white
+                    WORLD_CEILING
                 },
                 if self.quality.clarity {
                     0.0
@@ -3524,6 +3921,13 @@ impl Renderer {
                     f32::from(u8::from(self.full_blood)),
                 ]
             },
+            light_area,
+            light_cells,
+            gut: if self.quality.clarity {
+                [[0.0; 4]; GUT_BANKS]
+            } else {
+                self.gut_fog
+            },
         };
         // Ultra's marched shafts (in the world pass) take the place of the
         // strategy camera's screen-space ones (the composite's); a ride has
@@ -3534,6 +3938,12 @@ impl Renderer {
             } else {
                 self.cinema.shafts
             },
+            // Gathering softens a little; this gives it back.
+            sharpen: if self.temporal.is_some() {
+                self.cinema.sharpen.max(temporal::SHARPEN)
+            } else {
+                self.cinema.sharpen
+            },
             ..self.cinema
         };
         self.post.write_grade(
@@ -3541,11 +3951,15 @@ impl Renderer {
             &look,
             frame.time_seconds,
             &cinema,
-            self.world_scale * self.world_share,
+            // (Gathered frames are the screen's size.)
+            if self.temporal.is_some() {
+                1.0
+            } else {
+                self.world_scale * self.world_share
+            },
             &self.quality,
             self.options.filmic && self.filmic_tuned,
             self.world_size().1,
-            self.peak_white,
             &self.air,
             // How the wind runs across the screen: its part along the camera's
             // right (the view's first row, on the ground plane).
@@ -3588,15 +4002,33 @@ impl Renderer {
         // Pick each chunk's level of detail from its distance to the eye,
         // then frustum-cull on the CPU and upload only the visible chunks:
         // those the camera sees, then those the sun sees.
-        let planes = frustum_planes(self.seen(frame.view_proj));
+        let planes = frustum_planes(frame.view_proj);
         let sun_planes = frustum_planes(sun_view_proj);
         let near_planes = near_fit.map(|n| frustum_planes(n.0));
-        let n = terrain.chunks_per_side;
+        if shadows && !bare && self.options.draw_blocks {
+            let near = near_planes.map(unit_planes);
+            let eye = frame.camera_pos;
+            self.scenery.cast(
+                &self.queue,
+                &unit_planes(sun_planes),
+                near.as_ref(),
+                |at| terrain.ground_range(at.into()),
+                terrain.max_height + RELIEF_MAX,
+                (self.air.ride).then(|| glam::Vec2::new(eye.x, eye.z)),
+            );
+        }
+        // The map's chunks, and those of the land past its edge round them.
+        let margin = beyond::chunks(terrain.chunks_per_side);
+        let n = terrain.chunks_per_side + 2 * margin;
         let size = CHUNK_TILES as f32;
+        let place = |c: u32| c as i32 - margin as i32;
         for cz in 0..n {
             for cx in 0..n {
-                self.chunk_levels[(cz * n + cx) as usize] =
-                    chunk_level(frame.camera_pos, [cx, cz], terrain.max_height + RELIEF_MAX) as u8;
+                self.chunk_levels[(cz * n + cx) as usize] = chunk_level(
+                    frame.camera_pos,
+                    [cx, cz].map(place),
+                    terrain.max_height + RELIEF_MAX,
+                ) as u8;
             }
         }
         // The camera's chunks fill the instance buffer's first half, the
@@ -3606,7 +4038,7 @@ impl Renderer {
         self.near_chunks.clear();
         for cz in 0..n {
             for cx in 0..n {
-                let min = Vec3::new(cx as f32 * size, 0.0, cz as f32 * size);
+                let min = Vec3::new(place(cx) as f32 * size, 0.0, place(cz) as f32 * size);
                 let max = Vec3::new(min.x + size, terrain.max_height + RELIEF_MAX, min.z + size);
                 let camera_sees = aabb_visible(&planes, min, max);
                 let sun_sees = shadows && aabb_visible(&sun_planes, min, max);
@@ -3615,7 +4047,18 @@ impl Renderer {
                     .is_some_and(|planes| aabb_visible(planes, min, max));
                 if camera_sees || sun_sees || near_sees {
                     let level = self.chunk_levels[(cz * n + cx) as usize] as usize;
-                    let instance = chunk_instance(&self.chunk_levels, n, [cx, cz]);
+                    let [_, _, word] = chunk_instance(&self.chunk_levels, n, [cx, cz]);
+                    // (One west or north of the map wraps round; the shader
+                    // reads the number as signed.)
+                    let chunk = [cx, cz].map(|c| place(c) as u32);
+                    let instance = [chunk[0], chunk[1], word];
+                    // Up close, ground with a ditch in it has a mesh of its own.
+                    let (level, instance) = if level == 0 && self.cuts.has(chunk) {
+                        let [x, z, word] = instance;
+                        (TERRAIN_LEVELS, [x, z, word | ground_cut::FINE << 10])
+                    } else {
+                        (level, instance)
+                    };
                     if camera_sees {
                         self.visible_chunks.levels[level].push(instance);
                     }
@@ -3646,6 +4089,24 @@ impl Renderer {
                     at += instances.len() as u64 * CHUNK_INSTANCE_BYTES;
                 }
             }
+        }
+        if let Some(grass) = self.ultra.as_mut().and_then(|u| u.now.grass.as_mut()) {
+            grass.look(
+                &self.queue,
+                frame.view_proj,
+                frame.camera_pos,
+                terrain.tiles as f32,
+                (0.0, terrain.max_height),
+                self.quality.spend.blades,
+            );
+        }
+        if let Some(w) = &mut self.water {
+            w.look(
+                &self.queue,
+                frame.view_proj,
+                frame.camera_pos,
+                terrain.water_level,
+            );
         }
         if !self.options.draw_terrain {
             self.visible_chunks.clear();
@@ -3680,6 +4141,17 @@ impl Renderer {
         // The overlay draws in the composite pass, which a bare frame skips.
         let overlay_visible = !bare && self.overlay.count > 0;
         let ui_visible = !bare && self.ui.count > 0;
+        // A UI that is not drawn hides nothing.
+        // (A photograph shows the world under the interface too.)
+        let photo = self.photo_wanted && !bare;
+        let covered = if ui_visible && !photo {
+            &self.covered[..]
+        } else {
+            &[]
+        };
+        let mut hidden = Vec::new();
+        covered::hidden(covered, self.world_size(), &mut hidden);
+        self.mask.set(&self.queue, &hidden, self.world_size());
         // The UI's quads are in screen pixels already, so it has no scale.
         for (globals, scale, visible) in [
             (&self.overlay.globals, self.overlay.scale, overlay_visible),
@@ -3717,7 +4189,6 @@ impl Renderer {
 
         // What the ground at each pixel was worked out from: while it holds,
         // the ground is stored once and read back after.
-        let drawn_rows = self.drawn_rows();
         let ground_use = match &mut self.kept_ground {
             Some(k) => {
                 k.marks
@@ -3725,7 +4196,6 @@ impl Renderer {
                 let key = kept_ground::GroundKey {
                     view: frame.view_proj.to_cols_array().map(f32::to_bits),
                     camera: frame.camera_pos.to_array().map(f32::to_bits),
-                    rows: drawn_rows,
                     land: self.land_changes,
                     water: terrain.water_level.to_bits(),
                     // The tier, and the extras the governor has shed (they are in
@@ -3735,6 +4205,7 @@ impl Renderer {
                         kept_ground::weather_step(globals.haze[3], 256.0),
                         kept_ground::weather_step(globals.misc[3], 256.0),
                         kept_ground::weather_step(globals.light_meta[1], 1024.0),
+                        kept_ground::weather_step(globals.air[3], 64.0),
                     ],
                 };
                 let drawn = !bare && self.options.draw_terrain && !self.visible_chunks.is_empty();
@@ -3755,6 +4226,21 @@ impl Renderer {
         let mut timer = if self.timing { self.timer.take() } else { None };
         if let Some(t) = &mut timer {
             t.begin();
+        }
+        // Only High's text reads the sky's pictures (`other` below is the
+        // text the first pipelines were not made from).
+        let other_text = self.other.is_some() && self.wants_other();
+        if other_text == self.first_high {
+            self.weather.rest();
+        } else {
+            self.weather.draw(
+                &self.queue,
+                &mut encoder,
+                &look,
+                frame.time_seconds,
+                self.wind,
+                timer.as_mut(),
+            );
         }
         let mut draw_calls = 0;
         let draw_boxes = |pass: &mut wgpu::RenderPass<'_>, pipeline| {
@@ -3791,7 +4277,7 @@ impl Renderer {
                     ground_use,
                     self.ultra
                         .as_ref()
-                        .and_then(|u| u.kept.as_ref())
+                        .and_then(|u| u.now.kept.as_ref())
                         .or_else(|| other.and_then(|o| o.kept.as_ref())),
                 )
             }) {
@@ -3802,7 +4288,7 @@ impl Renderer {
                     .ultra
                     .as_ref()
                     .map_or(other.map_or(&self.terrain_pipeline, |o| &o.terrain), |u| {
-                        &u.terrain
+                        &u.now.terrain
                     });
                 (plain, &self.visible_chunks, 0)
             };
@@ -3816,7 +4302,9 @@ impl Renderer {
             let mut calls = 0;
             for (level, instances) in chunks.levels.iter().enumerate() {
                 let count = instances.len() as u32;
-                if count > 0 {
+                if level == TERRAIN_LEVELS {
+                    calls += self.cuts.draw(pass, instances, first);
+                } else if count > 0 {
                     pass.draw_indexed(level_indices(level), 0, first..first + count);
                     calls += 1;
                 }
@@ -3924,7 +4412,7 @@ impl Renderer {
             pass.set_bind_group(0, &terrain.near_bind_group, &[]);
             draw_calls += draw_terrain(&mut pass, TerrainPass::Near);
             if self.options.draw_blocks {
-                draw_calls += self.scenery.draw(&mut pass, Part::Shadow, None).0;
+                draw_calls += self.scenery.draw(&mut pass, Part::NearShadow, None).0;
             }
             draw_calls += self.soldiers.draw(&mut pass, true, None, Which::All).0;
             draw_calls += draw_boxes(&mut pass, &self.block_shadow_pipeline);
@@ -3962,7 +4450,11 @@ impl Renderer {
                     view: &self.world_targets.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                        store: if self.temporal.is_some() {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -3975,12 +4467,8 @@ impl Renderer {
                     t.split(pass, name);
                 }
             };
-            // Nothing under the bottom bar is shaded.
-            let (width, height) = self.world_size();
-            let rows = self.drawn_rows();
-            if rows < height {
-                pass.set_scissor_rect(0, 0, width, rows);
-            }
+            // Nothing under the interface's opaque parts is shaded.
+            draw_calls += self.mask.draw(&mut pass);
             pass.set_bind_group(0, &terrain.bind_group, &[]);
             // Everything opaque that stands on the ground first, the ground
             // after: its costly pixels behind trees, soldiers and buildings
@@ -3992,7 +4480,7 @@ impl Renderer {
                     Part::World,
                     self.ultra
                         .as_ref()
-                        .map(|u| &u.scenery)
+                        .map(|u| &u.now.scenery)
                         .or_else(|| other.map(|o| &o.scenery)),
                 )
             } else {
@@ -4008,12 +4496,35 @@ impl Renderer {
             soldiers_drawn = drawn;
             triangles = tris + scenery_tris;
             split(&mut pass, "world/soldiers");
+            if self.options.draw_terrain
+                && let Some(grass) = self.ultra.as_ref().and_then(|u| u.now.grass.as_ref())
+            {
+                let (calls, tris) = grass.draw(&mut pass);
+                draw_calls += calls;
+                triangles += tris;
+            }
             draw_calls += draw_terrain(&mut pass, TerrainPass::Camera);
             split(&mut pass, "world/terrain");
             draw_calls += draw_boxes(&mut pass, other.map_or(&self.block_pipeline, |o| &o.block));
-            draw_calls += self.soldiers.draw_contacts(&mut pass);
+            // Patches in place of shadow at the feet; among grass, which has
+            // the real one, they only blot it.
+            if self.quality.spend.blades == 0
+                || self.ultra.as_ref().is_none_or(|u| u.now.grass.is_none())
+            {
+                draw_calls += self.soldiers.draw_contacts(&mut pass);
+            }
+            // The water over its bed and all that stands in it.
+            if self.options.draw_terrain
+                && self.quality.tier != Tier::Standard
+                && let Some(w) = &self.water
+            {
+                let (calls, tris) = w.draw(&mut pass);
+                draw_calls += calls;
+                triangles += tris;
+            }
+            split(&mut pass, "world/water");
             // The sky last, at the far plane: only pixels nothing covered.
-            pass.set_pipeline(&self.sky_pipeline);
+            pass.set_pipeline(other.map_or(&self.sky_pipeline, |o| &o.sky));
             pass.draw(0..3, 0..1);
             draw_calls += 1;
             split(&mut pass, "world/boxes+sky");
@@ -4028,10 +4539,44 @@ impl Renderer {
             );
             split(&mut pass, "world/particles");
             drop(pass);
+            if let Some(t) = &self.temporal {
+                let depth = &self.world_targets.depth;
+                if let Some(mut pass) = t.motion_pass(&mut encoder, depth, timer.as_mut()) {
+                    draw_calls += self.soldiers.draw_motion(&mut pass);
+                }
+                t.gather(&mut encoder, timer.as_mut());
+                draw_calls += 1;
+            }
             draw_calls += self
                 .post
                 .glow(&mut encoder, &self.post_targets, timer.as_mut());
         }
+        let size = (self.config.width, self.config.height);
+        let scroll = (self.scroll.as_ref()).filter(|s| s.prepare(&self.queue, size));
+        let photo = photo.then(|| {
+            let mut config = screen::image_config(size.0, size.1);
+            config.format = self.config.format;
+            let picture = screen::image(&self.device, &config);
+            let target = picture.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("photograph"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations::default(),
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(self.post.composite());
+            pass.set_bind_group(0, self.post_targets.composite_group(), &[]);
+            pass.draw(0..3, 0..1);
+            draw_calls += 1;
+            picture
+        });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("screen"),
@@ -4057,19 +4602,23 @@ impl Renderer {
                 multiview_mask: None,
             });
             if !bare {
-                // Nor is the world composed under the bottom bar.
-                let (width, height) = (self.config.width, self.config.height);
-                let rows = ((height as f32 * (1.0 - self.cut())).ceil() as u32).clamp(1, height);
-                if rows < height {
-                    pass.set_scissor_rect(0, 0, width, rows);
-                }
+                // Nor is the world composed under them.
+                let size = (self.config.width, self.config.height);
+                let (mut hidden, mut shown) = (Vec::new(), Vec::new());
+                covered::hidden(covered, size, &mut hidden);
+                covered::shown(&hidden, size, &mut shown);
                 pass.set_pipeline(self.post.composite());
-                pass.set_bind_group(0, &self.post_targets.composite_group, &[]);
-                pass.draw(0..3, 0..1);
-                draw_calls += 1;
-                if rows < height {
-                    pass.set_scissor_rect(0, 0, width, height);
+                pass.set_bind_group(0, self.post_targets.composite_group(), &[]);
+                for [left, top, right, foot] in shown {
+                    pass.set_scissor_rect(left, top, right - left, foot - top);
+                    pass.draw(0..3, 0..1);
+                    draw_calls += 1;
                 }
+                pass.set_scissor_rect(0, 0, size.0, size.1);
+            }
+            if let Some(s) = scroll {
+                s.draw(&mut pass);
+                draw_calls += 1;
             }
             if ui_visible {
                 pass.set_pipeline(&self.ui.pipeline);
@@ -4090,9 +4639,31 @@ impl Renderer {
         if let Some(t) = &mut timer {
             t.resolve(&mut encoder);
         }
-        self.queue.submit([encoder.finish()]);
+        let submitted = self.queue.submit([encoder.finish()]);
+        // A window makes the game wait for the GPU; an image does not, and
+        // frames would pile up by the thousand, with gigabytes held for them.
+        if let screen::Drawn::Image(_) = &surface_texture
+            && let Some(before) = self.image_frame.replace(submitted)
+        {
+            let wait = wgpu::PollType::Wait {
+                submission_index: Some(before),
+                timeout: Some(std::time::Duration::from_secs(60)),
+            };
+            let asked = std::time::Instant::now();
+            if let Err(e) = self.device.poll(wait) {
+                gc_platform::logln!("waiting for the GPU: {e}");
+            }
+            self.waited += asked.elapsed();
+        }
+        if let Some(picture) = photo {
+            self.photo_wanted = false;
+            self.photo = screen::photograph(&self.device, &self.queue, &picture);
+        }
+        screen::shoot(&self.device, &self.queue, surface_texture.texture());
         if let screen::Drawn::Window(t) = surface_texture {
+            let asked = std::time::Instant::now();
             self.queue.present(t);
+            self.waited += asked.elapsed();
         }
         if let Some(mut t) = timer {
             t.after_submit(&self.device);
@@ -4283,6 +4854,46 @@ impl<'a> Target<'a> {
     }
 }
 
+/// The sky: one triangle at the far plane, drawn after everything else.
+pub(crate) fn make_sky_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    hdr: Hdr,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("sky"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_sky"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: hdr.multisample(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_sky"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: hdr.format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 /// The pipeline that draws the boxes: `entry` is the vertex shader, `color`
 /// the target (and its fragment shader).
 fn make_block_pipeline(
@@ -4441,10 +5052,8 @@ fn make_overlay(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("overlay.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay.wgsl").into()),
-    });
+    let shader =
+        crate::shader::module(device, "overlay.wgsl", include_str!("shaders/overlay.wgsl"));
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("overlay"),
         layout: Some(&pipeline_layout),
@@ -4511,8 +5120,9 @@ fn make_world_targets(
     (width, height): (u32, u32),
     hdr: Hdr,
     transient_saves_memory: bool,
+    keep_depth: bool,
 ) -> WorldTargets {
-    let image = |label, format: wgpu::TextureFormat| {
+    let image = |label, format: wgpu::TextureFormat, kept: bool| {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
@@ -4528,11 +5138,15 @@ fn make_world_targets(
             // resolved), so on Apple GPUs they can live in on-chip tile
             // memory only (zero bytes of RAM). A no-op elsewhere.
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TRANSIENT_ATTACHMENT,
+                | if kept {
+                    wgpu::TextureUsages::TEXTURE_BINDING
+                } else {
+                    wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+                },
             view_formats: &[],
         });
         let texel = u64::from(format.block_copy_size(None).unwrap_or(4));
-        let bytes = if transient_saves_memory {
+        let bytes = if transient_saves_memory && !kept {
             0
         } else {
             u64::from(width) * u64::from(height) * u64::from(hdr.samples) * texel
@@ -4542,9 +5156,9 @@ fn make_world_targets(
             bytes,
         )
     };
-    let (depth, depth_bytes) = image("depth", DEPTH_FORMAT);
+    let (depth, depth_bytes) = image("depth", DEPTH_FORMAT, keep_depth);
     let (color, color_bytes) = if hdr.samples > 1 {
-        let (view, bytes) = image("multisampled hdr", hdr.format);
+        let (view, bytes) = image("multisampled hdr", hdr.format, false);
         (Some(view), bytes)
     } else {
         (None, 0)
@@ -4587,7 +5201,7 @@ fn level_indices(level: usize) -> std::ops::Range<u32> {
 /// The level of detail for a chunk with these coordinates, seen from `eye`:
 /// by the distance to the nearest point of the chunk's box, so a big chunk
 /// is as fine as its nearest corner needs.
-fn chunk_level(eye: Vec3, chunk: [u32; 2], max_height: f32) -> usize {
+fn chunk_level(eye: Vec3, chunk: [i32; 2], max_height: f32) -> usize {
     let size = CHUNK_TILES as f32;
     let min = Vec3::new(chunk[0] as f32 * size, 0.0, chunk[1] as f32 * size);
     let max = Vec3::new(min.x + size, max_height, min.z + size);
@@ -4613,6 +5227,48 @@ fn chunk_instance(levels: &[u8], chunks_per_side: u32, chunk: [u32; 2]) -> [u32;
     let north = if z > 0 { at(x, z - 1) } else { own };
     let south = if z + 1 < n { at(x, z + 1) } else { own };
     [x, z, own | west << 2 | east << 4 | north << 6 | south << 8]
+}
+
+/// A depth image `side` texels a side for the sun's pass.
+fn depth_map(
+    device: &wgpu::Device,
+    label: &str,
+    side: u32,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: SHADOW_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+        view_formats: &[],
+    })
+}
+
+/// The sun's shadow map, and the kept one of what holds still.
+fn sun_maps(device: &wgpu::Device, side: u32) -> [wgpu::Texture; 2] {
+    use wgpu::TextureUsages as Use;
+    [
+        depth_map(
+            device,
+            "sun shadow map",
+            side,
+            Use::TEXTURE_BINDING | Use::COPY_DST,
+        ),
+        depth_map(
+            device,
+            "sun shadow of what holds still",
+            side,
+            Use::COPY_SRC,
+        ),
+    ]
 }
 
 /// What the kept shadow map of what holds still was drawn for
@@ -4680,10 +5336,10 @@ enum TerrainPass {
 }
 
 /// The chunks one pass draws, grouped by level of detail so that each
-/// level is one instanced draw.
+/// level is one instanced draw; last, those with a ditch in them.
 #[derive(Clone, Default, PartialEq)]
 struct ChunkList {
-    levels: [Vec<[u32; 3]>; TERRAIN_LEVELS],
+    levels: [Vec<[u32; 3]>; TERRAIN_LEVELS + 1],
 }
 
 impl ChunkList {
@@ -4729,6 +5385,29 @@ fn unit_planes(planes: [Vec4; 6]) -> [Vec4; 6] {
 const FLOOR_MARGIN: f32 = 1.0;
 /// Texels of the sun's map a shadow's soft edge can reach past its caster.
 const SOFT_TEXELS: f32 = 8.0;
+
+/// The lowest and highest of the `side` by `side` `heights` that the drawn
+/// ground nearest each may be read from: half a tile round, and the sample
+/// past that.
+fn reaches(heights: &[u16], side: usize, per_tile: usize) -> Vec<[u16; 2]> {
+    let radius = per_tile.div_ceil(2) + 1;
+    let about = |i: usize| i.saturating_sub(radius)..(i + radius + 1).min(side);
+    let span = |all: &mut dyn Iterator<Item = [u16; 2]>| {
+        all.fold([u16::MAX, 0], |[l, h], [low, high]| {
+            [l.min(low), h.max(high)]
+        })
+    };
+    // Along the rows, then across them.
+    let rows: Vec<[u16; 2]> = (0..heights.len())
+        .map(|i| {
+            let (row, x) = (i / side * side, i % side);
+            span(&mut heights[row..][about(x)].iter().map(|&h| [h, h]))
+        })
+        .collect();
+    (0..heights.len())
+        .map(|i| span(&mut about(i / side).map(|z| rows[z * side + i % side])))
+        .collect()
+}
 
 /// The lowest ground of each chunk of `t`, row by row, `chunks` a side.
 fn chunk_floors(t: &Terrain<'_>, chunks: u32) -> Vec<f32> {
@@ -4825,6 +5504,27 @@ fn trample_blank_view(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Textu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each sample's reach is the lowest and highest of the samples round it
+    /// that the drawn ground there may be read from, at the map's edges too.
+    #[test]
+    fn a_samples_reach_holds_all_the_ground_near_it() {
+        let side = 9;
+        let heights: Vec<u16> = (0..side * side)
+            .map(|i| ((i * 7919 + (i / side) * 104_729) % 65_536) as u16)
+            .collect();
+        for (per_tile, radius) in [(1, 2), (2, 2), (4, 3)] {
+            let reach = reaches(&heights, side, per_tile);
+            for (i, &got) in reach.iter().enumerate() {
+                let near = (heights.iter().enumerate())
+                    .filter(|(k, _)| (k / side).abs_diff(i / side) <= radius)
+                    .filter(|(k, _)| (k % side).abs_diff(i % side) <= radius)
+                    .map(|(_, &h)| h);
+                let want = [near.clone().min().unwrap(), near.max().unwrap()];
+                assert_eq!(got, want, "sample {i}, {per_tile} a tile");
+            }
+        }
+    }
 
     /// The slope map, filtered, gives the smooth ground's normal as the
     /// terrain shader used to work it out: from the bilinear height a sample
@@ -5030,7 +5730,7 @@ mod tests {
         let proj = perspective(1.0, 1.5, 0.5, 500.0);
         let on_screen = Vec3::new(0.0, 1.0, -25.0);
         let behind = Vec3::new(0.0, 1.0, 25.0);
-        let cull = Cull::new(proj * view, proj * view, None);
+        let cull = Cull::new(proj * view, None);
         assert!(cull.sees(on_screen, 1.0));
         assert!(!cull.sees(behind, 1.0));
         // A soldier's size counts: its edge reaches the screen.
@@ -5042,13 +5742,10 @@ mod tests {
         let sun_view = look_at_mat4(Vec3::new(0.0, 50.0, 30.0), Vec3::ZERO, Vec3::Y);
         let sun_proj =
             glam::camera::rh::proj::directx::orthographic(-40.0, 40.0, -40.0, 40.0, 0.0, 200.0);
-        let cull = Cull::new(proj * view, proj * view, Some((sun_proj * sun_view, None)));
+        let cull = Cull::new(proj * view, Some((sun_proj * sun_view, None)));
         assert!(cull.sees(behind, 1.0));
         assert!(Cull::EVERYTHING.sees(behind, 0.0));
-        assert!(
-            Cull::new(Mat4::from_cols_array(&[f32::NAN; 16]), Mat4::IDENTITY, None)
-                .sees(behind, 0.0)
-        );
+        assert!(Cull::new(Mat4::from_cols_array(&[f32::NAN; 16]), None).sees(behind, 0.0));
     }
 
     /// The test by shadows: no caster whose shadow can be seen is left out,
@@ -5083,14 +5780,20 @@ mod tests {
             );
             let camera = perspective(0.61, 1.7, 1.0, 1080.0)
                 * look_at_mat4(focus + away * back, focus, Vec3::Y);
-            let (sun_map, texel) =
-                shadows::sun_view_proj(camera, sun, 512.0, top + 6.0, shadows::SHADOW_RANGE);
+            let (sun_map, texel) = shadows::sun_view_proj(
+                camera,
+                sun,
+                512.0,
+                top + 6.0,
+                shadows::SHADOW_RANGE,
+                SHADOW_SIZE,
+            );
             let sweep = Sweep {
                 toward_sun: sun,
                 floor,
                 soft: texel,
             };
-            let cull = Cull::new(camera, camera, Some((sun_map, Some(sweep))));
+            let cull = Cull::new(camera, Some((sun_map, Some(sweep))));
             let planes = unit_planes(frustum_planes(camera));
             for _ in 0..600 {
                 let spread = back * 3.0;
@@ -5250,15 +5953,28 @@ mod tests {
         let post = |high| variant::select(include_str!("shaders/post.wgsl"), high);
         let mut sources = vec![
             include_str!("shaders/overlay.wgsl").to_string(),
+            include_str!("shaders/covered.wgsl").to_string(),
             include_str!("shaders/ui.wgsl").to_string(),
+            include_str!("shaders/scroll.wgsl").to_string(),
             // The ground marks' passes (one text, no variants).
             include_str!("shaders/trample.wgsl").to_string(),
         ];
         // Ultra's shadows and light in the air (the three Ultra entries
         // splice them in; each must also translate to Metal).
         sources.push(rock::world_source_ultra().expect("the Ultra shadows splice in"));
+        sources.push(plants::shader_source());
+        sources.push(particles::battle_fx::source());
+        sources.push(particles::spells::source());
+        sources.push(water::source().expect("the Ultra text"));
+        // The realistic look's weather, on High and on Ultra, and its sky.
+        let weather = weather::apply(&rock::world_body(true)).expect("the weather goes in");
+        let ultra = shadow_ultra::apply(&weather).expect("the Ultra shadows still splice in");
+        sources.push(rock::world_head() + &weather);
+        sources.push(rock::world_head() + &ultra);
+        sources.push(weather::sky_source());
         for high in [false, true] {
-            sources.push(rock::world_source_for(high));
+            let world = rock::world_source_for(high);
+            sources.push(world);
             sources.push(post(high));
             sources.push(scenery::shader_source_for(high));
             sources.push(particles::shader_source_for(high));
@@ -5364,10 +6080,11 @@ mod tests {
     #[test]
     fn globals_layout_is_stable() {
         // 3 matrices, 14 vectors, 48 for the lights, 4 appended, then Ultra's
-        // sixteen more lights and the ground marks' vector.
+        // sixteen more lights, the ground marks' vector, the lights' grid
+        // and the Gut Fog's banks.
         assert_eq!(
             size_of::<Globals>(),
-            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 1) * 16
+            (3 * 4 + 14 + 2 * BASE_LIGHTS + 4 + 2 * (MAX_LIGHTS - BASE_LIGHTS) + 2 + 128 + 4) * 16
         );
         assert_eq!(size_of::<Globals>() % 16, 0);
         assert_eq!(std::mem::offset_of!(Globals, quality), 1184);
@@ -5391,7 +6108,7 @@ mod tests {
             .filter(|n| !n.is_empty())
             .collect();
         assert_eq!(
-            &names[names.len() - 7..],
+            &names[names.len() - 10..],
             [
                 "lights",
                 "quality",
@@ -5399,7 +6116,10 @@ mod tests {
                 "ext",
                 "fx",
                 "lights_extra",
-                "marks"
+                "marks",
+                "light_area",
+                "light_cells",
+                "gut"
             ]
         );
     }

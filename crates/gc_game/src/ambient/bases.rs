@@ -30,7 +30,7 @@ pub(super) const MOST_DT: f32 = 0.25;
 const OUTSIDE: f32 = 0.1;
 
 /// Whether a building of this role is lived or worked in.
-fn lived_in(role: Role) -> bool {
+pub fn lived_in(role: Role) -> bool {
     !matches!(
         role,
         Role::Wall
@@ -39,6 +39,8 @@ fn lived_in(role: Role) -> bool {
             | Role::Dam
             | Role::Stakes
             | Role::Barricade
+            | Role::Bank
+            | Role::Channel
             | Role::Trap
     )
 }
@@ -171,6 +173,8 @@ mod tests {
             role,
             finished,
             hp,
+            building: 0,
+            takes_fire: true,
             part: Part::None,
         }
     }

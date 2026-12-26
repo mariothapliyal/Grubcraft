@@ -9,10 +9,10 @@
 
 use std::fmt::Write as _;
 
-use crate::draw::{Color, DrawList, LINE_H, Rect, fit, text_width, wrap};
+use crate::draw::{Color, DrawList, LINE_H, Rect, SMALL, fit, text_width, wrap};
 use crate::hud::{
     HudEvent, HudInput, WIDGET_QUEUE, WIDGET_TIPS, draw_portrait, health_color, ink_meter,
-    label_lines, linen_light, muted_ink,
+    label_lines, muted_ink, raised,
 };
 use crate::icons::{self, Icon};
 use crate::lobby::thousands;
@@ -20,12 +20,17 @@ use crate::match_kit::KitTip;
 use crate::portraits;
 use crate::ui::{Press, theme};
 
-/// Room between the items of the top bar.
+/// Room between the items of the top bar, and where they are many.
 const TOP_GAP: i32 = 24;
+const TOP_GAP_TIGHT: i32 = 14;
 /// A Grub gathering spot on the minimap: a warm gold.
-pub const GRUB_NODE: [u8; 3] = [230, 190, 60];
+pub const GRUB_NODE: [u8; 3] = bare(theme::GRUB);
 /// A Marrow gathering spot on the minimap: bone white.
-pub const MARROW_NODE: [u8; 3] = [235, 225, 200];
+pub const MARROW_NODE: [u8; 3] = bare(theme::MARROW);
+
+const fn bare([r, g, b, _]: Color) -> [u8; 3] {
+    [r, g, b]
+}
 /// How many queue slots the tray shows.
 pub const QUEUE_SLOTS: usize = 5;
 pub(crate) const QUEUE_SLOT_MAX_W: i32 = 64;
@@ -38,6 +43,9 @@ pub(crate) const CARD_GAP: i32 = 4;
 pub struct TopBar {
     pub grub: u32,
     pub marrow: u32,
+    /// What came in over the last minute.
+    pub grub_rate: u32,
+    pub marrow_rate: u32,
     pub supply_used: u32,
     pub supply_cap: u32,
     /// Percent of gathered Grub kept (100 = no upkeep).
@@ -103,6 +111,11 @@ pub struct StructurePanel<'a> {
     pub building: Option<u8>,
     /// Its tier upgrade: what it becomes and percent done.
     pub upgrading: Option<(&'a str, u8)>,
+    /// What a building of yours studies, and percent done.
+    pub studying: Option<(&'a str, u8)>,
+    /// What it makes ("Grubling, Spearman"); empty for one that trains
+    /// nothing, which has no queue slots.
+    pub makes: &'a str,
     /// Its training queue, front first (at most 5 are shown).
     pub queue: &'a [QueueItem<'a>],
     /// Larvae ready here and the most it holds (None for a building with none).
@@ -121,6 +134,9 @@ pub struct StructurePanel<'a> {
     /// A gate of yours: a line on how it is set, and one on whether it is
     /// open right now (None for any other building).
     pub gate: Option<(&'a str, &'a str)>,
+    /// A worn wall tile: how far gone it is, and what that means (None for
+    /// a sound one, or any other building). Drawn beside the card.
+    pub wear: Option<(&'a str, &'a str)>,
     /// A dam of yours: its reservoir (None for any other building).
     pub dam: Option<DamPanel<'a>>,
     /// Whether it has tips, and whether they are showing: draws the info
@@ -159,6 +175,8 @@ pub struct TipsCard<'a> {
 
 /// Width of the tips card.
 const TIPS_W: i32 = 400;
+/// Room beside a worn wall's card for what it says.
+const WEAR_W: i32 = 280;
 /// Room the info button takes at the right of the building's card.
 const INFO_W: i32 = 26;
 
@@ -237,72 +255,184 @@ fn top_item(
     }
     draw.text(x, y, 1, muted_ink(), label);
     draw.text_bold(vx, y, 1, color, value);
-    Some(end + TOP_GAP)
+    Some(end)
 }
 
-/// An icon with its number: Grub, Marrow or Supply.
-fn icon_item(
-    draw: &mut DrawList,
-    x: i32,
-    area: Rect,
+/// Grub, Marrow or Supply: its picture, how much there is of it, and under
+/// that its name.
+#[derive(Clone)]
+struct Stock {
     icon: Icon,
-    dye: Color,
-    value: &str,
     color: Color,
-) -> Option<i32> {
-    let end = x + 28 + text_width(value, 1);
-    if end > area.right() {
-        return None;
-    }
-    icons::icon(
-        draw,
-        Rect::new(x, area.y + (area.h - 24) / 2, 24, 24),
-        icon,
-        dye,
-    );
-    let y = area.y + (area.h - 16) / 2;
-    draw.text_bold(x + 28, y, 1, color, value);
-    Some(end + TOP_GAP)
+    value: String,
+    value_color: Color,
+    /// "+210" a minute, or nothing.
+    more: String,
+    name: &'static str,
+    /// What it is for, after its name where there is room.
+    purpose: &'static str,
 }
 
-/// One item of the top bar, drawn at an x; where the next goes, if it fit.
+/// The side of a stock's picture.
+const STOCK_ICON: i32 = 28;
+
+impl Stock {
+    /// Draw it at `x`, with its purpose if `roomy`. Returns where it ends,
+    /// or `None` when that is past `area`.
+    fn draw(&self, draw: &mut DrawList, x: i32, area: Rect, roomy: bool) -> Option<i32> {
+        let left = x + STOCK_ICON + 6;
+        let more_x = left + text_width(&self.value, 1) + 6;
+        let name_w = text_width(self.name, SMALL);
+        let mut end = more_x - 6 + text_width(&self.more, SMALL);
+        if !self.more.is_empty() {
+            end += 6;
+        }
+        end = end.max(left + name_w);
+        if roomy {
+            end = end.max(left + name_w + 5 + text_width(self.purpose, SMALL));
+        }
+        if end > area.right() {
+            return None;
+        }
+        let y = area.y + (area.h - 31) / 2;
+        let at = Rect::new(
+            x,
+            area.y + (area.h - STOCK_ICON) / 2,
+            STOCK_ICON,
+            STOCK_ICON,
+        );
+        icons::icon(draw, at, self.icon, self.color);
+        draw.text_bold(left, y, 1, self.value_color, &self.value);
+        draw.text(more_x, y + 3, SMALL, theme::GOOD_INK, &self.more);
+        draw.text(left, y + 17, SMALL, self.color, self.name);
+        if roomy {
+            let x = left + name_w + 5;
+            draw.text(x, y + 17, SMALL, muted_ink(), self.purpose);
+        }
+        Some(end)
+    }
+}
+
+/// The three stocks at the top left, and what their tooltips say.
+pub(crate) const STOCK_TIPS: [(&str, &str); 3] = [
+    (
+        "Grub",
+        "The golden food that wells up from the fallen Titan. Every building, worker and \
+         regiment costs some. It comes from seeps, the amber pools on the ground and the \
+         gold dots on the small map.",
+    ),
+    (
+        "Marrow",
+        "What is left inside the Titan's bones. Rare: it pays for the next tier, elite \
+         troops, heroes and most research. It comes from veins, the bones that stand out \
+         of the ground and the white diamonds on the small map. You need none at tier 1.",
+    ),
+    (
+        "Supply",
+        "How many mouths you have, and how many you can feed. At the limit nothing more \
+         can be trained: build more housing to raise it.",
+    ),
+];
+
+/// One item of the top bar, drawn at an x; where it ends, if it fit.
 type TopItem = Box<dyn Fn(&mut DrawList, i32) -> Option<i32>>;
 
 /// Draw the economy along the top bar's `area`: Grub, Marrow and Supply as
 /// pictures with numbers, then the faction meters. Items that do not fit
 /// before the status chips are left out.
-pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) {
+/// Hands back where the three stocks stand.
+pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) -> Vec<Rect> {
+    let mut stocks = Vec::new();
+    let mut probe = DrawList::default();
+    let fits = |gap, roomy, probe: &mut DrawList| {
+        resources_end(probe, far(area), t, gap, roomy, &mut Vec::new()) <= area.right()
+    };
+    let (gap, roomy) = if fits(TOP_GAP, true, &mut probe) {
+        (TOP_GAP, true)
+    } else if fits(TOP_GAP, false, &mut probe) {
+        (TOP_GAP, false)
+    } else {
+        (TOP_GAP_TIGHT, false)
+    };
+    resources_end(draw, area, t, gap, roomy, &mut stocks);
+    stocks
+}
+
+/// `area` with room for anything, to measure with.
+fn far(area: Rect) -> Rect {
+    Rect::new(area.x, area.y, 1 << 14, area.h)
+}
+
+/// How wide the whole economy is at its closest.
+pub(crate) fn resources_width(t: &TopBar) -> i32 {
+    let area = far(Rect::new(0, 0, 0, 40));
+    let mut probe = DrawList::default();
+    resources_end(&mut probe, area, t, TOP_GAP_TIGHT, false, &mut Vec::new())
+}
+
+/// Draw the items that fit with `gap` between them; where the last ends.
+/// Each stock's place is added to `stocks`.
+fn resources_end(
+    draw: &mut DrawList,
+    area: Rect,
+    t: &TopBar,
+    gap: i32,
+    roomy: bool,
+    stocks: &mut Vec<Rect>,
+) -> i32 {
     let y = area.y + (area.h - 16) / 2;
     let limit = area.right();
     let ink = theme::INK;
     let mut x = area.x;
-    let supply = format!("{}/{}", t.supply_used, t.supply_cap);
-    let supply_color = if t.supply_used >= t.supply_cap {
-        theme::MADDER
+    let supply_color = if t.supply_used >= t.supply_cap && t.supply_used > 0 {
+        theme::BAD_INK
     } else {
-        ink
+        theme::LINEN
     };
+    let rate = |n: u32| match n {
+        0 => String::new(),
+        n => format!("+{} a min", thousands(n)),
+    };
+    let three = [
+        Stock {
+            icon: Icon::Grub,
+            color: theme::GRUB,
+            value: thousands(t.grub),
+            value_color: theme::LINEN,
+            more: rate(t.grub_rate),
+            name: "Grub",
+            purpose: "pays for everything",
+        },
+        Stock {
+            icon: Icon::Marrow,
+            color: theme::MARROW,
+            value: thousands(t.marrow),
+            value_color: theme::LINEN,
+            more: rate(t.marrow_rate),
+            name: "Marrow",
+            purpose: "rare, for elites and tiers",
+        },
+        Stock {
+            icon: Icon::Supply,
+            color: theme::WOAD_INK,
+            value: format!("{}/{}", t.supply_used, t.supply_cap),
+            value_color: supply_color,
+            more: String::new(),
+            name: "Supply",
+            purpose: "army room",
+        },
+    ];
     let mut items: Vec<TopItem> = Vec::new();
-    let (grub, marrow) = (thousands(t.grub), thousands(t.marrow));
-    items.push(Box::new(move |d, x| {
-        icon_item(d, x, area, Icon::Grub, theme::WODE, &grub, ink)
-    }));
-    items.push(Box::new(move |d, x| {
-        icon_item(d, x, area, Icon::Marrow, ink, &marrow, ink)
-    }));
-    items.push(Box::new(move |d, x| {
-        icon_item(d, x, area, Icon::Supply, theme::WOAD, &supply, supply_color)
-    }));
     if t.larva_room > 0 {
         let larvae = format!("{}/{}", t.larvae, t.larva_room);
-        let color = if t.larvae == 0 { theme::MADDER } else { ink };
+        let color = if t.larvae == 0 { theme::BAD_INK } else { ink };
         items.push(Box::new(move |d, x| {
             top_item(d, x, y, limit, "Larvae", &larvae, color)
         }));
     }
     if t.resonance > 0 || t.chords > 0 {
         let color = if t.resonance >= RESONANCE_FULL {
-            theme::WODE
+            theme::GOOD_INK
         } else {
             ink
         };
@@ -319,7 +449,7 @@ pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) {
     }
     if let Some(honor) = t.honor {
         let color = if honor >= HONOR_FULL {
-            theme::WODE
+            theme::GOOD_INK
         } else {
             ink
         };
@@ -330,7 +460,7 @@ pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) {
     }
     if let Some(tithe) = t.tithe {
         let color = if tithe >= TITHE_FULL {
-            theme::WODE
+            theme::GOOD_INK
         } else {
             ink
         };
@@ -340,22 +470,33 @@ pub(crate) fn draw_resources(draw: &mut DrawList, area: Rect, t: &TopBar) {
         }));
     }
     if t.walled {
+        // Where room is short the word says it alone.
+        let label = if gap == TOP_GAP { "Town" } else { "" };
         items.push(Box::new(move |d, x| {
-            top_item(d, x, y, limit, "Town", "Walled", theme::WODE)
+            top_item(d, x, y, limit, label, "Walled", theme::GOOD_INK)
         }));
     }
     if t.upkeep_percent < 100 {
         let value = format!("{}%", t.upkeep_percent);
         items.push(Box::new(move |d, x| {
-            top_item(d, x, y, limit, "Upkeep", &value, theme::MADDER)
+            top_item(d, x, y, limit, "Upkeep", &value, theme::BAD_INK)
         }));
+    }
+    let mut end = area.x;
+    for stock in three {
+        let Some(e) = stock.draw(draw, x, area, roomy) else {
+            return end;
+        };
+        stocks.push(Rect::new(x, area.y, e - x, area.h));
+        (end, x) = (e, e + gap);
     }
     for item in items {
         match item(draw, x) {
-            Some(next) => x = next,
+            Some(e) => (end, x) = (e, e + gap),
             None => break,
         }
     }
+    end
 }
 
 /// A gathering spot's colour, on the minimap and the field alike: gold
@@ -372,6 +513,22 @@ pub fn node_color(marrow: bool, dry: bool) -> [u8; 3] {
 /// The tooltip id of the first queue slot.
 const TIP_QUEUE: u32 = 160;
 
+/// Whether a building's panel has queue slots.
+fn has_queue(s: &StructurePanel) -> bool {
+    !s.makes.is_empty() || !s.queue.is_empty()
+}
+
+/// How wide a building's panel is in the tray.
+pub(crate) fn structure_width(s: &StructurePanel) -> i32 {
+    let slots = QUEUE_SLOTS as i32 * (QUEUE_SLOT_MAX_W + CARD_GAP);
+    let beside = match s.wear {
+        _ if has_queue(s) => slots,
+        Some(_) => WEAR_W,
+        None => 0,
+    };
+    STRUCT_CARD_W + beside
+}
+
 /// A selected building in the tray row `row`: its card, then the queue slots.
 /// Hands back the tooltip of the filled slot under the mouse.
 pub(crate) fn draw_structure(
@@ -382,7 +539,9 @@ pub(crate) fn draw_structure(
     s: &StructurePanel,
     events: &mut Vec<HudEvent>,
 ) -> Option<KitTip> {
-    let card = Rect::new(row.x, row.y, STRUCT_CARD_W.min(row.w / 2), row.h.min(126));
+    let queues = has_queue(s);
+    let card_w = if queues { row.w / 2 } else { row.w };
+    let card = Rect::new(row.x, row.y, STRUCT_CARD_W.min(card_w), row.h.min(126));
     draw_structure_card(draw, card, s);
     if let Some(open) = s.tips_open {
         let r = Rect::new(
@@ -402,24 +561,49 @@ pub(crate) fn draw_structure(
             events.push(HudEvent::ToggleTips);
         }
         let lit = open || held || r.contains(input.mouse.0, input.mouse.1);
-        draw.boxed(r, if lit { theme::WELD } else { theme::LINEN }, 2);
-        icons::icon(draw, r.inset(2), Icon::Info, theme::INK);
+        draw.boxed(r, if lit { theme::WELD } else { theme::GROUND }, 2);
+        let ink = if lit { theme::EDGE } else { theme::INK };
+        icons::icon(draw, r.inset(2), Icon::Info, ink);
     }
 
     let left = card.right() + CARD_GAP;
+    // Walls have no queue, so what a worn one says has the room.
+    if let Some((head, text)) = s.wear.filter(|_| !queues) {
+        draw.text_bold(left, row.y + 4, 1, theme::MADDER, head);
+        let lines = wrap(text, 1, (row.right() - left).max(0));
+        for (i, line) in lines.iter().enumerate() {
+            let y = row.y + 4 + LINE_H * (i as i32 + 1);
+            if y + LINE_H > row.bottom() {
+                break;
+            }
+            draw.text(left, y, 1, muted_ink(), line);
+        }
+    }
     let gaps = (QUEUE_SLOTS as i32 - 1) * CARD_GAP;
     let slot_w = ((row.right() - left - gaps) / QUEUE_SLOTS as i32).min(QUEUE_SLOT_MAX_W);
-    if slot_w < 24 {
+    if slot_w < 24 || !queues {
         return None;
     }
     let slot_h = slot_w.min(row.h);
+    if !s.makes.is_empty() {
+        let y = row.y + slot_h + 8;
+        for (i, line) in wrap(&format!("Makes: {}", s.makes), 1, row.right() - left)
+            .iter()
+            .take(((row.bottom() - y) / LINE_H).max(0) as usize)
+            .enumerate()
+        {
+            draw.text(left, y + LINE_H * i as i32, 1, muted_ink(), line);
+        }
+    }
     let mut tip = None;
     for i in 0..QUEUE_SLOTS {
         let rect = Rect::new(left + i as i32 * (slot_w + CARD_GAP), row.y, slot_w, slot_h);
         let Some(item) = s.queue.get(i) else {
-            draw.boxed(rect, theme::LINEN, 2);
+            draw.boxed(rect, theme::GROUND, 2);
             continue;
         };
+        // Only the last of the queue can be taken off, whichever is clicked.
+        let last = i + 1 == s.queue.len();
         let hot = rect.contains(input.mouse.0, input.mouse.1);
         let (clicked, _) = press.widget(
             WIDGET_QUEUE + i as u32,
@@ -435,7 +619,7 @@ pub(crate) fn draw_structure(
         if let Some(cell) = portraits::cell(item.name) {
             portraits::framed(draw, rect, cell, s.color);
         } else {
-            draw.boxed(rect, theme::LINEN_DK, 2);
+            draw.boxed(rect, theme::LINE, 2);
             for (k, line) in label_lines(item.name, inner.w).iter().enumerate() {
                 draw.text(inner.x, inner.y + 14 * k as i32, 1, theme::INK, line);
             }
@@ -448,6 +632,11 @@ pub(crate) fn draw_structure(
                 f32::from(item.progress.min(100)) / 100.0,
                 theme::WELD,
             );
+        }
+        if last {
+            let x = Rect::new(rect.right() - 13, rect.y + 1, 12, 12);
+            draw.rect(x, theme::MADDER);
+            icons::icon(draw, x, Icon::Cross, theme::LINEN);
         }
         if hot {
             draw.border(rect, 2, theme::WELD);
@@ -465,7 +654,7 @@ pub(crate) fn draw_structure(
 
 /// The building's own card: portrait, name, hit points and what it is doing.
 fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
-    draw.boxed(r, theme::LINEN_DK, 2);
+    draw.boxed(r, theme::LINE, 2);
     let inner = r.inset(5);
     let side = inner.h.min(56);
     let portrait = Rect::new(inner.x, inner.y, side, side);
@@ -489,21 +678,24 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
     draw.text(x, inner.y + 34, 1, muted_ink(), &fit(&numbers, 1, room));
 
     let state = if let Some(done) = s.building {
-        Some((format!("Building {}%", done.min(100)), theme::WOAD))
+        Some((format!("Building {}%", done.min(100)), theme::WOAD_INK))
     } else if let Some((to, done)) = s.upgrading {
-        Some((format!("Upgrading to {to} {}%", done.min(100)), theme::WOAD))
+        Some((
+            format!("Upgrading to {to} {}%", done.min(100)),
+            theme::WOAD_INK,
+        ))
     } else if let Some(on) = s.rooted {
         Some(if on {
-            ("On root-veins".to_string(), theme::WODE)
+            ("On root-veins".to_string(), theme::GOOD_INK)
         } else {
-            ("Cut off: no regrowth".to_string(), theme::MADDER)
+            ("Cut off: no regrowth".to_string(), theme::BAD_INK)
         })
     } else {
         s.powered.map(|on| {
             if on {
-                ("Powered".to_string(), theme::WODE)
+                ("Powered".to_string(), theme::GOOD_INK)
             } else {
-                (UNPOWERED.to_string(), theme::MADDER)
+                (UNPOWERED.to_string(), theme::BAD_INK)
             }
         })
     };
@@ -516,6 +708,12 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
             theme::INK
         };
         (t.line(), color)
+    });
+    let studying = s.studying.map(|(what, done)| {
+        (
+            format!("Studying {what} {}%", done.min(100)),
+            theme::WOAD_INK,
+        )
     });
     let shooting = s
         .shooting
@@ -540,11 +738,12 @@ fn draw_structure_card(draw: &mut DrawList, r: Rect, s: &StructurePanel) {
             draw,
             Rect::new(inner.x, y, inner.w, 8),
             level.clamp(0.0, 1.0),
-            theme::WOAD,
+            theme::WOAD_INK,
         );
         y += 12;
     }
     for (text, color) in (state.into_iter())
+        .chain(studying)
         .chain(tuning)
         .chain(shooting)
         .chain(gate)
@@ -589,14 +788,14 @@ pub(crate) fn draw_tips(
     let r = Rect::new(left, (foot - h - 8).max(field.y + 4), w, h);
     over.push(r);
     draw.shadow(r, 3);
-    draw.boxed(r, linen_light(), 2);
+    draw.boxed(r, raised(), 2);
     draw.border(r.inset(3), 1, theme::WELD);
     let head = format!("{} - tips", card.title);
     draw.text_bold(
         r.x + PAD,
         r.y + PAD - 1,
         1,
-        theme::MADDER,
+        theme::MADDER_INK,
         &fit(&head, 1, w - 2 * PAD - 20),
     );
     if card.closable {
@@ -612,8 +811,9 @@ pub(crate) fn draw_tips(
             events.push(HudEvent::ToggleTips);
         }
         let lit = held || x.contains(input.mouse.0, input.mouse.1);
-        draw.boxed(x, if lit { theme::WELD } else { theme::LINEN }, 1);
-        draw.text_centered(x, 1, theme::INK, "x");
+        draw.boxed(x, if lit { theme::WELD } else { theme::GROUND }, 1);
+        let ink = if lit { theme::EDGE } else { theme::INK };
+        icons::icon(draw, x.inset(3), Icon::Cross, ink);
     }
     let mut y = r.y + PAD + 22;
     for (line, lines) in card.lines.iter().zip(&wrapped) {
@@ -622,7 +822,7 @@ pub(crate) fn draw_tips(
             draw,
             Rect::new(r.x + PAD, y + (row_h - ICON) / 2, ICON, ICON),
             line.icon,
-            theme::WOAD,
+            theme::WOAD_INK,
         );
         let top = y + (row_h - lines.len() as i32 * LINE_H) / 2;
         for (i, text) in lines.iter().enumerate() {

@@ -1,0 +1,22 @@
+# Written by `cargo run -p gc_artbake --release` beside models.pak and checked by
+# `cargo run -p gc_artbake -- --check` in CI. Do not edit by hand.
+# Hashes are XXH3-128. Sources marked "not in the repo" live in the project's
+# shared folder; CI cannot check them, so a change to one shows only in a re-bake.
+manifest = 1
+baker = gc_artbake 2
+schema = 4
+config = b4544d14828fad7402d7e007ce567a39
+pack = 5bbbaaca343ea878face92a4dea441a7
+pack_bytes = 3387680
+source shared:grubcraft/landmarks/heart/heart.glb = ce239834cc83b6f2d4adabfd91689a12 not in the repo
+source shared:grubcraft/landmarks/heart/albedo.png = 7d93f8dc1bfb0791fd4ec27bfb4857fa not in the repo
+source shared:grubcraft/landmarks/heart/team.png = b139fd0167e40a3c1fd773eb5b88fea2 not in the repo
+source shared:grubcraft/landmarks/marks/shrine.glb = ac171ba99faf280d429a4d3a59418d9f not in the repo
+source shared:grubcraft/landmarks/marks/albedo.png = 55ff8ebf0b671904767fb7b2ddc3ae83 not in the repo
+source shared:grubcraft/landmarks/marks/team.png = 53f06d851c914649ad5d43f37f0a9d00 not in the repo
+source shared:grubcraft/landmarks/marks/flag.glb = d07e7557192fc7b55822ce5755308174 not in the repo
+source shared:grubcraft/landmarks/marks/waystation.glb = 52848f231afc42f26d3cffb46c4f1dc7 not in the repo
+source shared:grubcraft/landmarks/marks/cache.glb = 003ada99256ccfb5552806ebf1bdf7bd not in the repo
+source shared:grubcraft/landmarks/marks/barrow.glb = 1cb1878187d8e2bb4301a07c7f90285b not in the repo
+source shared:grubcraft/landmarks/marks/hollow.glb = 9e072da879459bd37f97b4d325de0059 not in the repo
+source shared:grubcraft/landmarks/marks/scar.glb = af6de9fe60bf539978b3fe8fa4157083 not in the repo

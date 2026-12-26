@@ -1,12 +1,14 @@
-//! Small pixel-art glyphs for the HUD: 12 by 12 bit patterns, drawn as runs
-//! of solid rectangles, scaled up by whole pixels. There are no textures in
-//! the UI pass, so every icon is made of [`DrawList::rect`] calls.
+//! The interface's icons: white shapes from game-icons.net, baked into one
+//! sheet (`assets/ui-icons.png`, by `assets-src/ui/bake_ui.py`) and struck in
+//! metal by the UI pass, in whatever colour is asked for.
 //! Docs: docs/08-ui-ux.md#visual-style.
 
 use crate::draw::{Color, DrawList, Rect};
 
-/// Cells on a side of an icon's bit pattern.
-pub const ICON_CELLS: i32 = 12;
+/// The sheet's cells in order, each `Name<TAB>picture`.
+pub const LIST: &str = include_str!("../../../assets-src/ui/icons.txt");
+/// The smallest an icon can be drawn, in UI pixels.
+pub const ICON_MIN: i32 = 9;
 
 /// Every glyph the HUD draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Deserialize)]
@@ -53,11 +55,76 @@ pub enum Icon {
     Hurry,
     /// A cloud over two drops: the weather and the rivers.
     Cloud,
+    /// An open-ended spanner: a worker repairing.
+    Wrench,
+    /// A felling axe: a worker clearing ground.
+    Axe,
+    /// An hourglass: a wait.
+    Clock,
+    /// Settings.
+    Gear,
+    /// Not to be had yet.
+    Lock,
+    Crown,
+    Skull,
+    /// A horn raised: the great assault.
+    Horn,
+    Castle,
+    Wall,
+    Tower,
+    /// A pick in a tunnel: a mine under a wall.
+    Mine,
+    /// A stone coming down: bombardment.
+    Boulder,
+    /// A banner: a fresh host on the way.
+    Host,
+    /// Falling arrows: the arrow storm.
+    Volley,
+    /// Masons at work.
+    Trowel,
+    /// Townsfolk under arms.
+    Pitchfork,
+    /// A shield planted.
+    StandFast,
+    /// A tower shut: a ring of walls lost.
+    RingLost,
+    /// Sand running out: extra time.
+    ExtraTime,
+    Eye,
+    Map,
+    Compass,
+    Coins,
+    Handshake,
+    Trophy,
+    Star,
+    Exit,
+    Friends,
+    Film,
+    Helmet,
+    Speaker,
+    Mouse,
+    Monitor,
+    Check,
+    Cross,
+    Larva,
+    Crystal,
+    /// The Clans' Honor.
+    Honor,
+    /// The Concord's Tithe.
+    Tithe,
+    Boot,
+    Target,
+    Armour,
+    /// The four factions' emblems.
+    Ember,
+    Brood,
+    Choir,
+    Concord,
 }
 
 impl Icon {
-    /// Every icon that draws something.
-    pub const ALL: [Icon; 31] = [
+    /// Every icon that draws something, in the sheet's order.
+    pub const ALL: [Icon; 78] = [
         Icon::Move,
         Icon::Attack,
         Icon::Hold,
@@ -89,489 +156,75 @@ impl Icon {
         Icon::Fight,
         Icon::Hurry,
         Icon::Cloud,
+        Icon::Wrench,
+        Icon::Axe,
+        Icon::Clock,
+        Icon::Gear,
+        Icon::Lock,
+        Icon::Crown,
+        Icon::Skull,
+        Icon::Horn,
+        Icon::Castle,
+        Icon::Wall,
+        Icon::Tower,
+        Icon::Mine,
+        Icon::Boulder,
+        Icon::Host,
+        Icon::Volley,
+        Icon::Trowel,
+        Icon::Pitchfork,
+        Icon::StandFast,
+        Icon::RingLost,
+        Icon::ExtraTime,
+        Icon::Eye,
+        Icon::Map,
+        Icon::Compass,
+        Icon::Coins,
+        Icon::Handshake,
+        Icon::Trophy,
+        Icon::Star,
+        Icon::Exit,
+        Icon::Friends,
+        Icon::Film,
+        Icon::Helmet,
+        Icon::Speaker,
+        Icon::Mouse,
+        Icon::Monitor,
+        Icon::Check,
+        Icon::Cross,
+        Icon::Larva,
+        Icon::Crystal,
+        Icon::Honor,
+        Icon::Tithe,
+        Icon::Boot,
+        Icon::Target,
+        Icon::Armour,
+        Icon::Ember,
+        Icon::Brood,
+        Icon::Choir,
+        Icon::Concord,
     ];
 
-    /// The pattern, top row first; `#` is ink.
-    pub fn rows(self) -> [&'static str; 12] {
-        match self {
-            Icon::None => [""; 12],
-            Icon::Move => [
-                "....########",
-                "....########",
-                ".........###",
-                "........####",
-                ".......##.##",
-                "......##..##",
-                ".....##...##",
-                "....##....##",
-                "...##.......",
-                "..##........",
-                ".##.........",
-                "............",
-            ],
-            Icon::Attack => [
-                "..........##",
-                ".........###",
-                "........###.",
-                ".......###..",
-                "...#..###...",
-                "....####....",
-                "....###.....",
-                "...####.....",
-                "..##..#.....",
-                ".##.........",
-                "##..........",
-                "............",
-            ],
-            Icon::Hold => [
-                "..########..",
-                ".##########.",
-                ".##########.",
-                ".##########.",
-                ".##########.",
-                ".##########.",
-                ".##########.",
-                "..########..",
-                "..########..",
-                "...######...",
-                "....####....",
-                ".....##.....",
-            ],
-            Icon::Formation => [
-                "............",
-                ".##.##.##.##",
-                ".##.##.##.##",
-                "............",
-                "............",
-                ".##.##.##.##",
-                ".##.##.##.##",
-                "............",
-                "............",
-                ".##.##.##.##",
-                ".##.##.##.##",
-                "............",
-            ],
-            Icon::Skill => [
-                ".....##.....",
-                ".....##.....",
-                "....####....",
-                "############",
-                ".##########.",
-                "..########..",
-                "...######...",
-                "..########..",
-                "..###..###..",
-                ".###....###.",
-                ".##......##.",
-                "............",
-            ],
-            Icon::Ultimate => [
-                "............",
-                "#....##....#",
-                "##...##...##",
-                "###.####.###",
-                "############",
-                "############",
-                "############",
-                ".##########.",
-                ".##########.",
-                ".##########.",
-                "............",
-                "............",
-            ],
-            Icon::Ring => [
-                "....####....",
-                "..##....##..",
-                ".#........#.",
-                ".#........#.",
-                "#..........#",
-                "#..........#",
-                "#..........#",
-                "#..........#",
-                ".#........#.",
-                ".#........#.",
-                "..##....##..",
-                "....####....",
-            ],
-            Icon::Brace => [
-                ".....##.....",
-                ".....##.....",
-                "....####....",
-                "....#..#....",
-                "...##..##...",
-                "...#....#...",
-                "..##....##..",
-                "..#......#..",
-                ".##......##.",
-                ".#........#.",
-                "............",
-                "............",
-            ],
-            Icon::Charge => [
-                "............",
-                "..........##",
-                "..........##",
-                "......#...##",
-                ".......#..##",
-                "##########.#",
-                "##########.#",
-                ".......#..##",
-                "......#...##",
-                "..........##",
-                "..........##",
-                "............",
-            ],
-            Icon::Fire => [
-                ".....#......",
-                ".....##.....",
-                "....###.....",
-                "....####..#.",
-                "...#####..#.",
-                "..#######.#.",
-                "..###.####..",
-                ".###...###..",
-                ".###...####.",
-                ".####.#####.",
-                "..########..",
-                "...######...",
-            ],
-            Icon::Torch => [
-                ".....#......",
-                "....##.#....",
-                "....###.#...",
-                "...######...",
-                "...######...",
-                "....####....",
-                ".....##.....",
-                ".....##.....",
-                ".....##.....",
-                ".....##.....",
-                ".....##.....",
-                ".....##.....",
-            ],
-            Icon::Run => [
-                "............",
-                "..##...##...",
-                "...##...##..",
-                "....##...##.",
-                ".....##...##",
-                "....##...##.",
-                "...##...##..",
-                "..##...##...",
-                "............",
-                "............",
-                "............",
-                "............",
-            ],
-            Icon::FallBack => [
-                "............",
-                "............",
-                "....#.......",
-                "...##.......",
-                "..###.......",
-                ".###########",
-                ".###########",
-                "..###.......",
-                "...##.......",
-                "....#.......",
-                "............",
-                "............",
-            ],
-            Icon::Book => [
-                "............",
-                ".####..####.",
-                "#...#..#...#",
-                "#.#.#..#.#.#",
-                "#...#..#...#",
-                "#.#.#..#.#.#",
-                "#...#..#...#",
-                "#.#.#..#.#.#",
-                "#...####...#",
-                ".###....###.",
-                "............",
-                "............",
-            ],
-            Icon::Help => [
-                "...######...",
-                "..########..",
-                ".###....###.",
-                ".###....###.",
-                "........###.",
-                ".......###..",
-                "......###...",
-                "......##....",
-                "......##....",
-                "............",
-                "......##....",
-                "......##....",
-            ],
-            Icon::Sword => [
-                ".........##.",
-                "........###.",
-                ".......###..",
-                "......###...",
-                ".#...###....",
-                "..#.###.....",
-                "...###......",
-                "..#####.....",
-                ".##..#......",
-                "##..........",
-                "............",
-                "............",
-            ],
-            Icon::Spear => [
-                "..........#.",
-                ".........###",
-                "........####",
-                ".......###..",
-                "......###...",
-                ".....###....",
-                "....###.....",
-                "...###......",
-                "..###.......",
-                ".###........",
-                "###.........",
-                "............",
-            ],
-            Icon::Bow => [
-                "..###.......",
-                ".....##.....",
-                "......##..#.",
-                "....#..##.#.",
-                "....#...###.",
-                "....#....##.",
-                "....#...###.",
-                "....#..##.#.",
-                "......##..#.",
-                ".....##.....",
-                "..###.......",
-                "............",
-            ],
-            Icon::Grub => [
-                "....####....",
-                "..########..",
-                ".##########.",
-                ".##########.",
-                "############",
-                "############",
-                "############",
-                "############",
-                ".##########.",
-                ".##########.",
-                "..########..",
-                "....####....",
-            ],
-            Icon::Marrow => [
-                "............",
-                "............",
-                "##........##",
-                "###......###",
-                ".##########.",
-                ".##########.",
-                ".##########.",
-                "###......###",
-                "##........##",
-                "............",
-                "............",
-                "............",
-            ],
-            Icon::Supply => [
-                ".....##.....",
-                "....####....",
-                "...######...",
-                "..########..",
-                ".##########.",
-                "############",
-                ".##########.",
-                ".##########.",
-                ".###.##.###.",
-                ".###.##.###.",
-                ".###.##.###.",
-                "............",
-            ],
-            Icon::Pause => [
-                "............",
-                "............",
-                "..###..###..",
-                "..###..###..",
-                "..###..###..",
-                "..###..###..",
-                "..###..###..",
-                "..###..###..",
-                "..###..###..",
-                "..###..###..",
-                "............",
-                "............",
-            ],
-            Icon::Play => [
-                "............",
-                "..#.........",
-                "..###.......",
-                "..#####.....",
-                "..#######...",
-                "..#########.",
-                "..#########.",
-                "..#######...",
-                "..#####.....",
-                "..###.......",
-                "..#.........",
-                "............",
-            ],
-            Icon::Hammer => [
-                "............",
-                "..########..",
-                "..########..",
-                "..########..",
-                "....####....",
-                ".....##.....",
-                ".....##.....",
-                ".....##.....",
-                ".....##.....",
-                ".....##.....",
-                ".....##.....",
-                "............",
-            ],
-            Icon::Heart => [
-                "............",
-                ".###....###.",
-                "#####..#####",
-                "############",
-                "############",
-                "############",
-                ".##########.",
-                "..########..",
-                "...######...",
-                "....####....",
-                ".....##.....",
-                "............",
-            ],
-            Icon::Flag => [
-                "..#.........",
-                "..########..",
-                "..##########",
-                "..##########",
-                "..########..",
-                "..#.........",
-                "..#.........",
-                "..#.........",
-                "..#.........",
-                "..#.........",
-                ".###........",
-                "............",
-            ],
-            Icon::Alarm => [
-                ".....##.....",
-                "....####....",
-                "....####....",
-                "...######...",
-                "...######...",
-                "..########..",
-                "..########..",
-                ".##########.",
-                "############",
-                "............",
-                ".....##.....",
-                "............",
-            ],
-            Icon::Fight => [
-                "............",
-                "##........##",
-                ".##......##.",
-                "..##....##..",
-                "...##..##...",
-                "....####....",
-                ".....##.....",
-                "....####....",
-                "...##..##...",
-                "..##....##..",
-                ".##......##.",
-                "##........##",
-            ],
-            Icon::Hurry => [
-                "............",
-                "##....##....",
-                ".##....##...",
-                "..##....##..",
-                "...##....##.",
-                "....##....##",
-                "...##....##.",
-                "..##....##..",
-                ".##....##...",
-                "##....##....",
-                "............",
-                "............",
-            ],
-            Icon::Cloud => [
-                "............",
-                "....####....",
-                "...######...",
-                ".##########.",
-                "############",
-                "############",
-                ".##########.",
-                "............",
-                "...#....#...",
-                "..##...##...",
-                "..#....#....",
-                "............",
-            ],
-            Icon::Info => [
-                "....####....",
-                "....####....",
-                "............",
-                "...#####....",
-                "...#####....",
-                "....####....",
-                "....####....",
-                "....####....",
-                "....####....",
-                "...######...",
-                "...######...",
-                "............",
-            ],
-        }
+    /// The sheet's cell that shows it; `None` for [`Icon::None`].
+    pub fn cell(self) -> Option<u32> {
+        (self as u32).checked_sub(1)
     }
 }
 
-/// The biggest whole-pixel scale at which an icon fits `r` (0 when it can't
-/// even be drawn at 1).
-pub fn icon_scale(r: Rect) -> i32 {
-    r.w.min(r.h) / ICON_CELLS
-}
-
-/// Draw `icon` in `color`, centred in `r`, at the largest whole scale that
-/// fits (nothing if `r` is under 12 pixels a side). Runs of cells in a row
-/// are merged, so an icon costs a few dozen quads.
+/// Draw `icon` in `color`, centred in `r` and as large as it holds: one
+/// quad, or none if `r` is under [`ICON_MIN`] pixels a side.
 pub fn icon(draw: &mut DrawList, r: Rect, icon: Icon, color: Color) {
-    let scale = icon_scale(r);
-    if scale < 1 || icon == Icon::None {
+    let side = r.w.min(r.h);
+    let Some(cell) = icon.cell().filter(|_| side >= ICON_MIN) else {
         return;
-    }
-    let side = ICON_CELLS * scale;
-    let (x0, y0) = (r.x + (r.w - side) / 2, r.y + (r.h - side) / 2);
-    for (row, line) in icon.rows().iter().enumerate() {
-        let bytes = line.as_bytes();
-        let mut col = 0;
-        while col < bytes.len() {
-            if bytes[col] != b'#' {
-                col += 1;
-                continue;
-            }
-            let start = col;
-            while col < bytes.len() && bytes[col] == b'#' {
-                col += 1;
-            }
-            draw.rect(
-                Rect::new(
-                    x0 + start as i32 * scale,
-                    y0 + row as i32 * scale,
-                    (col - start) as i32 * scale,
-                    scale,
-                ),
-                color,
-            );
-        }
-    }
+    };
+    let (x, y) = (r.x + (r.w - side) / 2, r.y + (r.h - side) / 2);
+    draw.icon_cell(Rect::new(x, y, side, side), cell, color);
+}
+
+/// How many quads [`icon`] draws `icon` with.
+pub fn icon_quads(icon: Icon) -> usize {
+    usize::from(icon.cell().is_some())
 }
 
 #[cfg(test)]
@@ -579,44 +232,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_icon_is_a_12_by_12_pattern_that_draws_something() {
-        for i in Icon::ALL {
-            let rows = i.rows();
-            assert!(
-                rows.iter().all(|r| r.len() == 12),
-                "{i:?} has a row that is not 12 cells wide"
-            );
-            assert!(
-                rows.iter()
-                    .all(|r| r.bytes().all(|b| b == b'#' || b == b'.')),
-                "{i:?}"
-            );
-            let mut d = DrawList::default();
-            icon(&mut d, Rect::new(0, 0, 24, 24), i, [1, 2, 3, 255]);
-            assert!(!d.quads.is_empty(), "{i:?} drew nothing");
+    fn the_sheet_and_the_icons_are_in_one_order() {
+        let listed: Vec<&str> = (LIST.lines())
+            .filter_map(|line| line.split('\t').next())
+            .collect();
+        let known: Vec<String> = Icon::ALL.iter().map(|i| format!("{i:?}")).collect();
+        assert_eq!(listed, known);
+        for (n, i) in Icon::ALL.iter().enumerate() {
+            assert_eq!(i.cell(), Some(n as u32), "{i:?}");
         }
     }
 
     #[test]
-    fn an_icon_scales_in_whole_pixels_and_stays_in_its_rect() {
+    fn an_icon_is_one_square_quad_inside_its_rect() {
         let r = Rect::new(10, 20, 30, 40);
-        assert_eq!(icon_scale(r), 2);
         let mut d = DrawList::default();
         icon(&mut d, r, Icon::Hold, [9; 4]);
-        for q in &d.quads {
-            let q = Rect::new(
-                i32::from(q.pos[0]),
-                i32::from(q.pos[1]),
-                i32::from(q.size[0]),
-                i32::from(q.size[1]),
-            );
-            assert!(q.intersect(r) == Some(q), "{q:?} leaves {r:?}");
-        }
-        // Too small: nothing.
+        assert_eq!(d.quads.len(), icon_quads(Icon::Hold));
+        assert_eq!((d.quads[0].pos, d.quads[0].size), ([10, 25], [30, 30]));
+        // Too small, or no icon: nothing.
         let mut d = DrawList::default();
-        icon(&mut d, Rect::new(0, 0, 11, 11), Icon::Hold, [9; 4]);
-        assert!(d.quads.is_empty());
+        icon(&mut d, Rect::new(0, 0, 8, 8), Icon::Hold, [9; 4]);
         icon(&mut d, r, Icon::None, [9; 4]);
         assert!(d.quads.is_empty());
+        assert_eq!(icon_quads(Icon::None), 0);
     }
 }

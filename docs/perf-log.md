@@ -2,6 +2,46 @@
 
 Before and after numbers from each milestone's performance pass ([12 Â· Performance](12-performance.md#the-loop)). Newest first.
 
+## Only the art a match shows, and a quicker launch (2026-12-26)
+
+Every match held the art of all four factions, 2.2 GB on the GPU, unpacked twice at launch. The picture is the same as before: `four_teeth` on Ultra differs from the old build in as many pixels as two runs of the old build do from each other (0 or 1), but for the last row of the second table.
+
+M4 at 2560x1520, `four_teeth`, four players, seed 7, Ultra, 600 frames, `--no-governor --gpu-times`; before is 0.2.0, after is commit b2bd0e38 (three runs, the governor's timer already mended in it):
+
+| | Before | After |
+|---|---|---|
+| First picture after the start | 5.0 s | 2.0 s |
+| Memory at the first picture | 3,045 MB | 842 to 860 MB |
+| Memory at the end | 3,422 MB | 2,467 to 2,503 MB |
+| Most memory at any time | 3,649 MB | 2,506 to 2,547 MB |
+| A frame, mean | 17.1 ms | 15.0, 15.1, 15.9 ms |
+
+What did it:
+
+| Change | What it saves |
+|---|---|
+| Each family of models is read when a match first has a use for it, by two threads, asked for ahead of when it is drawn (`gc_game/src/art_ahead.rs`) | about 1 GB, and most of the launch |
+| The first map is made and the art read while the renderer is made | the rest of the launch |
+| Art goes to the GPU 4 MB a frame | the worst frame, 27 ms with families copied whole, is 16 to 17 |
+| Each family has a buffer of its own. One buffer for all was made anew nine times in a match, up to 456 MB beside the 363 before it, and the frame waited for the GPU to clear it | frames of 42 and 48 ms, and 170 to 480 MB at the peak |
+| wgpu's counters are left out of the loops in the game's shaders, which all end (`shader.rs`) | about 1 ms of a frame on Ultra |
+| Where fog, marks and habitat are the same for tiles around, the ground leaves out the noise that moves their edges (`calm.rs`) | a little of the ground, and 78 pixels of a frame differ by 1 step of 255 |
+
+**Tried and dropped:** unpacking only the parts of the art files a launch needs. It took 4.2 s here against 3.7 for whole files: the tables lie spread over the files, so three quarters of each had to be unpacked all the same. It is worth another try only if the packs are baked with their maps last.
+
+## The GPU's time on a Mac (2026-12-26)
+
+The game added up its passes' times to know how long the GPU takes for a frame. Apple's GPUs begin a pass long before the one ahead of it is done, so on an M4 the sum came to about three times the frame, and what goes by it (the governor on High and Ultra, the automatic resolution on Balanced and Battery) eased looks off a machine with time to spare. 0.2.0 does this. A frame's time is now the time any of its passes was at work (`busy` in `gc_render/src/timing.rs`), and the log says when the governor eases looks off or brings them back.
+
+Played as a player does, at the 60 frame limit, on an M4 at 2560x1520 (`four_teeth`, four players, seed 7, 900 frames):
+
+| Setting | GPU ms a frame, as read before | What it did | Read now | What it does now |
+|---|---|---|---|---|
+| Ultra | 34 | 6 looks off by frame 600, 9 by frame 890 | 12.8 to 13.5 | nothing off |
+| Balanced | over its budget | drew the world at 75% | 7.7 | 100% |
+
+The frames were 16.7 to 16.8 ms long in every run, before and after. Of the picture, 0.6% differs clearly, mostly thin and soft shadows.
+
 ## What stands still (2026-12-23)
 
 The settled dead and the buildings at rest are posed once and drawn instanced from kept meshes (`gc_render/src/still.rs`; [the renderer's map](codebase/render.md#what-stands-still)). Measured with a temporary headless harness on a flat part of one map, camera still at 110 tiles, 1280x760, Balanced, 4x MSAA, lavapipe in a cloud container with other builds running; "off" is `set_still_cache(0)`, the skinned path. The counts hold on any card. The times are 12 frames (a) or 5 frames (b, c).
@@ -373,3 +413,25 @@ The drill's p99 in the full pre-PR check on this cloud container came to 1,964 Â
 **What it costs players:** when 120 regiments are ordered across a 256-tile map at once, the last of them gets its own route 10 ticks later than before (half a second). Each of them still sets off within 5 ticks, on a route lent by a neighbour ([10](10-architecture.md)). A single order is searched in the tick it is given, as before.
 
 **Instruction baseline re-blessed** in the same PR (#461). Against the old baseline, which was older than all of option C, the counts were: drill +1.6%, pathing-storm +3.5%, field-8000pt-2v2 +5.1%. That's option C's bodies, archers leading their targets, and searches that now wait a tick for room.
+
+**Far meshes for soldiers' levels 2 and 3** (RENDER-3; the models pack re-baked). Mean of the 55 soldier models, level 2: 1,610 triangles and 2,851 vertices before, 1,041 and 1,379 after; level 3: 1,097 and 2,075 before, 600 and 870 after (`gc_artbake --table`). Levels 0 and 1 are unchanged. Pack 88,836,176 to 89,338,720 bytes.
+
+## Route links for a seventh of the work (2026-12-24)
+
+**Why:** in `conquest-6p` over its first 1,500 ticks 35% of all instructions went to `nav::Grid::sector_costs`, which works out what it costs to walk between the portals of one 32 x 32-cell sector: once for every sector as the match starts, and again for the four or so round each building that goes up (230 in that time).
+
+**Change, with the same links to the last unit of cost:**
+
+- Two portals with nothing but the sector's cheapest ground in the box between them are not searched for: no way beats the straight one. A table of sums answers that in four reads.
+- The rest are searched with a ring of 8,192 buckets by cost in place of a heap, over weights in a frame of shut cells, so no step checks for the sector's edge.
+- A building going up copies the links of every sector it didn't touch in one go when their nodes kept their numbers.
+
+| Instructions (callgrind), 1,500 ticks | Before | After |
+|---|---|---|
+| `conquest-6p` | 36.5 G | 25.0 G (-32%) |
+| `field-8000pt-2v2` | 7.77 G | 5.93 G (-24%) |
+| `sector_costs` alone, in `conquest-6p` | 12.8 G | 1.87 G |
+
+Both end on the same state hash as before. A test checks the costs against a plain search that only stops when nothing changes, on open, broken and narrow sectors.
+
+**The drill** also picks the regiment it orders without building a view of every regiment (its own bookkeeping was a tenth of its count).

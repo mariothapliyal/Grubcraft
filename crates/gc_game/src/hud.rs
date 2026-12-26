@@ -1,38 +1,50 @@
 //! The battle HUD's glue: describe the match to `gc_ui::hud`, and carry out
 //! what it reports. Docs: docs/08-ui-ux.md#screen-layout-1080p-reference.
 
-use crate::map_live::MapState;
-use crate::{MatchKind, UnitTable, roster};
+mod hover;
+mod place_units;
+mod ransoms;
+mod state;
+mod words;
+
 use gc_platform::logln;
-use gc_sim::events::Event;
 use gc_sim::formation::GroupOrder;
-use gc_sim::gates::GateMode;
 use gc_sim::{MoraleState, PlayerId, StructureHandle};
 use gc_ui::DrawList;
 use gc_ui::Icon;
 use gc_ui::alerts::{Alert, AlertData, AlertKind};
 use gc_ui::conquest::{QUEUE_SLOTS, QueueItem, StructurePanel, TipLine, TipsCard, TopBar, Tuning};
-use gc_ui::hero::{HeroAbility, HeroPanel};
+use gc_ui::hero::HeroPanel;
 use gc_ui::hud::{
     Card, CardState, DeployStatus, GRID_SLOTS, GridSlot, HERO_SLOT_FIRST, HandOverButton,
-    HelpScroll, HoverCard, Hud, HudData, HudEvent, HudInput, MapRing, MinimapData, Selection,
-    ShapeChip, SlotState, StatusStrip,
+    HelpScroll, HoverCard, HudData, HudEvent, HudInput, MapRing, MinimapData, Selection, ShapeChip,
+    SlotState, Stats, StatusStrip,
 };
 use gc_ui::match_kit::{KitData, PauseBanner, PingMark, VoteBanner, Wheel};
-use gc_ui::news::{Feed, NewsEvent, NewsView, Objective};
-use gc_ui::orders::{self, Order as UiOrder, Orders, Wait};
-use gc_ui::placer::{PlaceLater, PlacePicker, PlaceRow, PlaceSide};
+use gc_ui::news::{NewsEvent, NewsView, Objective};
+use gc_ui::orders::{self, Order as UiOrder, Orders};
 use gc_ui::powers::{POWER_KEYS, PowerButton};
 use gc_ui::ui::theme;
 use glam::{Vec2, Vec3};
 
 use crate::conquest_card::Action;
-use crate::ledger::Ledger;
-use crate::objectives::ThroneSeen;
 use crate::past::Winding;
 use crate::selection;
+use crate::standard_ui::regiment_notes;
 use crate::{Running, from_fx_vec, fx_vec, sounds};
 use gc_match::battle::party_name;
+
+use place_units::PlaceText;
+use state::Readout;
+pub use state::{Armed, HudState};
+use words::{
+    BANK_TIP, BARRICADE_TIP, BRIDGE_TIP, CHANNEL_TIP, DAM_TIP, GATEHOUSE_TIP, ICONS, LABELS,
+    STAKES_TIP, TIPS, TRAP_TIP, card_look, gate_now, never_routs, preview_hero, season_word,
+    sky_word, standing_word, studied_by, wait_of, wall_tip,
+};
+pub(crate) use words::{
+    abilities_of, card_state, fallen_panel, hero_panel, order_shown, troop_icon,
+};
 
 /// A plain move to `p`: the units choose their own facing and frontage.
 pub fn move_order(p: Vec2) -> GroupOrder {
@@ -42,37 +54,6 @@ pub fn move_order(p: Vec2) -> GroupOrder {
         width: None,
         brigade: 0,
     }
-}
-
-/// An order that waits for the click that completes it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Armed {
-    Move,
-    Attack,
-    /// Advance (A): march there, fighting any enemy met on the way.
-    AttackMove,
-    /// Conquest: where a worker lays this building.
-    Lay(gc_sim::BuildingId),
-    /// Conquest: a wall of this building, drawn by clicking its start and
-    /// then each place it bends or ends. The tile is the last click (the
-    /// tile the wall goes on from), once there is one.
-    Wall(gc_sim::BuildingId, Option<(i32, i32)>),
-    /// Conquest: the ground a worker clears, chosen by a left-drag.
-    Clear,
-    /// Conquest: the ground a worker clears, felling the bank woods into
-    /// the river (the Clans' Fell in), chosen by a left-drag.
-    Fell,
-    /// Conquest: the river tile a worker tips a raft into.
-    Dump,
-    /// Conquest: the target of this faction power (its place in the
-    /// powers table).
-    Power(u8),
-    /// Conquest: the point or enemy regiment the selected hero casts its
-    /// ability at (0 basic, 1 ultimate; docs/44).
-    Cast(u8),
-    /// Conquest: the ground a rumour from this hamlet (its number) is
-    /// bought for, chosen by a left-click.
-    Rumour(u8),
 }
 
 /// Slots of the command grid, row by row (docs/08-ui-ux.md#screen-layout-1080p-reference).
@@ -98,375 +79,26 @@ pub const SLOT_PLANT: usize = 10;
 pub const SLOT_FALL_BACK: usize = 11;
 /// Where the mouse is for panels that don't have it: off the screen.
 const NOWHERE: (i32, i32) = (-1, -1);
-const LABELS: [&str; GRID_SLOTS] = [
-    "Move",
-    "Attack",
-    "Burn",
-    "Formation",
-    "Advance",
-    "Hold",
-    "Run",
-    // F: free since a hero's ultimate went on S (its key is R's twin).
-    "",
-    "Brace",
-    "Torches",
-    "Stakes",
-    "Fall back",
-];
-
-/// The picture on each battle slot.
-const ICONS: [Icon; GRID_SLOTS] = [
-    Icon::Move,
-    Icon::Attack,
-    Icon::Fire,
-    Icon::Formation,
-    Icon::Attack,
-    Icon::Hold,
-    Icon::Run,
-    Icon::None,
-    Icon::Brace,
-    Icon::Torch,
-    Icon::Hammer,
-    Icon::FallBack,
-];
-
-/// One line on each battle slot's tooltip.
-const TIPS: [&str; GRID_SLOTS] = [
-    "March the selected regiments to a spot. Then click the ground. Shift queues it after their other orders.",
-    "Send the selection against an enemy. Then click the enemy (or open ground, to advance there). Shift queues it.",
-    "Set the woods or scrub beside the selection alight. The fire spreads with the wind and burns anyone in it; rain puts it out. Debris jammed against a bridge burns too, if it is nearer: a mass point burns off every 3 s, but the timber deck above burns with it.",
-    "Change the formation: Line, Tight, Loose, Shield wall (shields), Column, Wedge (cavalry).",
-    "March to a spot, but stop and fight any enemy met on the way, then march on. Then click the ground. Shift queues it.",
-    "Stand fast: halt and fight only what reaches you, giving ground at half the pace; no chasing. Any order lifts it; press again to stand down.",
-    "Run where they are going: half again as fast for up to 8 s, then winded for 10 s (slower, weaker blows). Double right-click runs too.",
-    "",
-    "Spears and pikes brace against a charge; archers and other shooters skirmish, stepping back from melee to shoot again. Press again to stop.",
-    "Light torches at night: seen from afar, but they see further and can't be ambushed out of the dark. Press again to put them out.",
-    "In Conquest, spearmen and archers plant a line of stakes in front of them.",
-    "Back out of the fight in good order, taking one parting blow.",
-];
-
 /// The tooltip of the Plant stakes order (Conquest spearmen and archers).
 const PLANT_TIP: &str = "Plant stakes: spearmen and archers stand 10 s to hammer a free line of stakes a tile in front. Moving or fighting calls it off.";
 
-/// An alert stays this long (in sim ticks, so a paused game keeps it) after
-/// the last time it happened.
-const NOTE_LIFE: u32 = 12 * gc_sim::TICKS_PER_SECOND;
+/// More quads than one order tab or one veteran's chevrons take.
+const MARK_QUADS: usize = 80;
 /// ... and is drawn filled for this long after it first happened.
 const NOTE_FRESH: u32 = 2 * gc_sim::TICKS_PER_SECOND;
-/// Events of one kind this close (in tiles) are one alert.
-const NOTE_MERGE_TILES: f32 = 20.0;
-const MAX_NOTES: usize = 8;
 /// Ping alerts' ids start here, clear of the ordinary alerts' (a click on a
 /// ping's edge badge looks at the ping).
 const PING_ALERT_BASE: u32 = 1 << 20;
 /// A ping's edge badge is drawn filled for this long (ms).
 const PING_FRESH_MS: u64 = 2_000;
 
-/// Something that happened to your side, remembered for a few seconds so an
-/// arrow can point at it and Space can jump to it.
-#[derive(Clone, Copy, Debug)]
-struct Note {
-    id: u32,
-    kind: AlertKind,
-    /// Where, in tiles.
-    at: Vec2,
-    /// Sim ticks when it first happened and when it last did.
-    born: u32,
-    last: u32,
-}
-
 /// Whether `kind` tells of something finished at home rather than a danger.
 fn finished(kind: AlertKind) -> bool {
     matches!(kind, AlertKind::Built | AlertKind::Trained)
 }
 
-#[derive(Clone, Copy)]
-struct Readout {
-    tick: u32,
-    side: PlayerId,
-    top: TopBar,
-    idle_workers: Option<u32>,
-}
-
-/// Everything the HUD keeps between frames.
-#[derive(Default)]
-pub struct HudState {
-    /// The news feed, the objective banners and the refusal line.
-    pub(crate) news: Feed,
-    /// What this side has finished, to tell of the next.
-    pub(crate) ledger: Ledger,
-    pub(crate) throne: ThroneSeen,
-    hud: Hud,
-    pub draw: DrawList,
-    /// Mouse events collected since the last frame (position is filled in
-    /// when the HUD runs).
-    input: HudInput,
-    /// Q, W or A was pressed: the next left click says where to go or whom to
-    /// attack.
-    pub armed: Option<Armed>,
-    /// Conquest: the wall as it would be drawn now, worked out once a
-    /// frame for both its ghost and its hint.
-    pub wall_preview: Option<crate::ring_tool::Piece>,
-    /// Conquest: what the wall tool is set to (blueprints, the ring), and
-    /// the ring as it would be ordered now.
-    pub wall_mode: crate::wall_tool::WallMode,
-    pub ring_preview: Option<crate::wall_tool::RingPreview>,
-    /// Conquest: the wall tool drags a curve: the points so far, and the
-    /// curve as it would be ordered now.
-    pub wall_drag: Option<crate::drawn_tool::Drag>,
-    pub drag_preview: Option<crate::wall_tool::DragPreview>,
-    /// Conquest: the reservoir of the dam being drawn, as it would be now.
-    pub dam_flood: Option<crate::wall_tool::DamFlood>,
-    /// Conquest: the workers' build menu is open on the grid.
-    pub build_menu: bool,
-    /// Conquest: the build menu shows its second page (a faction with more
-    /// buildings than the grid has slots).
-    pub build_page: bool,
-    /// Conquest: the selected building's tips are showing (its info button
-    /// is on). Kept between selections and matches.
-    tips_open: bool,
-    /// The Conquest card's slot names and prices, kept for their room.
-    card_labels: [String; GRID_SLOTS],
-    card_details: [String; GRID_SLOTS],
-    card_tips: [String; GRID_SLOTS],
-    /// The faction power buttons' names and second lines, likewise.
-    power_names: [String; POWER_KEYS.len()],
-    power_details: [String; POWER_KEYS.len()],
-    /// A button went down on the bar (or the minimap drag), so its release
-    /// is the bar's, wherever the mouse is by then.
-    left_held: bool,
-    right_held: bool,
-    /// Indices of the selected regiments, sorted; scratch for each frame.
-    picked: Vec<u32>,
-    pub(crate) map: MapState,
-    /// The large map is open over the battlefield.
-    pub(crate) big_map: bool,
-    /// The spot a click on a map points at, while it is carried out.
-    pub(crate) map_aim: Option<Vec2>,
-    /// The most quads a frame of the HUD has asked for this match.
-    pub(crate) quad_peak: usize,
-    /// Dropped quads have been logged.
-    drop_told: bool,
-    /// Conquest's top bar and idle-worker count, and the tick and side
-    /// they were read for: they only change on a tick.
-    readout: Option<Readout>,
-    /// Your regiment the mouse rests on, whose route shows like a selected
-    /// one's.
-    pub hover_own: Option<gc_sim::RegimentHandle>,
-    cards: Vec<Card>,
-    view: Vec<[f32; 2]>,
-    events: Vec<HudEvent>,
-    notes: Vec<Note>,
-    next_note: u32,
-    /// Whose regiments `notes` are about.
-    watched_side: Option<PlayerId>,
-    /// The tick the events were last read at.
-    watched_tick: u32,
-    alerts: Vec<Alert>,
-    /// Dev preview of the hero panel (Shift+H); there are no heroes yet.
-    hero_preview: bool,
-    /// The Marshal's Scroll is open (H, F1 or the Help button).
-    help: bool,
-    /// The Place panel is open (the Place button, or B in the sandbox).
-    pub placer: bool,
-    /// The Place panel's tab: 0 the Field types, 1 all factions (the roster).
-    pub place_tab: u8,
-    /// The faction chip chosen on the roster tab, an index into
-    /// `gc_ai::Faction::ALL`.
-    pub place_faction: u8,
-    /// The Place panel's rows for the tab, faction and table showing, built
-    /// once ([`Running::place_body`]).
-    place_body: std::cell::RefCell<Option<std::rc::Rc<PlaceBody>>>,
-}
-
-/// Seconds after a first click on Execute that a second one confirms it.
-const EXECUTE_CONFIRM_SECONDS: f32 = 3.0;
-
 /// An attack's ring on the minimap grows and fades this often.
 const RING_BEAT_MS: u64 = 1200;
-
-impl HudState {
-    pub fn press_left(&mut self) {
-        self.input.left_pressed = true;
-        self.left_held = true;
-    }
-
-    pub fn release_left(&mut self) {
-        self.input.left_released = true;
-        self.left_held = false;
-    }
-
-    pub fn left_captured(&self) -> bool {
-        self.left_held
-    }
-
-    pub fn press_right(&mut self) {
-        self.input.right_pressed = true;
-        self.right_held = true;
-    }
-
-    pub fn release_right(&mut self) {
-        self.right_held = false;
-    }
-
-    pub fn right_captured(&self) -> bool {
-        self.right_held
-    }
-
-    /// Whether the made-up hero is on show (Shift+H; see `preview_hero`).
-    pub fn hero_shown(&self) -> bool {
-        self.hero_preview
-    }
-
-    pub fn help_open(&self) -> bool {
-        self.help
-    }
-
-    pub fn toggle_hero_preview(&mut self) {
-        self.hero_preview = !self.hero_preview;
-    }
-
-    /// A new match: what the old one's top bar read is stale.
-    pub fn forget_readout(&mut self) {
-        self.readout = None;
-    }
-
-    /// Forget any half-finished click and the armed order, e.g. when a menu
-    /// opens over the bar.
-    pub fn reset(&mut self) {
-        self.release_buttons();
-        self.armed = None;
-    }
-
-    /// Let go of the mouse buttons, e.g. when the cursor leaves the window,
-    /// where their release is never heard. An armed order stays armed: the
-    /// mouse touches the edge all the time, scrolling there.
-    pub fn release_buttons(&mut self) {
-        self.hud = Hud::default();
-        self.news.hide();
-        self.input = HudInput::default();
-        self.left_held = false;
-        self.right_held = false;
-    }
-
-    /// The HUD is not run this frame (a guide or menu over it, or the HUD
-    /// hidden): forget what the mouse rests on, so a tooltip or hover card
-    /// waits its full delay again when the HUD comes back.
-    pub fn forget_hover(&mut self) {
-        self.hud.forget_hover();
-        self.news.hide();
-        self.hover_own = None;
-    }
-
-    pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
-        self.hud.wants(screen, mouse) || self.news.wants(mouse)
-    }
-
-    /// The HUD's panels over the battlefield, as last drawn.
-    pub(crate) fn covered(&self) -> impl Iterator<Item = gc_ui::Rect> + '_ {
-        self.hud.covered()
-    }
-
-    /// A new match: none of the last one's news, nor anything to compare
-    /// this one's holdings with.
-    pub fn forget_news(&mut self) {
-        self.news = Feed::default();
-        self.ledger = Ledger::default();
-        self.throne = ThroneSeen::default();
-    }
-
-    /// Remember that `kind` happened at `at` (tiles). A repeat of one that
-    /// is still showing nearby only keeps it alive.
-    pub fn note(&mut self, kind: AlertKind, at: Vec2, tick: u32) {
-        let near = |n: &Note| n.at.distance(at) <= NOTE_MERGE_TILES;
-        // An ambush explains the losses it causes.
-        if kind == AlertKind::Attack
-            && let Some(n) = self
-                .notes
-                .iter_mut()
-                .find(|n| n.kind == AlertKind::Ambush && near(n))
-        {
-            n.last = tick;
-            return;
-        }
-        if kind == AlertKind::Ambush {
-            self.notes
-                .retain(|n| n.kind != AlertKind::Attack || !near(n));
-        }
-        if let Some(n) = self.notes.iter_mut().find(|n| n.kind == kind && near(n)) {
-            n.at = at;
-            n.last = tick;
-            return;
-        }
-        if self.notes.len() >= MAX_NOTES {
-            // A thing finished gives way to a danger, and never takes one's
-            // place.
-            let spare = self.notes.iter().position(|n| finished(n.kind));
-            if spare.is_none() && finished(kind) {
-                return;
-            }
-            self.notes.remove(spare.unwrap_or(0));
-        }
-        self.next_note += 1;
-        self.notes.push(Note {
-            id: self.next_note,
-            kind,
-            at,
-            born: tick,
-            last: tick,
-        });
-    }
-
-    /// Notice your regiments losing men or breaking, and your buildings
-    /// struck, from what the simulation told of the last tick (`events`).
-    /// Called once a sim tick.
-    pub fn watch(&mut self, world: &gc_sim::World, side: PlayerId, events: &[Event]) {
-        let tick = world.tick_count();
-        // A new side, or a new world (its clock starts over): forget the old.
-        if self.watched_side != Some(side) || tick < self.watched_tick {
-            self.watched_side = Some(side);
-            self.notes.clear();
-        }
-        self.watched_tick = tick;
-        self.notes
-            .retain(|n| tick.saturating_sub(n.last) <= NOTE_LIFE);
-        for e in events {
-            // A building of ours under attack points where it stands.
-            if let Event::Struck { structure, .. } = *e {
-                let ours = (world.structures().and_then(|all| all.get(structure)))
-                    .filter(|b| b.owner == side);
-                if let Some(b) = ours {
-                    let at = crate::buildings::centre_of(b.tile, b.width, b.depth);
-                    self.note(AlertKind::Attack, at, tick);
-                }
-                continue;
-            }
-            let (regiment, kind) = match *e {
-                Event::Losses { regiment, .. } => (regiment, AlertKind::Attack),
-                Event::Morale { regiment, from, to } if to.broken() && !from.broken() => {
-                    (regiment, AlertKind::Rout)
-                }
-                _ => continue,
-            };
-            let Some(r) = world.regiments.get(regiment).filter(|r| r.owner == side) else {
-                continue;
-            };
-            // A regiment already running has its own alert.
-            if kind == AlertKind::Attack && r.morale.broken() {
-                continue;
-            }
-            self.note(kind, from_fx_vec(r.position), tick);
-        }
-    }
-
-    /// The danger that came most recently, else the thing finished last.
-    fn latest_note(&self) -> Option<Note> {
-        (self.notes.iter())
-            .max_by_key(|n| (!finished(n.kind), n.last))
-            .copied()
-    }
-}
 
 /// Hand a frame of UI quads to the renderer.
 pub fn upload_ui(
@@ -476,6 +108,10 @@ pub fn upload_ui(
     scale: f32,
 ) {
     buf.clear();
+    if crate::dev_views::bare() {
+        renderer.set_ui(buf, scale);
+        return;
+    }
     if let Some(picture) = &draw.live {
         renderer.set_ui_picture(picture.id, &picture.rgba);
     }
@@ -523,6 +159,8 @@ impl Running {
             "Replay"
         } else if self.battle.is_none() && self.online.is_none() {
             "Sandbox"
+        } else if self.world.siege_view().is_some() {
+            "Siege"
         } else if self.conquest_match() {
             "Conquest"
         } else {
@@ -562,6 +200,7 @@ impl Running {
         let (mut unit, mut same, mut icon, mut same_icon) = (None, true, Icon::Sword, true);
         let mut color = crate::color_of(&self.parties, side);
         let mut ground = "";
+        let mut stats_chips = None;
         let (mut general, mut first) = (false, None);
         let (mut orders, mut why, mut queued) = (Orders::None, 0u16, 0u8);
         let led = self
@@ -588,7 +227,10 @@ impl Running {
                 same_icon &= icon == this;
             }
             if let Some(f) = self.world.regiments.feedback(h) {
-                orders = orders.with(Orders::One(order_of(f.doing), f.waiting.map(wait_of)));
+                orders = orders.with(Orders::One(
+                    order_shown(&self.world, h, f.doing),
+                    f.waiting.map(wait_of),
+                ));
                 // The reasons of those who waver, together.
                 if r.morale != MoraleState::Steady {
                     why |= f.why;
@@ -607,6 +249,18 @@ impl Running {
                 breakable += 1;
             }
             (break_at, rank) = (r.break_at, r.rank);
+            let tenths = |v| (crate::fx_to_f32(v) * 10.0).round() as i32;
+            let speed = tenths(stats.speed);
+            stats_chips = Some(Stats {
+                attack: u16::from(stats.melee_attack),
+                damage_more: (gc_sim::veterancy::rank_damage_percent(r.rank) - 100) as u16,
+                defence: i32::from(stats.melee_defence),
+                defence_more: stats.melee_defence_in(r.formation, true, r.still)
+                    - i32::from(stats.melee_defence),
+                range: tenths(stats.range),
+                speed,
+                speed_more: speed * (r.formation.pace_percent() - 100) / 100,
+            });
             // The worst of them: routing over wavering over steady.
             state = state.max(card_state(r.morale));
         }
@@ -614,7 +268,7 @@ impl Running {
             return None;
         }
         let name = match unit {
-            Some(u) if same => self.units.names[u as usize].clone(),
+            Some(u) if same => self.units.name(u).to_string(),
             _ => format!("{n} regiments"),
         };
         let name = if self.focused_type().is_some() {
@@ -648,6 +302,13 @@ impl Running {
             queued: if n == 1 { queued } else { 0 },
             why,
             shapes: &[],
+            stats: stats_chips.filter(|_| n == 1),
+            abilities: unit
+                .filter(|_| n == 1)
+                .map_or(&[], |u| abilities_of(self.units.name(u))),
+            // Filled in where the panel is built, which holds the line.
+            research: "",
+            notes: &[],
         };
         Some((name, selection))
     }
@@ -659,157 +320,6 @@ impl Running {
         side: PlayerId,
     ) -> impl Iterator<Item = gc_sim::RegimentHandle> + '_ {
         (self.world.idle_workers(side)).filter(|&h| !self.world.builds_only(h))
-    }
-
-    /// Whether the mouse may rest on something in the world for a card or
-    /// tooltip: a match is on, nothing is over it, and no drag, placing or
-    /// menu has hold of it.
-    fn can_hover_world(&self) -> bool {
-        self.match_started
-            && !self.menu_open
-            && self.input.cursor.is_some()
-            && self.input.left_down.is_none()
-            && !self.sandbox.placing
-            && !self.hud_wants_mouse()
-    }
-
-    /// The creep camp or dropped item under the mouse, for its tooltip: a
-    /// name for the thing (a new one restarts the delay), its title and its
-    /// lines. Items only where the viewer sees; camps are known from the
-    /// start.
-    fn camp_or_item_under_cursor(&self) -> Option<(u64, String, Vec<String>)> {
-        const CAMP: u64 = 1 << 63;
-        const ITEM: u64 = 1 << 62;
-        const HAMLET: u64 = 1 << 61;
-        const SITE: u64 = 1 << 60;
-        const TITAN: u64 = 1 << 59;
-        if !self.can_hover_world() {
-            return None;
-        }
-        let p = self.ground_under_cursor()?;
-        let items: Vec<_> = self.world.items_on_ground().collect();
-        let seen = |at: Vec2| {
-            self.reveal_all
-                || self
-                    .fog
-                    .sees_tile((at.x.floor() as i32, at.y.floor() as i32))
-        };
-        let item = crate::camp_marks::nearest(
-            items
-                .iter()
-                .enumerate()
-                .map(|(i, d)| (i, crate::from_fx_vec(d.at)))
-                .filter(|&(_, at)| seen(at)),
-            p,
-            crate::camp_marks::HOVER_TILES,
-        );
-        if let Some(i) = item {
-            let d = items[i];
-            let (title, lines) = crate::camp_marks::item_tip(d.item)?;
-            let at = crate::from_fx_vec(d.at);
-            return Some((
-                ITEM | u64::from(d.item) << 32 | (at.x as u64) << 16 | at.y as u64,
-                title,
-                lines,
-            ));
-        }
-        if let Some(k) = crate::hamlet_marks::hamlet_at(self.hamlet_memory.marks(), p) {
-            let (title, lines) = self.hamlet_tip(k)?;
-            return Some((HAMLET | k as u64, title, lines));
-        }
-        let site = self.site_at(p);
-        if let Some(k) = site
-            && let Some((title, lines)) = self.site_tip(k)
-        {
-            return Some((SITE | k as u64, title, lines));
-        }
-        if let Some((id, title, lines)) = self.titan_tip_at(p) {
-            return Some((TITAN | id, title, lines));
-        }
-        let camps = self.camp_memory.views();
-        let i = crate::camp_marks::camp_at(camps, p)?;
-        let c = camps[i];
-        let master = c
-            .master
-            .and_then(|m| self.parties.get(usize::from(m)))
-            .map(|party| party.name.as_str());
-        let (title, mut lines) = crate::camp_marks::camp_tip(&c, master);
-        // A relic barrow's site has no tooltip of its own: its camp's says
-        // what it is.
-        let barrow = site.and_then(|k| self.world.sites().get(k));
-        if barrow.is_some_and(|s| s.setup.kind == gc_sim::sites::SiteKind::Barrow) {
-            lines.push(crate::site_marks::barrow_line().to_string());
-        }
-        Some((CAMP | i as u64, title, lines))
-    }
-
-    /// The regiment in the world the mouse is over, and whether it is an
-    /// enemy's: a visible enemy block first, else one of yours. `None` over
-    /// the HUD, while dragging a box, or off the window.
-    fn world_hover(&self) -> Option<(gc_sim::RegimentHandle, bool)> {
-        if !self.can_hover_world() {
-            return None;
-        }
-        let side = self.sandbox.side;
-        // A block that holds the cursor wins, yours or not; only then the
-        // looser pickers.
-        let under = self.regiment_containing_cursor();
-        let enemy_of = |h: gc_sim::RegimentHandle| {
-            (self.world.regiments.get(h)).is_some_and(|r| self.world.hostile(side, r.owner))
-        };
-        if let Some(h) = under {
-            return Some((h, enemy_of(h)));
-        }
-        (self.enemy_under_cursor().map(|h| (h, enemy_of(h))))
-            .or_else(|| self.own_regiment_at_cursor(4.0).map(|h| (h, false)))
-    }
-
-    /// The screen in UI pixels, as the menus see it.
-    pub fn ui_screen(&self) -> ((i32, i32), f32) {
-        let scale = self.ui_scale();
-        let size = self.window.inner_size();
-        let screen = (
-            (size.width as f32 / scale) as i32,
-            (size.height as f32 / scale) as i32,
-        );
-        (screen, scale)
-    }
-
-    /// The cursor in UI pixels; off-screen when the mouse has left the window.
-    pub fn ui_cursor(&self) -> (i32, i32) {
-        let scale = self.ui_scale();
-        self.input.cursor.map_or(NOWHERE, |c| {
-            ((c.x as f32 / scale) as i32, (c.y as f32 / scale) as i32)
-        })
-    }
-
-    /// Whether the HUD is drawn this frame (rather than the guide, the
-    /// menu or nothing).
-    pub fn hud_drawn(&self) -> bool {
-        self.guide.is_none()
-            && self.post_game.is_none()
-            && !self.menu_open
-            && self.match_started
-            && self.showroom.is_none()
-            // First person with the mouse grabbed draws its own screen.
-            && !self.look_grabbed
-    }
-
-    /// The share of the window's height the HUD's opaque bottom bar covers
-    /// this frame, 0 when it is not drawn.
-    pub fn hud_cover(&self) -> f32 {
-        let (screen, _) = self.ui_screen();
-        if !self.hud_drawn() || screen.1 <= 0 {
-            return 0.0;
-        }
-        gc_ui::hud::HudLayout::new(screen).bar.h as f32 / screen.1 as f32
-    }
-
-    /// Whether a mouse click now belongs to the HUD, not the battlefield.
-    pub fn hud_wants_mouse(&self) -> bool {
-        self.match_started
-            && !self.menu_open
-            && self.hud.wants(self.ui_screen().0, self.ui_cursor())
     }
 
     /// Draw the HUD over the battle and carry out what was clicked.
@@ -851,6 +361,7 @@ impl Running {
         // Not a regiment, then maybe a creep camp or an item.
         let thing = if hover.is_none() {
             self.camp_or_item_under_cursor()
+                .or_else(|| self.tracks_under_cursor())
         } else {
             None
         };
@@ -881,11 +392,16 @@ impl Running {
         let mut card_labels = std::mem::take(&mut self.hud.card_labels);
         let mut card_details = std::mem::take(&mut self.hud.card_details);
         let mut card_tips = std::mem::take(&mut self.hud.card_tips);
+        let mut card_held = Default::default();
         let card = (self.conquest_card()).map(|c| {
-            (
-                c,
-                self.describe_card(&c, &mut card_labels, &mut card_details, &mut card_tips),
-            )
+            let states = self.describe_card(
+                &c,
+                &mut card_labels,
+                &mut card_details,
+                &mut card_tips,
+                &mut card_held,
+            );
+            (c, states)
         });
         let mut power_names = std::mem::take(&mut self.hud.power_names);
         let mut power_details = std::mem::take(&mut self.hud.power_details);
@@ -988,6 +504,9 @@ impl Running {
         });
         let voting = vote_banner.is_some();
         let field = gc_ui::hud::HudLayout::new(screen).field;
+        // The world shows down to the screen's foot, between the islands:
+        // what stands over regiments may stand there too.
+        let open = gc_ui::Rect::new(field.x, field.y, field.w, screen.1 - field.y);
         let pause_banner = hold.as_ref().map(|h| PauseBanner {
             who: &h.who,
             secs: h.left.as_secs_f32().ceil() as u32,
@@ -995,8 +514,9 @@ impl Running {
             pauses_left,
         });
         let wheel = self.talk.ping_press.map(|p| Wheel {
-            centre: p.screen,
+            press: p.screen,
             mouse: cursor,
+            screen_h: screen.1,
         });
         let help_notes = if self.hud.help {
             self.help_notes()
@@ -1027,13 +547,24 @@ impl Running {
         };
         let conquest = self.conquest_match();
         let plantable = conquest && !self.plantable().is_empty();
-        // The order tabs over the selected banners, where the field has room,
-        // and veterans' chevrons over theirs (above the tab, if it has one).
+        // One thing over a regiment: its plate, or else (where the setting
+        // gives it none) the order tab over a selected banner, where the
+        // field has room, and veterans' chevrons (above the tab).
+        let mut picked = std::mem::take(&mut self.hud.picked);
+        picked.clear();
+        picked.extend(self.selected.regiments().iter().map(|h| h.index));
+        picked.sort_unstable();
+        let mut plates = std::mem::take(&mut self.hud.plates);
+        let hovered = hover.map(|(h, _)| h);
+        self.unit_plates(view_proj, screen, open, hovered, &picked, &mut plates);
+        self.last_seen_plates(view_proj, screen, open, &mut plates);
+        self.hud.picked = picked;
+        let bare =
+            |h: gc_sim::RegimentHandle| plates.binary_search_by_key(&h.index, |p| p.id).is_err();
         let mut tabs: Vec<(gc_sim::RegimentHandle, gc_ui::Rect, UiOrder)> = Vec::new();
         let mut chevrons: Vec<([i32; 2], u8)> = Vec::new();
         if self.ride.is_none() {
-            let field = gc_ui::hud::HudLayout::new(screen).field;
-            for &h in self.selected.regiments() {
+            for &h in self.selected.regiments().iter().filter(|&&h| bare(h)) {
                 let (Some(r), Some(f)) = (
                     self.world.regiments.get(h),
                     self.world.regiments.feedback(h),
@@ -1044,12 +575,13 @@ impl Running {
                     continue;
                 };
                 let tab = gc_ui::Rect::new(x as i32 - 9, y as i32 - 18, 18, 18);
-                if field.intersect(tab) == Some(tab) {
-                    tabs.push((h, tab, order_of(f.doing)));
+                if open.intersect(tab) == Some(tab) {
+                    tabs.push((h, tab, order_shown(&self.world, h, f.doing)));
                 }
             }
             for r in self.world.regiments.iter() {
                 if r.rank == 0
+                    || !bare(r.handle)
                     || !(r.owner == side || self.reveal_all || self.world.sees(side, r.handle))
                 {
                     continue;
@@ -1067,30 +599,71 @@ impl Running {
                     15,
                     5 * i32::from(r.rank) + 1,
                 );
-                if field.intersect(stack) == Some(stack) {
+                if open.intersect(stack) == Some(stack) {
                     chevrons.push(([x as i32, bottom], r.rank));
                 }
             }
         }
+        let bubbles = self.bubbles(view_proj, self.view_focus().0, screen);
         let ability_tips = self.hero_selected().map(|h| self.ability_tips(h));
         let rob = self.rob_answer();
         let company = self.company_card();
         let company_title = hover.and_then(|(h, _)| self.company_hover_title(h));
         // A dam of yours: its reservoir lines.
         let dam_lines = self.dam_lines();
+        // How far gone the selected wall tile is.
+        let wear = picked_structure
+            .and_then(|h| self.world.structures()?.get(h))
+            .and_then(|s| {
+                let own = s.owner == self.sandbox.side;
+                let grown = self.buildings.is_grown(s.building);
+                crate::wall_hold::wear_words(s.wear, own, grown)
+            });
+        // What a selected building of yours trains.
+        let makes = picked_structure
+            .and_then(|h| self.world.structures()?.get(h))
+            .filter(|s| s.owner == self.sandbox.side)
+            .map(|s| {
+                let names: Vec<&str> = (self.trains(s.building))
+                    .map(|u| self.units.name(u))
+                    .collect();
+                names.join(", ")
+            })
+            .unwrap_or_default();
+        // What your selected building studies.
+        let studying = self.picked_structure().and_then(|h| {
+            let s = self.world.structures()?.get(h)?;
+            let (item, percent) = self.studying(h)?;
+            (s.owner == self.sandbox.side).then(|| (self.study_title(item), percent))
+        });
+        // What a lone regiment's side has studied.
+        let lone = match self.focused().as_slice() {
+            &[h] => self.world.regiments.get(h),
+            _ => None,
+        };
+        let studied = lone
+            .filter(|r| r.owner == self.sandbox.side)
+            .map(|r| studied_by(&self.world, &self.data, r))
+            .unwrap_or_default();
+        let lone_notes = lone
+            .map(|r| regiment_notes(&self.world, &self.units, &r))
+            .unwrap_or_default();
+        // The hero that F6 would play from its own eye.
+        let playable = (self.hero_selected()).filter(|_| {
+            self.menu.settings().hero_view && !self.in_person() && self.watching.is_none()
+        });
         let hud = &mut self.hud;
         // A power being aimed needs no selection, unless it shifts one (see
         // `drop_stale_power`).
         if self.selected.regiments().is_empty()
-            && !matches!(hud.armed, Some(Armed::Power(_) | Armed::Rumour(_)))
+            && !matches!(
+                hud.armed,
+                Some(Armed::Power(_) | Armed::Rumour(_) | Armed::Council(_))
+            )
         {
             hud.armed = None;
         }
         hud.cards.clear();
-        hud.picked.clear();
-        hud.picked
-            .extend(self.selected.regiments().iter().map(|h| h.index));
-        hud.picked.sort_unstable();
         let picked = |h: gc_sim::RegimentHandle| hud.picked.binary_search(&h.index).is_ok();
         // The tray shows the selection, or else the group last recalled; a
         // selected building shows its own panel instead.
@@ -1115,7 +688,7 @@ impl Running {
             }
             hud.cards.push(Card {
                 id: h.index,
-                name: self.units.names[r.unit as usize].clone(),
+                name: self.units.name(r.unit).to_string(),
                 color: crate::color_of(&self.parties, r.owner),
                 models: r.models,
                 max_models: self.units.stats[r.unit as usize].models,
@@ -1131,7 +704,7 @@ impl Running {
                     .world
                     .regiments
                     .feedback(h)
-                    .map_or(UiOrder::Holding, |f| order_of(f.doing)),
+                    .map_or(UiOrder::Holding, |f| order_shown(&self.world, h, f.doing)),
             });
         }
         hud.view.clear();
@@ -1144,6 +717,10 @@ impl Running {
             match focused.as_slice() {
                 &[h] => hero_panel(&self.world, h, &self.units.names, |p| {
                     crate::color_of(&self.parties, p)
+                })
+                .map(|panel| HeroPanel {
+                    view: playable == Some(h),
+                    ..panel
                 }),
                 // The hero that fell in first person stays on the panel,
                 // with its revive timer, until it stands again.
@@ -1200,10 +777,10 @@ impl Running {
             slot.tip = PLANT_TIP;
             slot.state = ready(has_orders && plantable);
         }
-        let burnable = has_orders && !self.world.deploying() && self.world.weather_lets_fire();
-        grid[SLOT_BURN].state = ready(burnable);
-        if has_orders && !burnable {
-            grid[SLOT_BURN].tip = "Too wet to burn: the ground must dry first.";
+        grid[SLOT_BURN].state = ready(has_orders && !self.world.deploying());
+        if grid[SLOT_BURN].state == SlotState::Ready && !self.world.weather_lets_fire() {
+            grid[SLOT_BURN].state = SlotState::Blocked;
+            grid[SLOT_BURN].why = "Too wet to burn: the ground must dry first";
         }
         // A hero's two abilities take the A and S slots (docs/44).
         if let Some(h) = hero
@@ -1235,7 +812,8 @@ impl Running {
                 | Armed::Fell
                 | Armed::Dump
                 | Armed::Power(_)
-                | Armed::Rumour(_),
+                | Armed::Rumour(_)
+                | Armed::Council(_),
             )
             | None => {}
         }
@@ -1255,7 +833,8 @@ impl Running {
                         _ => None,
                     };
                     let mut tip = blurb.map_or(look, String::as_str);
-                    if matches!(card.slots[i], Some(Action::Evolve(_) | Action::Spillway)) {
+                    // What was worked out for this very button comes first.
+                    if !card_tips[i].is_empty() {
                         tip = &card_tips[i];
                     }
                     if let Some(Action::Lay(b)) = card.slots[i]
@@ -1266,12 +845,11 @@ impl Running {
                         } else if self.buildings.is_dam(b) {
                             DAM_TIP
                         } else if self.buildings.is_fieldwork(b) {
-                            if self.buildings.stats[usize::from(b)].role
-                                == gc_sim::structures::Role::Stakes
-                            {
-                                STAKES_TIP
-                            } else {
-                                BARRICADE_TIP
+                            match self.buildings.stats[usize::from(b)].role {
+                                gc_sim::structures::Role::Stakes => STAKES_TIP,
+                                gc_sim::structures::Role::Bank => BANK_TIP,
+                                gc_sim::structures::Role::Channel => CHANNEL_TIP,
+                                _ => BARRICADE_TIP,
                             }
                         } else {
                             wall_tip(self.buildings.stats[usize::from(b)].flags)
@@ -1307,10 +885,27 @@ impl Running {
                         icon,
                         picture,
                         tip,
+                        short: card_held[i].short,
+                        lock: card_held[i]
+                            .lock
+                            .filter(|_| states[i] == SlotState::Blocked),
+                        why: &card_held[i].why,
                     };
                 } else if card.whole {
                     *slot = GridSlot::default();
                 }
+            }
+        }
+
+        // A button that means nothing for the selection is not shown; a
+        // hero's ability that is waiting still is.
+        let abilities =
+            (hero.as_ref()).is_some_and(|h| h.abilities.iter().any(|a| !a.short.is_empty()));
+        for (i, slot) in grid.iter_mut().enumerate() {
+            let waiting =
+                abilities && (HERO_SLOT_FIRST..HERO_SLOT_FIRST + ability_status.len()).contains(&i);
+            if slot.state == SlotState::Off && !waiting {
+                *slot = GridSlot::default();
             }
         }
 
@@ -1395,6 +990,8 @@ impl Running {
                     upgrading: s
                         .upgrading
                         .map(|(to, percent)| (self.buildings.name(to), percent)),
+                    studying: studying.as_ref().map(|(name, p)| (name.as_str(), *p)),
+                    makes: &makes,
                     queue: &queue[..queued],
                     // Your own finished ones only: a foundation grows none, and
                     // an enemy's larvae are not yours to count.
@@ -1415,12 +1012,13 @@ impl Running {
                         .then(|| self.world.structures()?.focus_of(s.handle))
                         .flatten()
                         .and_then(|h| self.world.regiments.get(h))
-                        .map(|r| self.units.names[r.unit as usize].as_str()),
+                        .map(|r| self.units.name(r.unit)),
                     // Your own gate: how it is set, and whether it is open.
                     gate: mine
                         .then_some(s.gate)
                         .flatten()
                         .map(|m| (crate::conquest_card::gate_line(m), gate_now(s.open))),
+                    wear: wear.as_ref().map(|(head, line)| (*head, line.as_str())),
                     dam: dam_lines
                         .as_ref()
                         .filter(|_| mine)
@@ -1448,36 +1046,34 @@ impl Running {
             hud.draw.rect(r, [120, 255, 140, 36]);
             hud.draw.border(r, 1, [170, 255, 180, 230]);
         }
-        // Over each selected regiment's banner: what it is doing.
-        for &(_, tab, order) in &tabs {
-            orders::draw_tab(&mut hud.draw, tab, order);
-        }
-        for &([x, y], rank) in &chevrons {
-            // Ink under gold, so they read on grass and sky alike.
-            gc_ui::hud::draw_chevrons(&mut hud.draw, x + 1, y + 1, rank, gc_ui::ui::theme::INK);
-            gc_ui::hud::draw_chevrons(&mut hud.draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
-        }
         let over_field = hud.draw.quads.len();
         // The regiment the mouse rests on: its card, after the delay.
+        let hovered = hover.and_then(|(h, _)| self.world.regiments.get(h));
+        let hover_studied = hovered
+            .map(|r| studied_by(&self.world, &self.data, r))
+            .unwrap_or_default();
+        let hover_notes = hovered
+            .map(|r| regiment_notes(&self.world, &self.units, &r))
+            .unwrap_or_default();
         let hover_card = hover.and_then(|(h, enemy)| {
             let r = self.world.regiments.get(h)?;
             let f = self.world.regiments.feedback(h)?;
             let stats = &self.units.stats[r.unit as usize];
             Some(HoverCard {
                 id: u64::from(h.index) << 32 | u64::from(h.generation),
-                name: company_title
-                    .as_deref()
-                    .unwrap_or(&self.units.names[r.unit as usize]),
+                name: company_title.as_deref().unwrap_or(self.units.name(r.unit)),
                 enemy,
                 models: r.models,
                 max_models: stats.models,
                 hp: health(&self.world, h),
                 never_routs: never_routs(&self.world, &self.units.stats, h),
-                order: order_of(f.doing),
+                order: order_shown(&self.world, h, f.doing),
                 waiting: f.waiting.map(wait_of),
                 queued: r.queued,
                 state: card_state(r.morale),
                 why: f.why,
+                studied: &hover_studied,
+                notes: &hover_notes,
             })
         });
         // A hamlet's parley buttons go over the grid's first row.
@@ -1497,6 +1093,7 @@ impl Running {
         if hud.hud.parley.as_ref() != panel {
             hud.hud.parley = panel.cloned();
         }
+        hud.hud.bubbles = bubbles;
         hud.events.clear();
         // Attacks going on, as rings on the map.
         let beat = (now_ms % RING_BEAT_MS) as f32 / RING_BEAT_MS as f32;
@@ -1505,7 +1102,7 @@ impl Running {
             .filter(|n| tick.saturating_sub(n.last) <= NOTE_FRESH)
             .map(|n| MapRing {
                 at: n.at.to_array(),
-                color: gc_ui::ui::theme::MADDER,
+                color: gc_ui::ui::theme::BAD_INK,
                 beat,
             })
             .collect();
@@ -1529,6 +1126,8 @@ impl Running {
             selection: selection.as_ref().map(|(name, s)| Selection {
                 name,
                 shapes: &shape_chips,
+                research: &studied,
+                notes: &lone_notes,
                 ..*s
             }),
             help: hud.help.then_some(HelpScroll {
@@ -1581,6 +1180,7 @@ impl Running {
                             | Armed::AttackMove
                             | Armed::Power(_)
                             | Armed::Cast(_)
+                            | Armed::Council(_)
                     )
                 ),
             },
@@ -1609,6 +1209,7 @@ impl Running {
             alerts: AlertData {
                 alerts: &hud.alerts,
                 idle_workers: hud.readout.and_then(|r| r.idle_workers),
+                news: hud.news.over(),
             },
             kit: KitData {
                 map_tiles: map,
@@ -1642,6 +1243,7 @@ impl Running {
         self.hud.power_details = power_details;
         // What to click for a power being aimed, else the ride's way out.
         let hint = (self.power_hint())
+            .or_else(|| self.council_hint())
             .or_else(|| self.rumour_hint())
             .or_else(|| self.ride_hint())
             .or_else(|| self.place_hint())
@@ -1649,20 +1251,68 @@ impl Running {
             .or_else(|| self.wall_hint())
             .or_else(|| self.plans_hint())
             .or_else(|| self.man_hint())
+            .or_else(|| self.mend_hint())
             .or_else(|| self.climb_hint());
         let hint = hint.map(|text| self.draw_hint(screen, &text, 0));
         let big_map = self.hud.hud.big_map();
         let coach = self.draw_coach(screen, big_map, coach_buttons);
-        let siege = self.draw_siege_panel(screen);
+        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
+        let council_input = HudInput {
+            mouse: if log_has_mouse || hud_has_mouse {
+                NOWHERE
+            } else {
+                cursor
+            },
+            ..input
+        };
+        let before = self.hud.draw.quads.len();
+        let siege = self.draw_siege_panel(screen, council_input);
+        // Under the rest of the HUD (the help, the large map, hover cards),
+        // which takes the mouse where it covers the panel.
+        self.hud.draw.tuck(before, over_field);
+        self.hud.council.draw_tip(&mut self.hud.draw);
         let vote = voting.then(|| gc_ui::match_kit::vote_rects(field).0);
         let mut avoid: Vec<gc_ui::Rect> = self.hud.covered().collect();
         avoid.extend([hint, coach, siege, vote].into_iter().flatten());
-        let hud_has_mouse = !log_has_mouse && self.hud.hud.wants(screen, cursor);
         let news_input = HudInput {
             mouse: if hud_has_mouse { NOWHERE } else { cursor },
             ..input
         };
         self.run_news(screen, news_input, &avoid, big_map, over_field);
+        // What stands over regiments goes under all of that, in the room it
+        // leaves: a crowd loses marks, never a tooltip.
+        let draw = &mut self.hud.draw;
+        let before = draw.quads.len();
+        let room = |draw: &DrawList| gc_ui::draw::MAX_QUADS - draw.quads.len();
+        let left = room(draw);
+        gc_ui::plates::draw(draw, &mut plates, open, self.hud.hud.islands(), left);
+        // Over each selected regiment's banner: what it is doing.
+        for &(_, tab, order) in &tabs {
+            if room(draw) >= MARK_QUADS {
+                orders::draw_tab(draw, tab, order);
+            }
+        }
+        for &([x, y], rank) in &chevrons {
+            if room(draw) >= MARK_QUADS {
+                // Ink under gold, so they read on grass and sky alike.
+                gc_ui::hud::draw_chevrons(draw, x + 1, y + 1, rank, gc_ui::ui::theme::EDGE);
+                gc_ui::hud::draw_chevrons(draw, x, y, rank, gc_ui::ui::theme::WELD_HI);
+            }
+        }
+        let marks = draw.tuck(before, 0);
+        self.hud.plates = plates;
+        // A Siege's title, lower left, clear of the minimap and the
+        // button over it.
+        let foot = (self.hud.hud.islands().iter())
+            .filter(|r| r.x < screen.0 / 3 && r.y > screen.1 / 2)
+            .map(|r| r.y)
+            .min()
+            .unwrap_or(screen.1 * 88 / 100);
+        let draw = &mut self.hud.draw;
+        let before = draw.quads.len();
+        self.titles.draw(draw, screen, foot - 68);
+        // Over the plates and under all of the HUD, its tooltips above all.
+        draw.tuck(before, marks);
         let asked = self.hud.draw.quads.len() + self.hud.draw.dropped;
         self.hud.quad_peak = self.hud.quad_peak.max(asked);
         if self.hud.draw.dropped > 0 && !self.hud.drop_told {
@@ -1677,6 +1327,14 @@ impl Running {
             &mut self.ui_quads,
             &self.hud.draw,
             scale,
+        );
+        // The islands are opaque, down to a pixel past their foot.
+        self.renderer.set_covered(
+            self.hud
+                .hud
+                .islands()
+                .iter()
+                .map(|r| [r.x, r.y, r.right(), r.bottom() + 1].map(|v| v as f32)),
         );
 
         let events = std::mem::take(&mut self.hud.events);
@@ -1712,9 +1370,7 @@ impl Running {
         let mut events = Vec::new();
         (self.hud.news).frame(&mut self.hud.draw, input, view, &mut events);
         if !self.hud.news.log_open() {
-            let quads = &mut self.hud.draw.quads;
-            let n = quads.len() - before;
-            quads[over_field..].rotate_right(n);
+            self.hud.draw.tuck(before, over_field);
         }
         for e in events {
             match e {
@@ -1743,11 +1399,13 @@ impl Running {
         let x = (screen.0 - w) / 2;
         let foot = (self.hud.hud.group_bar())
             .filter(|bar| bar.x < x + w && bar.right() > x)
-            .map_or(screen.1 - gc_ui::hud::BAR_HEIGHT, |bar| bar.y);
+            .map_or(screen.1, |bar| bar.y)
+            // Never down among the islands.
+            .min(screen.1 - gc_ui::hud::BAR_HEIGHT);
         let panel = gc_ui::Rect::new(x, foot - tall - 2 * pad - row * (h + 3 * pad), w, tall);
         let draw = &mut self.hud.draw;
         draw.shadow(panel, 3);
-        draw.boxed(panel, gc_ui::ui::theme::LINEN, 2);
+        draw.boxed(panel, gc_ui::ui::theme::GROUND, 2);
         for (i, line) in lines.iter().enumerate() {
             let y = panel.y + pad / 2 + h * i as i32;
             draw.text(panel.x + pad, y, 1, gc_ui::ui::theme::INK, line);
@@ -1762,7 +1420,7 @@ impl Running {
         let clock = gc_ai::lens::clock;
         let mut line = if w.over(tick) {
             format!(
-                "Replay of {}, over at {}. J: report, Esc: menu",
+                "Replay of {}, over at {}. {{Report}}: report, Esc: menu",
                 w.title,
                 clock(tick)
             )
@@ -1785,14 +1443,14 @@ impl Running {
     fn net_chip(&self) -> Option<(String, gc_ui::Color)> {
         let o = self.online.as_ref().filter(|o| o.ended.is_none())?;
         if o.desync.is_some() {
-            return Some(("out of sync".into(), theme::MADDER));
+            return Some(("out of sync".into(), theme::BAD_INK));
         }
         let turns = self.menu.network().input_delay()?;
         let ms = turns * gc_net::TURN.as_millis() as u32;
         let color = match ms {
-            0..=150 => theme::WODE,
-            151..=300 => theme::WELD,
-            _ => theme::MADDER,
+            0..=150 => theme::GOOD_INK,
+            151..=300 => theme::WAVER_INK,
+            _ => theme::BAD_INK,
         };
         Some((format!("{ms} ms"), color))
     }
@@ -1820,6 +1478,7 @@ impl Running {
                 self.ui_sound(sounds::UiSound::Select);
             }
             HudEvent::Command(slot) => self.grid_press(slot),
+            HudEvent::HeroView => self.toggle_take_command(),
             HudEvent::Group(n) => self.recall_group(n),
             HudEvent::Army => self.select_whole_army(),
             HudEvent::Power(slot) => self.power_press(slot),
@@ -1882,10 +1541,7 @@ impl Running {
             return;
         }
         // As on the field, it puts an aimed order down.
-        let aimed = matches!(
-            self.hud.armed,
-            Some(Armed::Power(_) | Armed::Wall(..) | Armed::Rumour(_))
-        );
+        let aimed = self.hud.armed.is_some_and(Armed::put_down_by_right_click);
         self.hud.armed = None;
         if !aimed {
             self.hud.map_aim = Some(at);
@@ -1903,262 +1559,6 @@ impl Running {
         self.battle_press(slot);
     }
 
-    /// The allies `side` could hand its army to: same team, still in it.
-    fn allies_of(&self, side: PlayerId) -> Vec<PlayerId> {
-        (0..self.parties.len() as PlayerId)
-            .filter(|&p| p != side && !self.world.hostile(side, p) && !self.world.is_out(p))
-            .collect()
-    }
-
-    /// The Hand over button's label, tooltip and whether the army is with
-    /// an ally now; `None` when there is nobody to hand it to.
-    fn handover_text(&self, side: PlayerId) -> Option<(String, String, bool)> {
-        if self.watching.is_some() {
-            return None;
-        }
-        let allies = self.allies_of(side);
-        let with = self.world.stances().commander(side);
-        if allies.is_empty() && with == side {
-            return None;
-        }
-        let next = self.next_commander(side, &allies);
-        let name = |p| party_name(&self.parties, p);
-        let tip = if next == side {
-            format!("Your army is with {}. Click to take it back.", name(with))
-        } else if with == side {
-            format!(
-                "Give your whole army to {}, who then commands it. Click again to cycle, and once more to take it back.",
-                name(next)
-            )
-        } else {
-            format!(
-                "Your army is with {}. Click to pass it to {}.",
-                name(with),
-                name(next)
-            )
-        };
-        let label = if with == side {
-            "Hand over".to_string()
-        } else {
-            format!("With {}", name(with))
-        };
-        Some((label, tip, with != side))
-    }
-
-    /// The next lot of `side`'s soldiers an enemy holds prisoner (see
-    /// `gc_sim::prisoners`): who holds it, its unit, and its price and size.
-    fn next_ransom(&self, side: PlayerId) -> Option<(PlayerId, u16, (u32, u32, u16))> {
-        let held = (self.world.prisoners_held().iter()).find(|h| h.owner == side)?;
-        let price = self.world.ransom_price(side, held.captor, held.unit)?;
-        Some((held.captor, held.unit, price))
-    }
-
-    /// The Ransom button's label, tooltip and whether `side` can pay;
-    /// `None` while no enemy holds any of their soldiers.
-    fn ransom_text(&self, side: PlayerId) -> Option<(String, String, bool)> {
-        if self.watching.is_some() {
-            return None;
-        }
-        let (from, unit, (grub, marrow, lot)) = self.next_ransom(side)?;
-        let held: u32 = (self.world.prisoners_held().iter())
-            .filter(|h| h.owner == side)
-            .map(|h| u32::from(h.soldiers))
-            .sum();
-        let name = self
-            .units
-            .names
-            .get(usize::from(unit))
-            .map_or("soldiers", String::as_str);
-        let cost = if marrow > 0 {
-            format!("{grub} Grub and {marrow} Marrow")
-        } else {
-            format!("{grub} Grub")
-        };
-        let tip = format!(
-            "{} holds {held} of your soldiers prisoner, and they work for them. Click to buy back {lot} {name} for {cost}, paid to {}: they come out at your main building with their rank. Needs the supply for one regiment.",
-            party_name(&self.parties, from),
-            party_name(&self.parties, from)
-        );
-        let can = self
-            .world
-            .bank(side)
-            .is_some_and(|b| b.grub >= grub && b.marrow >= marrow)
-            && self.world.can_take_back(side, unit);
-        Some((format!("Ransom {held}"), tip, can))
-    }
-
-    /// The Ransom button: buy back the next lot.
-    fn ransom_next(&mut self) {
-        let side = self.sandbox.side;
-        let Some((from, unit, _)) = self.next_ransom(side) else {
-            return;
-        };
-        if self.watching.is_some() {
-            return;
-        }
-        self.human_orders.push(gc_sim::PlayerCommand {
-            player: side,
-            command: gc_sim::Command::Ransom { from, unit },
-        });
-        self.ui_sound(sounds::UiSound::Move);
-    }
-
-    /// The next lot of prisoners `side` holds: whose, its unit, and its
-    /// recruiting price and size.
-    fn next_recruit(&self, side: PlayerId) -> Option<(PlayerId, u16, (u32, u32, u16))> {
-        let held = (self.world.prisoners_held().iter()).find(|h| h.captor == side)?;
-        let price = self.world.recruit_price(side, held.owner, held.unit)?;
-        Some((held.owner, held.unit, price))
-    }
-
-    /// `side`'s stockade holding the most prisoners (the first of those
-    /// equal), and how many it holds.
-    fn fullest_stockade(&self, side: PlayerId) -> Option<(gc_sim::StructureHandle, u32)> {
-        let held = self.world.prisoners_held();
-        let mut best: Option<(gc_sim::StructureHandle, u32)> = None;
-        for h in held.iter().filter(|h| h.captor == side) {
-            let n: u32 = (held.iter())
-                .filter(|g| g.captor == side && g.stockade == h.stockade)
-                .map(|g| u32::from(g.soldiers))
-                .sum();
-            if best.is_none_or(|(_, m)| n > m) {
-                best = Some((h.stockade, n));
-            }
-        }
-        best
-    }
-
-    /// The Recruit and Execute buttons' labels, tooltips and whether each
-    /// can be clicked; `None` while `side` holds no prisoners.
-    #[allow(clippy::type_complexity)]
-    fn captor_texts(
-        &self,
-        side: PlayerId,
-    ) -> (
-        Option<(String, String, bool)>,
-        Option<(String, String, bool)>,
-    ) {
-        if self.watching.is_some() {
-            return (None, None);
-        }
-        let Some((from, unit, (grub, marrow, lot))) = self.next_recruit(side) else {
-            return (None, None);
-        };
-        let held: u32 = (self.world.prisoners_held().iter())
-            .filter(|h| h.captor == side)
-            .map(|h| u32::from(h.soldiers))
-            .sum();
-        let name = self
-            .units
-            .names
-            .get(usize::from(unit))
-            .map_or("soldiers", String::as_str);
-        let cost = if marrow > 0 {
-            format!("{grub} Grub and {marrow} Marrow")
-        } else {
-            format!("{grub} Grub")
-        };
-        let tip = format!(
-            "You hold {held} prisoners, and they work for you. Click to take {lot} of {}'s {name} into your army for {cost}: they stand up at the stockade with their rank, at half their morale, and are never reinforced. Needs the supply for one regiment.",
-            party_name(&self.parties, from)
-        );
-        let can = self
-            .world
-            .bank(side)
-            .is_some_and(|b| b.grub >= grub && b.marrow >= marrow)
-            && self.world.room_for(side, unit);
-        let recruit = Some((format!("Recruit {lot}"), tip, can));
-        let armed = self
-            .execute_armed
-            .is_some_and(|until| self.puppets.time() < until);
-        let execute = self.fullest_stockade(side).map(|(_, n)| {
-            (
-                if armed {
-                    format!("Sure? Execute {n}")
-                } else {
-                    format!("Execute {n}")
-                },
-                format!(
-                    "Put the {n} prisoners at your fullest stockade to death (click twice). Their owners can never ransom them, and from then on their regiments never give themselves up to you: they fight to the last."
-                ),
-                true,
-            )
-        });
-        (recruit, execute)
-    }
-
-    /// The Recruit button: take the next lot of prisoners into the army.
-    fn recruit_next(&mut self) {
-        let side = self.sandbox.side;
-        let Some((from, unit, _)) = self.next_recruit(side) else {
-            return;
-        };
-        if self.watching.is_some() {
-            return;
-        }
-        self.human_orders.push(gc_sim::PlayerCommand {
-            player: side,
-            command: gc_sim::Command::Recruit { from, unit },
-        });
-        self.ui_sound(sounds::UiSound::Move);
-    }
-
-    /// The Execute button: put the prisoners at the fullest stockade to
-    /// death, on a second click within [`EXECUTE_CONFIRM_SECONDS`].
-    fn execute_fullest(&mut self) {
-        let side = self.sandbox.side;
-        let Some((stockade, _)) = self.fullest_stockade(side) else {
-            return;
-        };
-        if self.watching.is_some() {
-            return;
-        }
-        // It can't be undone: the first click only asks.
-        let now = self.puppets.time();
-        if !self.execute_armed.is_some_and(|until| now < until) {
-            self.execute_armed = Some(now + EXECUTE_CONFIRM_SECONDS);
-            self.ui_sound(sounds::UiSound::Move);
-            return;
-        }
-        self.execute_armed = None;
-        self.human_orders.push(gc_sim::PlayerCommand {
-            player: side,
-            command: gc_sim::Command::Execute { stockade },
-        });
-        self.ui_sound(sounds::UiSound::Move);
-    }
-
-    /// Who a click on Hand over gives the army to: the first ally, then each
-    /// next one, then back to `side` itself.
-    fn next_commander(&self, side: PlayerId, allies: &[PlayerId]) -> PlayerId {
-        let with = self.world.stances().commander(side);
-        if with == side {
-            return allies.first().copied().unwrap_or(side);
-        }
-        let next = allies.iter().position(|&a| a == with).map(|i| i + 1);
-        next.and_then(|i| allies.get(i)).copied().unwrap_or(side)
-    }
-
-    /// The Hand over button: pass the army to the next ally, or take it back.
-    fn hand_over_next(&mut self) {
-        if self.watching.is_some() {
-            return;
-        }
-        let side = self.sandbox.side;
-        let to = self.next_commander(side, &self.allies_of(side));
-        self.human_orders.push(gc_sim::PlayerCommand {
-            player: side,
-            command: gc_sim::Command::HandOver { to },
-        });
-        self.ui_sound(sounds::UiSound::Move);
-        let msg = if to == side {
-            "You command your army again".to_string()
-        } else {
-            format!("Your army now answers to {}", party_name(&self.parties, to))
-        };
-        self.tell(msg);
-    }
-
     /// A battle grid slot: Move, Attack, Formation, Brace or Fall back.
     pub fn battle_press(&mut self, slot: usize) {
         if self.watching.is_some() || self.sandbox.placing || self.selected.regiments().is_empty() {
@@ -2170,6 +1570,7 @@ impl Running {
                 return self.hero_press(h, (slot - HERO_SLOT_FIRST) as u8);
             }
             if self.hud.hero_shown() {
+                self.refuse("A made-up hero, to show the panel: it casts nothing".into());
                 return;
             }
         }
@@ -2208,6 +1609,7 @@ impl Running {
             Armed::Clear | Armed::Fell => return self.finish_clearing(),
             Armed::Dump => return self.finish_dumping(),
             Armed::Power(power) => return self.finish_power(power),
+            Armed::Council(_) => return self.finish_council(),
             Armed::Cast(ability) => return self.finish_cast(ability),
             Armed::Rumour(k) => return self.finish_rumour(usize::from(k)),
             Armed::Move => match self.ground_under_cursor() {
@@ -2258,9 +1660,13 @@ impl Running {
             return None;
         }
         let b = self.world.bank(self.sandbox.side)?;
+        let tick = self.world.tick_count();
+        let [grub_rate, marrow_rate] = self.chronicle.income_rate(self.sandbox.side, tick);
         Some(TopBar {
             grub: b.grub,
             marrow: b.marrow,
+            grub_rate,
+            marrow_rate,
             supply_used: b.supply_used,
             supply_cap: b.supply_cap,
             upkeep_percent: b.upkeep_percent(),
@@ -2311,236 +1717,14 @@ impl Running {
     /// The line shown while riding with a regiment.
     fn ride_hint(&self) -> Option<String> {
         let ride = self.ride.as_ref()?;
-        let name = (self.world.regiments.get(ride.regiment)).map_or("the regiment", |r| {
-            self.units.names[r.unit as usize].as_str()
-        });
+        let name = (self.world.regiments.get(ride.regiment))
+            .map_or("the regiment", |r| self.units.name(r.unit));
         if ride.camera.is_in_person() {
-            return Some(format!("{name}'s eye - Tab frees the mouse, F6 steps out"));
+            return Some(format!(
+                "Hero view: {name} - Tab takes the mouse back, F6 goes to the map"
+            ));
         }
-        Some(format!("Riding with {name} - Y or Esc to return"))
-    }
-
-    /// Whether the Place panel and button are on offer: wherever B puts down
-    /// regiments, which is the sandbox only.
-    pub fn can_place(&self) -> bool {
-        self.sandbox_tools() && self.watching.is_none()
-    }
-
-    /// The Place button, or B turning placing on: open or close the panel.
-    pub fn toggle_placer(&mut self) {
-        if !self.can_place() {
-            return;
-        }
-        self.hud.placer = !self.hud.placer;
-        self.sandbox.dirty = true;
-    }
-
-    /// The tab showing: 0 the Field types, 1 all factions.
-    fn place_tab(&self) -> usize {
-        usize::from(self.hud.place_tab.min(1))
-    }
-
-    /// The faction chosen on the roster tab.
-    fn place_faction(&self) -> gc_ai::Faction {
-        gc_ai::Faction::ALL[usize::from(self.hud.place_faction).min(gc_ai::Faction::ALL.len() - 1)]
-    }
-
-    /// The roster's table (`roster`) or the Field types', whichever slot
-    /// `use_play` left it in.
-    fn table(&self, roster: bool) -> &UnitTable {
-        if roster == self.play.roster_table() {
-            &self.units
-        } else {
-            &self.other_units
-        }
-    }
-
-    /// The Place panel's rows: every Field type, or the chosen faction's
-    /// placeable roster troops. Rebuilt only when the tab, faction or table
-    /// changes, or the sandbox tunes a troop shown.
-    fn place_body(&self) -> std::rc::Rc<PlaceBody> {
-        let roster = self.place_tab() == 1;
-        let faction = if roster {
-            self.place_faction()
-        } else {
-            gc_ai::Faction::ALL[0]
-        };
-        let key = (roster, faction, self.play);
-        let mut cache = self.hud.place_body.borrow_mut();
-        if let Some(body) = cache.as_ref() {
-            let table = self.table(roster);
-            let fresh = body.key == key
-                && body
-                    .ids
-                    .iter()
-                    .zip(&body.stats)
-                    .all(|(&i, s)| table.stats[i] == *s);
-            if fresh {
-                return body.clone();
-            }
-        }
-        let body = std::rc::Rc::new(if roster {
-            self.roster_body(key, faction)
-        } else {
-            self.field_body(key)
-        });
-        *cache = Some(body.clone());
-        body
-    }
-
-    /// The Field types, one row each.
-    fn field_body(&self, key: PlaceKey) -> PlaceBody {
-        let table = self.table(false);
-        let ids: Vec<usize> = (0..table.stats.len()).collect();
-        let rows = ids
-            .iter()
-            .map(|&i| place_row(table, i, format!("{} points", table.points[i])))
-            .collect();
-        PlaceBody {
-            key,
-            stats: ids.iter().map(|&i| table.stats[i]).collect(),
-            ids,
-            rows,
-            later: Vec::new(),
-            chips: Vec::new(),
-            reason: "",
-        }
-    }
-
-    /// `faction`'s placeable roster troops, what the sandbox leaves out, and
-    /// the chips to choose among the factions.
-    fn roster_body(&self, key: PlaceKey, faction: gc_ai::Faction) -> PlaceBody {
-        let table = self.table(true);
-        let units = self.data.conquest_units;
-        let ids = roster::placeable(units, faction);
-        let rows = ids
-            .iter()
-            .map(|&i| place_row(table, i, roster::cost_text(&units[i])))
-            .collect();
-        let (count, names) = roster::left_out_names(units, faction);
-        PlaceBody {
-            key,
-            stats: ids.iter().map(|&i| table.stats[i]).collect(),
-            ids,
-            rows,
-            later: (count > 0)
-                .then(|| (faction.name(), faction_dye(faction), count, names))
-                .into_iter()
-                .collect(),
-            chips: (gc_ai::Faction::ALL.iter())
-                .map(|&f| (roster::short_name(f), faction_dye(f)))
-                .collect(),
-            reason: PLACE_REASON_ROSTER,
-        }
-    }
-
-    /// A tab of the Place panel: show that table's troops.
-    fn place_tab_to(&mut self, tab: usize) {
-        if self.can_place() {
-            self.hud.place_tab = tab.min(1) as u8;
-            self.sandbox.dirty = true;
-            self.ui_sound(sounds::UiSound::Select);
-        }
-    }
-
-    /// A faction chip of the roster tab.
-    fn place_faction_to(&mut self, i: usize) {
-        if self.can_place() && i < gc_ai::Faction::ALL.len() {
-            self.hud.place_faction = i as u8;
-            self.sandbox.dirty = true;
-            self.ui_sound(sounds::UiSound::Select);
-        }
-    }
-
-    /// Start the sandbox again on the roster table (`roster`) or the Field
-    /// types, with the same side to command. The field is cleared: the two
-    /// tables number their troops differently, so one world cannot hold both.
-    fn restart_sandbox(&mut self, roster: bool) {
-        let (side, faction, yaw) = (self.sandbox.side, self.hud.place_faction, self.camera.yaw);
-        self.start_match_now(MatchKind::Sandbox { roster });
-        self.sandbox.side = side;
-        self.hud.place_faction = faction;
-        self.camera.yaw = yaw;
-        self.tell(if roster {
-            "Sandbox started again on the roster table: troops of every faction. The field is clear."
-        } else {
-            "Sandbox started again on the Field types. The field is clear."
-        }
-        .into());
-    }
-
-    /// A row of the Place panel: choose that type and arm placing. A troop
-    /// of the table the sandbox is not running on restarts it on that one.
-    fn place_unit(&mut self, i: usize) {
-        if !self.can_place() {
-            return;
-        }
-        let want_roster = self.place_tab() == 1;
-        let Some(&unit) = self.place_body().ids.get(i) else {
-            return;
-        };
-        if want_roster != self.play.roster_table() {
-            self.restart_sandbox(want_roster);
-        }
-        if unit >= self.units.stats.len() {
-            return;
-        }
-        self.sandbox.unit = unit as gc_sim::UnitId;
-        self.sandbox.placing = true;
-        self.sandbox.building_tool = false;
-        self.hud.armed = None;
-        self.sandbox.dirty = true;
-        self.ui_sound(sounds::UiSound::Select);
-    }
-
-    /// "Placing Yari Ashigaru for Red", under the cursor while placing.
-    fn place_hint(&self) -> Option<String> {
-        (self.can_place() && self.sandbox.placing && !self.sandbox.building_tool).then(|| {
-            format!(
-                "Placing {} for {} - click the field to place - B or Esc to stop",
-                self.units.names[self.sandbox.unit as usize],
-                party_name(&self.parties, self.sandbox.side)
-            )
-        })
-    }
-
-    /// The words of the Place panel, owned so the HUD can borrow them for a
-    /// frame; `None` where the panel is not on offer.
-    fn place_text(&self) -> Option<PlaceText> {
-        if !self.can_place() {
-            return None;
-        }
-        if !self.hud.placer {
-            return Some(PlaceText::default());
-        }
-        let tab = self.place_tab();
-        let body = self.place_body();
-        let sides = (0..self.parties.len() as PlayerId)
-            .map(|side| {
-                (
-                    party_name(&self.parties, side),
-                    crate::color_of(&self.parties, side),
-                )
-            })
-            .collect();
-        // Whether the table showing is the one the sandbox runs on.
-        let in_play = (tab == 1) == self.play.roster_table();
-        let current = if in_play {
-            (body.ids.iter())
-                .position(|&i| i == self.sandbox.unit as usize)
-                .unwrap_or(usize::MAX)
-        } else {
-            usize::MAX
-        };
-        Some(PlaceText {
-            body: Some(body),
-            sides,
-            tabs: &PLACE_TABS,
-            tab,
-            chip: usize::from(self.hud.place_faction),
-            current,
-            side: self.sandbox.side as usize,
-        })
+        Some(format!("Riding with {name} - {{Ride}} or Esc to return"))
     }
 
     /// Look at `p`: a short way glides there, a long one cuts.
@@ -2556,573 +1740,6 @@ impl Running {
     }
 }
 
-/// What a Place panel body was built for: roster tab or not, the faction,
-/// and which regiment types are in play.
-type PlaceKey = (bool, gc_ai::Faction, crate::Play);
-
-/// The Place panel's tab-dependent words, built once and shared by frames.
-struct PlaceBody {
-    key: PlaceKey,
-    /// The stats of the troops in `ids` as the rows were built, to see a
-    /// tuned one.
-    stats: Vec<gc_sim::UnitStats>,
-    /// The rows as indices into the table they belong to.
-    ids: Vec<usize>,
-    /// Name, second line, faction and picture of each placeable type.
-    rows: Vec<(String, String, &'static str, Icon)>,
-    /// Faction, its dye, how many troops and their names.
-    later: Vec<(&'static str, [u8; 3], usize, String)>,
-    /// The roster tab's faction chips.
-    chips: Vec<(&'static str, [u8; 3])>,
-    /// Why the greyed troops are greyed.
-    reason: &'static str,
-}
-
-/// One row of the Place panel for type `i` of `table`, with its `cost` words.
-fn place_row(table: &UnitTable, i: usize, cost: String) -> (String, String, &'static str, Icon) {
-    let s = &table.stats[i];
-    let speed = s.speed.raw() as f32 / 65536.0;
-    let men = if s.models == 1 { "soldier" } else { "soldiers" };
-    (
-        table.names[i].clone(),
-        format!("{} {men}  {speed:.1} tiles/s  {cost}", s.models),
-        table.factions[i].name(),
-        troop_icon(s),
-    )
-}
-
-/// The Place panel's words for one frame; the default is a closed panel.
-#[derive(Default)]
-struct PlaceText {
-    body: Option<std::rc::Rc<PlaceBody>>,
-    sides: Vec<(String, [u8; 3])>,
-    /// The tabs on offer (none outside the sandbox), and which is showing.
-    tabs: &'static [&'static str],
-    tab: usize,
-    chip: usize,
-    current: usize,
-    side: usize,
-}
-
-/// The Place panel's tabs.
-const PLACE_TABS: [&str; 2] = ["Field types", "All factions"];
-
-/// Why the roster's workers and caravan are greyed.
-const PLACE_REASON_ROSTER: &str = "Not regiments to fight with: workers gather and build, a caravan hauls Grub. Both need Conquest's economy.";
-
-/// [`PlaceText`] as the HUD borrows it.
-struct PlaceView<'a> {
-    rows: Vec<PlaceRow<'a>>,
-    sides: Vec<PlaceSide<'a>>,
-    later: Vec<PlaceLater<'a>>,
-    chips: Vec<PlaceSide<'a>>,
-    tabs: &'a [&'a str],
-    tab: usize,
-    chip: usize,
-    reason: &'a str,
-    current: usize,
-    side: usize,
-}
-
-impl PlaceText {
-    fn view(&self) -> PlaceView<'_> {
-        let (rows, later, chips, reason) = self
-            .body
-            .as_deref()
-            .map_or((&[][..], &[][..], &[][..], ""), |b| {
-                (&b.rows[..], &b.later[..], &b.chips[..], b.reason)
-            });
-        PlaceView {
-            rows: rows
-                .iter()
-                .map(|(name, detail, faction, icon)| PlaceRow {
-                    name,
-                    detail,
-                    faction,
-                    icon: *icon,
-                })
-                .collect(),
-            sides: (self.sides.iter())
-                .map(|(name, color)| PlaceSide {
-                    name,
-                    color: *color,
-                })
-                .collect(),
-            later: later
-                .iter()
-                .map(|(faction, color, count, names)| PlaceLater {
-                    faction,
-                    color: *color,
-                    count: *count,
-                    names,
-                })
-                .collect(),
-            chips: chips
-                .iter()
-                .map(|(name, color)| PlaceSide {
-                    name,
-                    color: *color,
-                })
-                .collect(),
-            tabs: self.tabs,
-            tab: self.tab,
-            chip: self.chip,
-            reason,
-            current: self.current,
-            side: self.side,
-        }
-    }
-}
-
-impl PlaceView<'_> {
-    fn picker(&self, open: bool, placing: bool) -> PlacePicker<'_> {
-        PlacePicker {
-            open,
-            placing,
-            rows: &self.rows,
-            current: self.current,
-            sides: &self.sides,
-            side: self.side,
-            reason: self.reason,
-            later: &self.later,
-            tabs: self.tabs,
-            tab: self.tab,
-            chips: &self.chips,
-            chip: self.chip,
-        }
-    }
-}
-
-/// A faction's colour on the Place panel: the tapestry dyes.
-fn faction_dye(f: gc_ai::Faction) -> [u8; 3] {
-    let [r, g, b, _] = match f {
-        gc_ai::Faction::EmberClans => gc_ui::ui::theme::MADDER,
-        gc_ai::Faction::Brood => gc_ui::ui::theme::WODE,
-        gc_ai::Faction::Choir => gc_ui::ui::theme::WOAD,
-        gc_ai::Faction::CarrionConcord => [112, 84, 120, 255],
-    };
-    [r, g, b]
-}
-
-/// What the simulation says a regiment is doing, as the UI's order.
-fn order_of(d: gc_sim::Doing) -> UiOrder {
-    use gc_sim::Doing;
-    match d {
-        Doing::Holding => UiOrder::Holding,
-        Doing::Marching => UiOrder::Marching,
-        Doing::ForcedMarch => UiOrder::ForcedMarch,
-        Doing::Attacking => UiOrder::Attacking,
-        Doing::Advancing => UiOrder::Advancing,
-        Doing::Fighting => UiOrder::Fighting,
-        Doing::Braced => UiOrder::Braced,
-        Doing::FallingBack => UiOrder::FallingBack,
-        Doing::Running => UiOrder::Running,
-        Doing::StandingFast => UiOrder::StandingFast,
-        Doing::Skirmishing => UiOrder::Skirmishing,
-        Doing::AtTheRun => UiOrder::AtTheRun,
-    }
-}
-
-/// A regiment's morale as the UI's three states; a shattered one is routing.
-fn card_state(m: MoraleState) -> CardState {
-    match m {
-        MoraleState::Steady => CardState::Steady,
-        MoraleState::Wavering => CardState::Wavering,
-        MoraleState::Routing | MoraleState::Shattered => CardState::Routing,
-    }
-}
-
-/// What the simulation says holds a regiment up, as the UI's wait (a
-/// cocoon with its whole seconds left).
-fn wait_of(w: gc_sim::Waiting) -> Wait {
-    use gc_sim::Waiting;
-    match w {
-        Waiting::Pinned => Wait::Pinned,
-        Waiting::DrivenBack => Wait::DrivenBack,
-        Waiting::Reforming => Wait::Reforming,
-        Waiting::FilingThrough => Wait::FilingThrough,
-        Waiting::Trapped => Wait::Trapped,
-        Waiting::Cocooned(ticks) => {
-            Wait::Cocooned(crate::faction_powers::cooling_secs(u32::from(ticks)) as u16)
-        }
-        Waiting::Winded => Wait::Winded,
-        Waiting::Reinforcing => Wait::Reinforcing,
-        Waiting::ShortToReinforce => Wait::ShortToReinforce,
-    }
-}
-
-/// The picture for a troop: a bow, a spear or a sword by how it fights.
-pub(crate) fn troop_icon(s: &gc_sim::UnitStats) -> Icon {
-    if s.range.raw() > 0 {
-        Icon::Bow
-    } else if s.reach {
-        Icon::Spear
-    } else {
-        Icon::Sword
-    }
-}
-
-/// The season, and what it does, for the top bar
-/// (docs/32-changing-land.md, "Seasons"); empty with no seasons.
-fn season_word(world: &gc_sim::World) -> &'static str {
-    world.season().map_or("", |s| s.season.chip())
-}
-
-/// What the sky does to the fight now, for the top bar: empty in clear
-/// daylight, else what cuts sight and range (and slows the march), e.g.
-/// "Fog: sight 40%" or "Night: sight 45%", and whether rain has turned
-/// ground to mud (docs/32-changing-land.md).
-/// `gauge` is the worst river the viewer sees, if one is out of the
-/// ordinary ([`crate::river_watch::RiverWatch::chip`]): it tells the river
-/// on a map with rivers.
-fn sky_word(world: &gc_sim::World, gauge: Option<&str>) -> String {
-    let air = world.air();
-    let mud = world.terrain().soaked() > 0;
-    // (On its own, and after the rest.)
-    let river: Option<(String, String)> = if world.flood().closed() {
-        Some(("Fords flooded".into(), "fords flooded".into()))
-    } else if let Some(g) = gauge {
-        Some((crate::river_watch::capitalised(g), g.to_owned()))
-    } else if world.terrain().rise() > 0 {
-        Some(("River high".into(), "river high".into()))
-    } else if world.flood().exposed() {
-        Some(("Low water: summer fords".into(), "low water".into()))
-    } else {
-        None
-    };
-    if air == gc_sim::Air::CLEAR {
-        return match river {
-            Some((alone, _)) if mud => format!("{alone}, mud"),
-            Some((alone, _)) => alone,
-            None if mud => "Mud by the water".to_string(),
-            None => String::new(),
-        };
-    }
-    let weather = world.weather();
-    let falling = match weather.kind {
-        _ if weather.strength == 0 => None,
-        gc_sim::WeatherKind::Clear => None,
-        gc_sim::WeatherKind::Rain => Some("Rain"),
-        gc_sim::WeatherKind::Snow => Some("Snow"),
-        gc_sim::WeatherKind::Fog => Some("Fog"),
-    };
-    let dark = world.daylight().dark();
-    let name = match (falling, dark) {
-        (Some(w), _) if air.dark => format!("{w} in the dark"),
-        (Some(w), true) => format!("{w} at night"),
-        (Some(w), false) => w.to_string(),
-        (None, _) if air.dark => "Dark".to_string(),
-        (None, _) => "Night".to_string(),
-    };
-    let mut word = format!("{name}: sight {}%", air.sight_percent);
-    if air.march_percent < 100 {
-        word += &format!(", march {}%", air.march_percent);
-    }
-    if let Some((_, after)) = river {
-        word += ", ";
-        word += &after;
-    }
-    if mud {
-        word += ", mud";
-    }
-    word
-}
-
-/// What its torches, the dark or the ground do to regiment `r`, in a few
-/// words for the selection panel (docs/32-changing-land.md, stage 3b).
-fn standing_word(world: &gc_sim::World, r: &gc_sim::RegimentView) -> &'static str {
-    let dark = world.air().dark;
-    match ground_word(world, r.position) {
-        _ if world.swept(r.handle) => "Swept by the flood: losing men",
-        _ if dark && r.torches => "Torches lit: seen from afar",
-        "" if dark => "In the dark: unseen from afar",
-        "" if r.in_town => "In its walled town: stands firmer, its wounded mend",
-        word => word,
-    }
-}
-
-/// What the ground at `p` does to a regiment, in a few words for the selection panel (capitalised, as it stands on its own line): the readable side
-/// of docs/32-changing-land.md, "Reading the ground". Empty on plain ground.
-fn ground_word(world: &gc_sim::World, p: gc_fixed::FxVec2) -> &'static str {
-    let terrain = world.terrain();
-    let rivers = world.flood().rivers();
-    let (x, y) = (p.x.floor_int(), p.y.floor_int());
-    if rivers.on_floodplain(x, y) && rivers.shuts(x, y) {
-        "In deep flood water: hurt every second, get to high ground"
-    } else if terrain.wet(p) {
-        if terrain.height(p) >= i32::from(terrain.tile_level(x, y)) {
-            // Dry land the water has risen over.
-            "In flood water: slow, no charges"
-        } else if terrain.snagged(p) {
-            "In a ford snagged with logs: slower still, no charges"
-        } else if terrain.deep(p) {
-            "In a river that is up: slower still, no charges"
-        } else {
-            "In a ford: slow, no charges"
-        }
-    } else if terrain.rubbled(p) {
-        "In rubble: slow, no charges"
-    } else if terrain.soft(p) {
-        "In mud: slow, no charges"
-    } else if terrain.cover(p) == gc_sim::Cover::Wood {
-        "In woods: slower"
-    } else if terrain.on_slope(p) {
-        "On a slope: slower uphill"
-    } else {
-        ""
-    }
-}
-
-/// Whether a gate is open right now, for its card.
-fn gate_now(open: bool) -> &'static str {
-    if open {
-        "Open right now"
-    } else {
-        "Shut right now"
-    }
-}
-
-/// The tooltip of a wall on the build menu (it replaces a building's).
-const WALL_TIP: &str = "Draw this wall: click its start, then click each end or bend, a tile at a time. Right-click ends it; Shift locks 15-degree steps. B plans it as a blueprint, paid as workers build it; O draws a ring. The worker clears trees in its way first; red tiles are left out.";
-/// The Light Curtain's and the Resin Ridge's tips say what is different.
-const WALL_TIP_PASS: &str = "Draw this wall: click its start, then each end or bend. Your own troops walk through it; it drops when power fails. Right-click ends it; Shift locks 15-degree steps. B plans a blueprint; O draws a ring. Trees in its way are cleared first; red tiles are left out.";
-const WALL_TIP_GROWN: &str = "Draw this wall: click its start, then each end or bend. It grows on its own along your root-veins, with no Gnawer; red tiles (off the veins, rock, trees) are left out. Right-click ends it; Shift locks 15-degree steps. O draws a ring.";
-
-/// The build-menu tooltip of a bridge.
-const DAM_TIP: &str = "Dam: drawn straight across a river with a ford. Holds a reservoir that drowns the fords and low ground upstream; open the spillway (O) to send a flood downstream. Breaks if a tile over the river falls.";
-const BRIDGE_TIP: &str = "Draw a bridge across a river: press on the near bank and drag to the far bank for a gentle curve, or click each bank for a straight one. [ and ] pick narrow, standard or wide. A worker builds it out from the bank, a tile at a time, and anyone can cross it. Troops on a tile that falls drop into the river. Right-click ends it.";
-
-/// The build-menu tooltip of a hidden trap.
-const TRAP_TIP: &str = "A hidden trap, laid like any building on one tile. Only you can see it. The first enemy regiment to walk onto it springs it, and it is gone. Nothing can be built on it. See the guide for what this one does.";
-
-/// The build-menu tooltips of stakes and a barricade.
-const STAKES_TIP: &str = "Draw a line of stakes at any angle: click its start, then each end or bend. Cheap and quick. Anyone walks through at half pace, but nobody charges through: enemy riders and beasts are stopped dead. Spearmen and archers can plant a free line (C). Right-click ends it.";
-const BARRICADE_TIP: &str = "Draw a barricade like a wall: click its start, then each end or bend. Nobody walks through. Your troops within 2 tiles take less from arrows and blows. Right-click ends it.";
-
-/// The build-menu tooltip for the wall `flags` describe.
-fn wall_tip(flags: u16) -> &'static str {
-    use gc_sim::structures::{GROWN, PASS};
-    if flags & PASS != 0 {
-        WALL_TIP_PASS
-    } else if flags & GROWN != 0 {
-        WALL_TIP_GROWN
-    } else {
-        WALL_TIP
-    }
-}
-
-/// The tooltip of a gate's upgrade button.
-const GATEHOUSE_TIP: &str = "Raise the gate to a gatehouse: archers or foot can man its top. It goes up on its own, and the door keeps working.";
-
-/// The picture and tooltip line of a Conquest card slot.
-fn card_look(action: Option<Action>) -> (Icon, &'static str) {
-    match action {
-        Some(Action::OpenBuild) => (Icon::Hammer, "Open the build menu for your workers."),
-        Some(Action::MoreBuildings) => (
-            Icon::Hammer,
-            "Show the rest of the buildings your workers can lay; press again to go back.",
-        ),
-        Some(Action::Clear) => (
-            Icon::Hammer,
-            "Workers clear scrub, woods and thicket, each faction its own way (the worker's guide entry says how). Felled timber can pay a little Grub. Drag over the ground, or click one tile. Cleared ground no longer hides troops or slows them. Drag over debris jammed against a bridge to pull it out a piece at a time (4 s a mass point, 1 Grub of timber a piece).",
-        ),
-        Some(Action::Fell) => (
-            Icon::Hammer,
-            "Clear bank woods and thicket by felling them into the river: no timber, half as long again, and each tile drops a log (thicket: two) that rides the current and strikes troops wading below. Tiles away from the water are cleared as usual.",
-        ),
-        Some(Action::Dump) => (
-            Icon::Hammer,
-            "A worker walks to the river and spends 6 seconds tipping in a raft (12 Grub, paid as it goes in). It rides the current, strikes troops wading where it passes, grounds on fords in quiet water and jams on or strikes the piers of bridges downstream. At most 16 of your pieces on the water at once.",
-        ),
-        Some(Action::WorkPlans) => (
-            Icon::Hammer,
-            "Selected workers build the walls you have planned (the faint blue tiles), nearest first, paying for each as they go and waiting while you can't. Right-click a planned tile to do the same. Any other order stops them.",
-        ),
-        // A building's own line is its blurb (see the card's loop above).
-        Some(Action::Lay(_)) => (Icon::Hammer, ""),
-        Some(Action::Train(_)) => (Icon::Flag, "Train this regiment at the building."),
-        Some(Action::Upgrade(_)) => (Icon::Ultimate, "Raise the building to its next tier."),
-        Some(Action::RaiseWall(_)) => (
-            Icon::Ultimate,
-            "Raise the whole joined stretch of this wall a level. The stretch is paid now; builders then raise it a tile at a time (a grown wall grows by itself). U does the same.",
-        ),
-        Some(Action::SetGate(mode)) => (
-            match mode {
-                GateMode::Auto => Icon::Flag,
-                GateMode::Locked => Icon::FallBack,
-                GateMode::Open => Icon::Move,
-            },
-            crate::conquest_card::gate_line(mode),
-        ),
-        // Its own line is the card's tip (see the card's loop above).
-        Some(Action::Evolve(_)) => (Icon::Ultimate, ""),
-        // Its own line is the card's tip (see the card's loop above).
-        Some(Action::Spillway) => (Icon::Flag, ""),
-        Some(Action::CallOff) => (
-            Icon::FallBack,
-            "Call it off and get a part of the cost back.",
-        ),
-        None => (Icon::None, ""),
-    }
-}
-
-/// Seconds a revive has left from the ticks the front of its queue has, or
-/// the "not under way" mark when nothing counts down yet.
-pub(crate) fn revive_secs_of(ticks_left: Option<u32>) -> u32 {
-    match ticks_left {
-        Some(t) => t.div_ceil(gc_sim::TICKS_PER_SECOND).max(1),
-        None => gc_ui::hero::NO_REVIVE,
-    }
-}
-
-/// The panel for `player`'s hero of type `unit` while it lies dead: its name,
-/// level and abilities (none usable), and a revive timer from the training
-/// queue that holds it (`NO_REVIVE` until one is queued: a revive is bought
-/// at a building, in Conquest). `None` for a hero that stands.
-pub(crate) fn fallen_panel<'a>(
-    world: &gc_sim::World,
-    player: gc_sim::PlayerId,
-    unit: gc_sim::UnitId,
-    names: &'a [String],
-    color: impl Fn(gc_sim::PlayerId) -> [u8; 3],
-) -> Option<HeroPanel<'a>> {
-    let hero = world
-        .heroes()
-        .find(|h| h.owner == player && h.unit == unit && h.dead())?;
-    let ticks_left = world.production().and_then(|production| {
-        let structures = world.structures()?;
-        structures
-            .iter()
-            .filter(|b| b.owner == player)
-            .find_map(|b| {
-                let k = production
-                    .queue_of(b.handle)
-                    .iter()
-                    .position(|&q| q == unit)?;
-                Some(production.ticks_left(b.handle, k))
-            })
-    });
-    let xp = match hero.next_level_xp() {
-        Some(next) => {
-            let from = hero.level_start_xp();
-            (hero.xp.saturating_sub(from)) as f32 / (next - from).max(1) as f32
-        }
-        None => 1.0,
-    };
-    Some(HeroPanel {
-        name: names.get(usize::from(hero.unit))?,
-        role: "hero",
-        color: color(hero.owner),
-        level: hero.level,
-        hp: 0,
-        max_hp: 0,
-        xp,
-        abilities: [0, 1].map(|slot| {
-            let a = hero.ability(slot);
-            HeroAbility {
-                short: a.map_or("", |a| a.short),
-                rank: gc_sim::abilities::rank(slot, hero.level),
-                max_rank: gc_sim::abilities::rank(slot, u8::MAX),
-                passive: a.is_some_and(|a| a.passive),
-                cooldown_secs: 0,
-                sweep: 0.0,
-            }
-        }),
-        items: hero_items(hero),
-        revive_secs: Some(revive_secs_of(ticks_left.flatten())),
-    })
-}
-
-/// The items `hero` carries, as the panel shows them.
-pub(crate) fn hero_items(
-    hero: &gc_sim::heroes::Hero,
-) -> [Option<gc_ui::hero::HeroItem<'static>>; 3] {
-    hero.items.map(|slot| crate::camp_marks::item_card(slot?))
-}
-
-/// The panel for regiment `h`, if it is a hero.
-pub(crate) fn hero_panel<'a>(
-    world: &gc_sim::World,
-    h: gc_sim::RegimentHandle,
-    names: &'a [String],
-    color: impl Fn(gc_sim::PlayerId) -> [u8; 3],
-) -> Option<HeroPanel<'a>> {
-    let hero = world.hero_of(h)?;
-    let (hp, max_hp) = world.health_of(h)?;
-    let xp = match hero.next_level_xp() {
-        Some(next) => {
-            let from = hero.level_start_xp();
-            (hero.xp.saturating_sub(from)) as f32 / (next - from).max(1) as f32
-        }
-        None => 1.0,
-    };
-    Some(HeroPanel {
-        name: names.get(usize::from(hero.unit))?,
-        role: "hero",
-        color: color(hero.owner),
-        level: hero.level,
-        hp,
-        max_hp,
-        xp,
-        abilities: [0, 1].map(|slot| {
-            let a = hero.ability(slot);
-            HeroAbility {
-                short: a.map_or("", |a| a.short),
-                rank: gc_sim::abilities::rank(slot, hero.level),
-                max_rank: gc_sim::abilities::rank(slot, u8::MAX),
-                passive: a.is_some_and(|a| a.passive),
-                cooldown_secs: crate::faction_powers::cooling_secs(
-                    hero.cooling(slot, world.tick_count()),
-                ),
-                // The sim keeps the cooldown in ticks, so the sweep is exact
-                // (the whole seconds are only the label's).
-                sweep: gc_ui::hero::sweep_of(
-                    hero.cooling(slot, world.tick_count()),
-                    a.map_or(0, |a| u32::from(a.cooldown_secs) * gc_sim::TICKS_PER_SECOND),
-                ),
-            }
-        }),
-        items: hero_items(hero),
-        revive_secs: None,
-    })
-}
-
-/// A made-up Daimyo for looking at the panel and the grid it feeds: level 3,
-/// wounded, one ability cooling down (docs/17-unit-rosters.md).
-fn preview_hero(color: [u8; 3]) -> HeroPanel<'static> {
-    let ability = |short, rank, passive, cooldown_secs| HeroAbility {
-        short,
-        rank,
-        max_rank: 3,
-        passive,
-        cooldown_secs,
-        sweep: if cooldown_secs > 0 { 0.4 } else { 0.0 },
-    };
-    HeroPanel {
-        name: "The Daimyo",
-        role: "Commander",
-        color,
-        level: 3,
-        hp: 212,
-        max_hp: 340,
-        xp: 0.4,
-        abilities: [
-            ability("Rally", 2, false, 12),
-            ability("Banner", 0, false, 0),
-        ],
-        items: [
-            Some(gc_ui::hero::HeroItem {
-                name: "Gutworm Charm",
-                hp: 45,
-                ..Default::default()
-            }),
-            None,
-            None,
-        ],
-        revive_secs: None,
-    }
-}
-
 /// Where the world point `p` appears on a screen of `screen` UI pixels;
 /// `None` when it is behind the camera.
 pub(crate) fn project_ahead(
@@ -3135,14 +1752,15 @@ pub(crate) fn project_ahead(
 }
 
 /// Where the ground point `p` appears on a screen of `screen` UI pixels, which
-/// may be far outside it. A point behind the camera lands on the opposite
-/// side of where it projects, so the arrow still points the right way.
+/// may be far outside it. A point behind the camera lands far off on the side
+/// it is on, which dividing by its negative depth would turn about, so an
+/// arrow to it points the right way.
 pub(crate) fn project(view_proj: glam::Mat4, p: Vec3, screen: (i32, i32)) -> [f32; 2] {
     let clip = view_proj * p.extend(1.0);
     let ndc = if clip.w > 1e-4 {
         Vec2::new(clip.x, clip.y) / clip.w
     } else {
-        -Vec2::new(clip.x, clip.y).normalize_or(Vec2::Y) * 1000.0
+        Vec2::new(clip.x, clip.y).normalize_or(Vec2::NEG_Y) * 1000.0
     };
     to_screen(ndc, screen)
 }
@@ -3178,24 +1796,44 @@ fn view_outline(view_proj: glam::Mat4, plane: f32, map: f32) -> [[f32; 2]; 4] {
 }
 
 /// Regiment `h`'s hit points left and at full strength.
-fn health(world: &gc_sim::World, h: gc_sim::RegimentHandle) -> (u32, u32) {
+pub(crate) fn health(world: &gc_sim::World, h: gc_sim::RegimentHandle) -> (u32, u32) {
     world.health_of(h).unwrap_or_default()
-}
-
-/// Whether regiment `h` never breaks: a hero, or a troop with no morale to
-/// lose (the simulation's morale 0).
-fn never_routs(
-    world: &gc_sim::World,
-    stats: &[gc_sim::UnitStats],
-    h: gc_sim::RegimentHandle,
-) -> bool {
-    world.hero_of(h).is_some()
-        || (world.regiments.get(h)).is_some_and(|r| stats[r.unit as usize].morale == 0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hud::state::HudState;
+    use crate::hud::state::MAX_NOTES;
+    use crate::hud::words::PLANNED;
+    use crate::hud::words::revive_secs_of;
+
+    #[test]
+    fn a_troop_card_names_its_working_abilities_and_no_planned_one() {
+        let data = crate::data::load();
+        let units = crate::conquest::unit_stats(&data);
+        let mut with = 0;
+        for (u, stats) in data.conquest_units.iter().zip(&units) {
+            if u.hero() {
+                assert!(abilities_of(u.name()).is_empty(), "{}", u.name());
+                continue;
+            }
+            // Every troop whose ability works by itself has it named.
+            // The `TARGETS` bits say what it is, not what it does.
+            let works = stats.tricks & !gc_sim::tricks::TARGETS;
+            assert!(
+                works == 0 || !abilities_of(u.name()).is_empty(),
+                "{}",
+                u.name()
+            );
+            with += usize::from(!abilities_of(u.name()).is_empty());
+        }
+        assert!(with > 20, "{with}");
+        // The catalog still marks a planned ability the way it is read.
+        assert!(
+            (crate::viewer::CATALOG.iter()).any(|c| c.abilities.iter().any(|a| a.1 == PLANNED))
+        );
+    }
     use crate::camera::RtsCamera;
 
     /// The mouse leaving the window lets go of its buttons and keeps the
@@ -3272,6 +1910,7 @@ mod tests {
             (why::CHAMPION, m::WHY_CHAMPION),
             (why::HERO, m::WHY_HERO),
             (why::GROUND, m::WHY_GROUND),
+            (why::TERROR, m::WHY_TERROR),
         ] {
             assert_eq!(ui, sim);
         }
@@ -3293,6 +1932,7 @@ mod tests {
         // Far behind the camera still lands on a definite side, not NaN.
         let behind = at(100.0, 100.0 + 5000.0);
         assert!(behind.iter().all(|v| v.is_finite()));
+        assert!(behind[1] > screen.1 as f32, "{behind:?} is not below");
     }
 
     #[test]

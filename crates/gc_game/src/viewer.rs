@@ -75,6 +75,7 @@ const PATCH: f32 = 3.0;
 
 /// How a model is drawn: its place in the pack, how far it reaches and how
 /// tall it stands, and the clips behind the panel's animation buttons.
+#[derive(Clone)]
 struct Look {
     model: usize,
     /// Furthest a vertex is from the model's middle, on the ground plane.
@@ -85,8 +86,22 @@ struct Look {
     clips: Vec<Clip>,
 }
 
-/// The panel's entries, and the look of each (none for a unit with no model
-/// yet).
+/// What the viewer shows: the panel's entries, and the look of each (none for
+/// a unit with no model yet). Read from the models once, at the start, since
+/// they are not kept.
+#[derive(Clone)]
+pub struct Entries {
+    shown: Vec<panel::Entry>,
+    looks: Vec<Option<Look>>,
+}
+
+impl Entries {
+    pub fn new(models: &Models) -> Entries {
+        let (shown, looks) = entries(models);
+        Entries { shown, looks }
+    }
+}
+
 fn entries(models: &Models) -> (Vec<panel::Entry>, Vec<Option<Look>>) {
     let mut shown = Vec::with_capacity(CATALOG.len());
     let mut looks = Vec::with_capacity(CATALOG.len());
@@ -142,11 +157,9 @@ fn entries(models: &Models) -> (Vec<panel::Entry>, Vec<Option<Look>>) {
 /// body, so the reach is where `BODY_SHARE` of them lie inside.
 fn extent(models: &Models, model: usize) -> (f32, f32) {
     let r = &models.models[model];
-    let verts =
-        &models.vertices[r.first_vertex as usize..(r.first_vertex + r.vertex_count) as usize];
-    let mut out: Vec<f32> = Vec::with_capacity(verts.len());
+    let mut out: Vec<f32> = Vec::with_capacity(r.vertex_count as usize);
     let mut height = 0.0_f32;
-    for v in verts {
+    for v in models.close_vertices(model) {
         let [x, y, z] = v.pos.map(|p| f32::from(p) / POSITION_SCALE);
         out.push(x.hypot(z));
         height = height.max(y);
@@ -240,16 +253,16 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// Open the viewer on `models`, standing on the flattest ground the
+    /// Open the viewer on `entries`, standing on the flattest ground the
     /// `ground` function finds in a map `tiles` wide; `camera` is kept to
     /// be given back.
     pub fn new(
-        models: &Models,
+        entries: Entries,
         tiles: f32,
         ground: impl Fn(Vec2) -> f32,
         camera: &RtsCamera,
     ) -> Viewer {
-        let (shown, looks) = entries(models);
+        let Entries { shown, looks } = entries;
         let spot = flat_spot(tiles, &ground);
         let panel = panel::Viewer::new(shown);
         let current = panel.selected_index();
@@ -448,7 +461,7 @@ mod tests {
 
     fn viewer() -> Viewer {
         let cam = RtsCamera::new(256.0, Vec2::new(10.0, 10.0));
-        Viewer::new(&models(), 256.0, |_| 5.0, &cam)
+        Viewer::new(Entries::new(&models()), 256.0, |_| 5.0, &cam)
     }
 
     #[test]

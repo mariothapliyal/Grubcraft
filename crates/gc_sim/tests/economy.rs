@@ -1,16 +1,21 @@
 //! The Conquest economy: workers gather Grub and Marrow and carry it home,
 //! seeps and veins run to dregs, supply and upkeep (docs/04-economy.md).
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::Refusal;
 use gc_sim::economy::{GRUB_SLOTS, MARROW_SLOTS, Resource};
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, DROP_OFF_GRUB, DROP_OFF_MARROW, Role};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, NodeSetup,
-    PlayerCommand, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World,
+    RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::conquest::spawn;
+use common::{order, put_up, run};
 
 const WORKER: u16 = 0;
 const SPEARS: u16 = 1;
@@ -162,55 +167,8 @@ fn conquest_under(
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        }
-    ));
-    let s = w.structures().unwrap();
-    s.iter()
-        .find(|v| v.tile == (i32::from(x), i32::from(y)))
-        .unwrap()
-        .handle
-}
-
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
 fn gather(w: &mut World, player: u8, regiment: RegimentHandle, node: u16) -> bool {
     order(w, player, Command::Gather { regiment, node })
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
 }
 
 /// Player 0's hall at (20, 20) to (25, 25), with `n` workers beside it

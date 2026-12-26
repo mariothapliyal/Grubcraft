@@ -12,9 +12,11 @@
 //! recording its tag, so frees are charged back to the right subsystem even if
 //! they happen on another thread.
 
-use std::alloc::{GlobalAlloc, Layout, System};
+use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
+
+use crate::big_blocks::Blocks;
 
 /// Subsystem tags, matching the memory budget table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,22 +113,32 @@ fn current_tag() -> u8 {
         .unwrap_or(Tag::Other as u8)
 }
 
+/// The block for `layout` that `from` gives, with its header written.
+#[inline]
+unsafe fn tagged(layout: Layout, from: impl FnOnce(Layout) -> *mut u8) -> *mut u8 {
+    let offset = offset_for(layout);
+    let Ok(inner) = Layout::from_size_align(layout.size() + offset, offset) else {
+        return std::ptr::null_mut();
+    };
+    let base = from(inner);
+    if base.is_null() {
+        return base;
+    }
+    let tag = current_tag();
+    let user = unsafe { base.add(offset) };
+    unsafe { user.sub(1).write(tag) };
+    LIVE_BYTES[tag as usize].fetch_add(layout.size() as isize, Ordering::Relaxed);
+    TOTAL_ALLOCS.fetch_add(1, Ordering::Relaxed);
+    user
+}
+
 unsafe impl GlobalAlloc for TaggedAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let offset = offset_for(layout);
-        let Ok(inner) = Layout::from_size_align(layout.size() + offset, offset) else {
-            return std::ptr::null_mut();
-        };
-        let base = unsafe { System.alloc(inner) };
-        if base.is_null() {
-            return base;
-        }
-        let tag = current_tag();
-        let user = unsafe { base.add(offset) };
-        unsafe { user.sub(1).write(tag) };
-        LIVE_BYTES[tag as usize].fetch_add(layout.size() as isize, Ordering::Relaxed);
-        TOTAL_ALLOCS.fetch_add(1, Ordering::Relaxed);
-        user
+        unsafe { tagged(layout, |inner| Blocks.alloc(inner)) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        unsafe { tagged(layout, |inner| Blocks.alloc_zeroed(inner)) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -134,14 +146,14 @@ unsafe impl GlobalAlloc for TaggedAlloc {
         let tag = unsafe { ptr.sub(1).read() };
         LIVE_BYTES[tag as usize].fetch_sub(layout.size() as isize, Ordering::Relaxed);
         let inner = unsafe { Layout::from_size_align_unchecked(layout.size() + offset, offset) };
-        unsafe { System.dealloc(ptr.sub(offset), inner) };
+        unsafe { Blocks.dealloc(ptr.sub(offset), inner) };
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let offset = offset_for(layout);
         let tag = unsafe { ptr.sub(1).read() };
         let inner = unsafe { Layout::from_size_align_unchecked(layout.size() + offset, offset) };
-        let base = unsafe { System.realloc(ptr.sub(offset), inner, new_size + offset) };
+        let base = unsafe { Blocks.realloc(ptr.sub(offset), inner, new_size + offset) };
         if base.is_null() {
             return base;
         }

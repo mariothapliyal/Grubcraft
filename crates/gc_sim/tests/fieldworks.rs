@@ -3,14 +3,18 @@
 //! archers plant their own, and barricades are walls troops shelter
 //! behind.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
-use gc_sim::fieldworks::{PLANT_TICKS, STAKE_PACE_PERCENT};
+use gc_sim::fieldworks::{PLANT_TICKS, STAKE_HELD_TICKS, STAKE_PACE_PERCENT};
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::structures::{Armour, LINE, Role, WallTwist};
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Mass, MatchSetup,
-    PlayerCommand, RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
+    RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::order;
 
 const WORKER: u16 = 0;
 const SPEARS: u16 = 1;
@@ -123,26 +127,8 @@ fn world() -> World {
     w
 }
 
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
-}
-
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: u16) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: Angle(facing),
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, unit, x, y, Angle(facing))
 }
 
 /// Put up finished tiles of `building` for side 0 along `ROW`, `xs`.
@@ -166,18 +152,7 @@ fn centre(x: i32) -> FxVec2 {
 }
 
 fn move_to(w: &mut World, player: u8, r: RegimentHandle, x: i32, y: i32) {
-    assert!(order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment: r,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        }
-    ));
+    assert!(order(w, player, common::move_to(r, x, y)));
 }
 
 #[test]
@@ -242,19 +217,27 @@ fn riders_charging_into_stakes_are_stopped_and_hurt() {
     let stakes_before = stakes_hp(&w);
     move_to(&mut w, 1, riders, 27, ROW - 12);
     let mut shaken = false;
+    let (mut stood, mut longest, mut at) = (0, 0, None);
     for _ in 0..12 * TICKS_PER_SECOND {
         w.tick(&[]);
         let r = w.regiments.iter().find(|r| r.handle == riders).unwrap();
         shaken |= r.disorder > 0;
+        stood = if at == Some(r.position) { stood + 1 } else { 0 };
+        at = Some(r.position);
+        longest = longest.max(stood);
     }
     assert!(hp(&w) < before, "hurt on the stakes");
-    let r = w.regiments.iter().find(|r| r.handle == riders).unwrap();
     assert!(
-        r.position.y > Fx::from_int(ROW),
-        "stopped short: {:?}",
-        r.position
+        longest + 5 > u32::from(STAKE_HELD_TICKS),
+        "stopped dead: {longest}"
     );
     assert!(shaken, "thrown into disorder");
+    // Their orders keep: they pick their way through and go on.
+    for _ in 0..20 * TICKS_PER_SECOND {
+        w.tick(&[]);
+    }
+    let r = w.regiments.iter().find(|r| r.handle == riders).unwrap();
+    assert!(r.position.y < Fx::from_int(ROW - 8), "{:?}", r.position);
     assert!(stakes_hp(&w) < stakes_before, "the stakes wear");
 }
 

@@ -28,7 +28,8 @@ const LINE_MODELS: u16 = 9;
 const BRIDGE_WIDTH: f32 = gc_sim::drawn::BRIDGE_WIDTHS[0] as f32;
 /// How many one-tile bridge models lie side by side in the measure of a
 /// model's deck (two lanes, each with its rail on the outside). Drawn
-/// bridges are built from the timber kit's pieces instead (`bridge_kit`).
+/// bridges are built from a kit's pieces instead (`bridge_kit`), which
+/// `drawn_bridges_leave_their_deck_open` measures.
 const BRIDGE_LANES: f32 = 2.0;
 /// The narrowest dam a player can draw, in lanes across the flow
 /// (`gc_sim::rivers::dams::DAM_WIDTHS`): every lane a tile wide, the
@@ -103,18 +104,14 @@ fn widest_body(data: &gc_data::GameData, models: &Models<'_>) -> (f32, String) {
         .filter(|u| u.flags & UNIT_FLYING == 0 && u.class() != Class::Air)
         .map(|u| {
             // The model the game draws for it (a creep may borrow one).
-            let across = models
-                .by_name(crate::creeps::model_name(u.name()))
-                .map_or_else(
-                    || crate::fx_to_f32(u.stats.file_spacing()),
-                    |m| {
-                        let r = &models.models[m];
-                        let first = r.first_vertex as usize;
-                        (models.vertices[first..first + r.vertex_count as usize].iter())
-                            .map(|v| f32::from(v.pos[0]).abs() * 2.0 / POSITION_SCALE)
-                            .fold(0.0, f32::max)
-                    },
-                );
+            let across = crate::creeps::model_of(models, u.name()).map_or_else(
+                || crate::fx_to_f32(u.stats.file_spacing()),
+                |m| {
+                    (models.close_vertices(m))
+                        .map(|v| f32::from(v.pos[0]).abs() * 2.0 / POSITION_SCALE)
+                        .fold(0.0, f32::max)
+                },
+            );
             (across, u.name().to_string())
         })
         .max_by(|a, b| a.0.total_cmp(&b.0))
@@ -324,6 +321,46 @@ fn passages_fit_the_widest_unit_and_a_column() {
     );
 }
 
+/// The lantern of the timber kit in the repository hangs 0.3 tiles in from the
+/// rail at waist height: a stand-in, which the revamp's kits (none of whose
+/// lanterns hang so low) take the place of.
+const LOW_LANTERN: &str = "Bridge Lantern Post";
+
+/// Between the rails, posts, heads and crowns of every faction's bridge kit
+/// in the pack, the narrowest bridge leaves open what the widest unit and a
+/// column of line troops need.
+#[test]
+fn drawn_bridges_leave_their_deck_open() {
+    let data = crate::data::load();
+    let models = crate::models::load().expect("model pack");
+    let needed = (widest_body(&data, &models).0 + 2.0 * MARGIN).max(widest_column(&data).0);
+    let floor = crate::buildings::DECK_TOP;
+    let mut kits = 0;
+    for name in crate::bridge_kit::KITS {
+        let Some(kit) = crate::bridge_kit::BridgeKit::new(&models, name) else {
+            continue;
+        };
+        kits += 1;
+        for m in kit.along_the_edges() {
+            // It stands on the outer lane, whose middle is half a tile in.
+            let inner = blocked(&triangles(&models, m), 0, floor + BAND.0, floor + BAND.1)
+                .into_iter()
+                .fold(0.5, |inner: f32, (a, _)| inner.min(a));
+            let open = 2.0 * (BRIDGE_WIDTH / 2.0 - 0.5 + inner);
+            let piece = models.models[m].name();
+            println!("{piece}: {open:.2} open");
+            if open < needed - MARGIN && LOW_LANTERN == piece {
+                continue;
+            }
+            assert!(
+                open >= needed - MARGIN,
+                "{piece} leaves {open:.2} of the {needed:.2} tiles needed"
+            );
+        }
+    }
+    assert!(kits > 0, "no bridge kit in the pack");
+}
+
 /// The widest breach one struck wall tile can open in a Siege (docs/48,
 /// "The siege kit"): the tile and those its siege blows spread to, one
 /// each way along the line; a straight wall's is the narrowest (a
@@ -462,12 +499,8 @@ const RAMP_ABREAST: f32 = 3.0;
 
 /// A model's extent across (x) and up (y) at full detail, in tiles.
 fn extent(models: &Models<'_>, m: usize) -> (f32, f32) {
-    let r = &models.models[m];
-    let first = r.first_vertex as usize;
-    let vs = &models.vertices[first..first + r.vertex_count as usize];
     let at = |axis: usize| {
-        vs.iter()
-            .map(move |v| f32::from(v.pos[axis]) / POSITION_SCALE)
+        (models.close_vertices(m)).map(move |v| f32::from(v.pos[axis]) / POSITION_SCALE)
     };
     let (lo, hi) = at(1).fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
     let x = at(0).fold(0.0_f32, |a, x| a.max(x.abs()));

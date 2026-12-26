@@ -10,8 +10,11 @@ use std::num::NonZeroU64;
 use bytemuck::{Pod, Zeroable};
 use gc_type::GlyphCode;
 
+mod skin;
+
 use crate::UiQuad;
 use crate::ui_pictures::{PORTRAIT_SIDE, Pictures};
+use skin::Skin;
 
 /// The atlas's side in texels to start with, and the most it grows to when
 /// one frame's text does not fit.
@@ -43,6 +46,9 @@ struct Instance {
     uv: [u16; 2],
     glyph: u32,
     color: [u8; 4],
+    /// For a look quad: its picture's size and corner in texels or its
+    /// parameter, then screen pixels to a UI pixel in 64ths.
+    more: [u16; 4],
 }
 
 /// One glyph's pixels, as one number: its [`GlyphCode`] with the pen's
@@ -109,6 +115,8 @@ struct Atlas {
     dirty: Option<(u32, u32)>,
     /// Cells across the portrait atlas.
     columns: u32,
+    /// The skin's parts.
+    parts: Vec<[u16; 5]>,
 }
 
 impl Atlas {
@@ -122,6 +130,7 @@ impl Atlas {
             row: 0,
             dirty: None,
             columns: 1,
+            parts: skin::parts(),
         }
     }
 
@@ -179,11 +188,22 @@ impl Atlas {
         let round = |v: f32| (v + 0.5) as i32;
         let pos = q.pos.map(f32::from);
         let picture = q.glyph == LIVE || (PORTRAIT..LIVE).contains(&q.glyph);
-        if q.glyph == SOLID || picture {
+        let look = skin::look(q.glyph, &self.parts);
+        if q.glyph == SOLID || picture || look.is_some() {
             // Edges on whole pixels, and at least one across: a thin line
             // must not fall between two of them below 100%.
             let from = pos.map(|v| round(v * scale));
             let to = [0, 1].map(|i| round((pos[i] + f32::from(q.size[i])) * scale));
+            if let Some((kind, at, [a, b, c])) = look {
+                return Ok(Some(Instance {
+                    pos: from.map(|v| v as f32),
+                    size: [0, 1].map(|i| (to[i] - from[i]).max(1) as f32),
+                    uv: at,
+                    glyph: kind,
+                    color: q.color,
+                    more: [a, b, c, round(scale * 64.0) as u16],
+                }));
+            }
             return Ok(Some(Instance {
                 pos: from.map(|v| v as f32),
                 size: [0, 1].map(|i| (to[i] - from[i]).max(1) as f32),
@@ -202,6 +222,7 @@ impl Atlas {
                     _ => PICTURE_CELL,
                 },
                 color: q.color,
+                more: [0; 4],
             }));
         }
         let Some(code) = GlyphCode::unpack(q.glyph) else {
@@ -223,6 +244,7 @@ impl Atlas {
             uv: slot.at,
             glyph: GLYPH,
             color: q.color,
+            more: [0; 4],
         }))
     }
 
@@ -273,6 +295,7 @@ pub(crate) struct UiPass {
     atlas: Atlas,
     scratch: Vec<Instance>,
     pictures: Pictures,
+    skin: Skin,
 }
 
 fn atlas_texture(device: &wgpu::Device, side: u32) -> wgpu::Texture {
@@ -298,9 +321,12 @@ fn bind(
     globals: &wgpu::Buffer,
     texture: &wgpu::Texture,
     pictures: &Pictures,
+    skin: &Skin,
 ) -> wgpu::BindGroup {
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let portraits = (pictures.portraits).create_view(&wgpu::TextureViewDescriptor::default());
+    let [frames, icons, grain] = [&skin.skin, &skin.icons, &skin.grain]
+        .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()));
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("ui"),
         layout,
@@ -320,6 +346,22 @@ fn bind(
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: wgpu::BindingResource::Sampler(&pictures.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&frames),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(&icons),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(&grain),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::Sampler(&skin.sampler),
             },
         ],
     })
@@ -343,6 +385,22 @@ impl UiPass {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let picture = |binding, filterable| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let filtering = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("ui"),
             entries: &[
@@ -356,46 +414,25 @@ impl UiPass {
                     },
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+                picture(1, false),
+                picture(2, true),
+                filtering(3),
+                picture(4, true),
+                picture(5, true),
+                picture(6, true),
+                filtering(7),
             ],
         });
         let texture = atlas_texture(device, ATLAS);
         let pictures = Pictures::new(device);
-        let bind_group = bind(device, &layout, &globals, &texture, &pictures);
+        let skin = Skin::blank(device);
+        let bind_group = bind(device, &layout, &globals, &texture, &pictures, &skin);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ui"),
             bind_group_layouts: &[Some(&layout), Some(&pictures.live_layout)],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("ui.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/ui.wgsl").into()),
-        });
+        let shader = crate::shader::module(device, "ui.wgsl", include_str!("shaders/ui.wgsl"));
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("ui"),
             layout: Some(&pipeline_layout),
@@ -407,7 +444,8 @@ impl UiPass {
                     array_stride: size_of::<Instance>() as u64,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x2, 1 => Float32x2, 2 => Uint16x2, 3 => Uint32, 4 => Unorm8x4
+                        0 => Float32x2, 1 => Float32x2, 2 => Uint16x2, 3 => Uint32, 4 => Unorm8x4,
+                        5 => Uint16x4
                     ],
                 })],
             },
@@ -443,12 +481,25 @@ impl UiPass {
             atlas: Atlas::new(ATLAS),
             scratch: Vec::new(),
             pictures,
+            skin,
         }
+    }
+
+    fn rebind(&mut self, device: &wgpu::Device) {
+        self.bind_group = bind(
+            device,
+            &self.layout,
+            &self.globals,
+            &self.texture,
+            &self.pictures,
+            &self.skin,
+        );
     }
 
     pub(crate) fn gpu_bytes(&self) -> u64 {
         u64::from(self.texture.width()) * u64::from(self.texture.height())
             + self.pictures.gpu_bytes()
+            + self.skin.gpu_bytes()
             + self.globals.size()
             + self.instances.size()
     }
@@ -471,13 +522,7 @@ impl UiPass {
     ) {
         self.pictures.set_portraits(device, queue, size, rgba);
         self.atlas.columns = size.0 / PORTRAIT_SIDE;
-        self.bind_group = bind(
-            device,
-            &self.layout,
-            &self.globals,
-            &self.texture,
-            &self.pictures,
-        );
+        self.rebind(device);
     }
 
     /// Take a frame's quads, to be drawn at `scale` screen pixels to a UI
@@ -489,6 +534,10 @@ impl UiPass {
         quads: &[UiQuad],
         scale: f32,
     ) {
+        if !self.skin.loaded && !quads.is_empty() {
+            self.skin = Skin::new(device, queue);
+            self.rebind(device);
+        }
         self.atlas.build(quads, scale, &mut self.scratch);
         self.count = self.scratch.len() as u32;
         if self.count > 0 {
@@ -497,13 +546,7 @@ impl UiPass {
         let side = self.atlas.side;
         if side != self.texture.width() {
             self.texture = atlas_texture(device, side);
-            self.bind_group = bind(
-                device,
-                &self.layout,
-                &self.globals,
-                &self.texture,
-                &self.pictures,
-            );
+            self.rebind(device);
             self.atlas.dirty = Some((0, side));
         }
         let Some((from, to)) = self.atlas.dirty.take() else {

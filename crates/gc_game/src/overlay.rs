@@ -133,9 +133,9 @@ impl Running {
         // The menu covers the field, so the tuner waits behind it.
         let mut text = if self.menu_open {
             String::new()
-        } else if self.sandbox.page == SandboxPage::Credits {
-            credits::lines().join("\n")
-        } else if self.showroom.is_some() || self.post_game.is_some() {
+        } else if let SandboxPage::Credits(page) = self.sandbox.page {
+            credits::pages().swap_remove(page)
+        } else if self.showroom.is_some() || self.report_up() {
             String::new()
         } else {
             self.tuner_text()
@@ -189,10 +189,13 @@ impl Running {
         self.post(News::new(AlertKind::Note, message));
     }
 
-    /// Something just tried can't be done: say why.
+    /// Something just tried can't be done: say why. Tried again while the
+    /// line is up, it only stays longer.
     pub(crate) fn refuse(&mut self, why: String) {
-        logln!("grubcraft: {why}");
         let now = self.now_ms();
+        if self.hud.news.refusal(now) != Some(&why) {
+            logln!("grubcraft: {why}");
+        }
         self.hud.news.refuse(why, now);
     }
 
@@ -289,9 +292,9 @@ impl Running {
                 self.buildings.describe(sb.building)
             )
         } else if sb.placing {
-            format!("Placing {name}: [ ] type, click to place, B stops")
+            format!("Placing {name}: [ ] type, click to place, {{BuildMenu}} stops")
         } else {
-            format!("B: place regiments ([ ] type: {name})")
+            format!("{{BuildMenu}}: place regiments ([ ] type: {name})")
         });
         if let (Some(standing), false) = (self.world.structures(), sb.building_tool) {
             lines.push(format!(
@@ -323,9 +326,12 @@ impl Running {
 
     fn formation_line(&self) -> String {
         match self.selection_formation() {
-            None => "R: formation (Line, Tight, Loose, Shield wall) for the selection".into(),
-            Some(Some(f)) => format!("Selection stands in {}. R: next formation", f.name()),
-            Some(None) => "Selection stands in mixed formations. R: next formation".into(),
+            None => "{Slot4}: formation (Line, Tight, Loose, Shield wall) for the selection".into(),
+            Some(Some(f)) => format!(
+                "Selection stands in {}. {{Slot4}}: next formation",
+                f.name()
+            ),
+            Some(None) => "Selection stands in mixed formations. {Slot4}: next formation".into(),
         }
     }
 
@@ -337,7 +343,7 @@ impl Running {
             );
         }
         format!(
-            "Army shape for group orders: {}. O: next, Shift+O: save the selection's",
+            "Army shape for group orders: {}. {{ArmyShape}}: next, {{SaveShape}}: save the selection's",
             self.army_shapes.choice.label()
         )
     }

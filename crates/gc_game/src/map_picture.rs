@@ -325,6 +325,8 @@ pub(crate) enum Mark {
     /// A frontier site, a Titan Event's spot or a siege holding: a hollow
     /// square.
     Site { at: Vec2, colour: [u8; 3] },
+    /// Where an enemy regiment now out of sight was last seen: a ring.
+    LastSeen { at: Vec2, colour: [u8; 3] },
     /// A building's footprint; a main building is drawn larger.
     Building {
         at: Vec2,
@@ -359,6 +361,7 @@ impl Mark {
             | Mark::Shrine { at, .. }
             | Mark::Heart { at, .. }
             | Mark::Site { at, .. }
+            | Mark::LastSeen { at, .. }
             | Mark::Regiment { at, .. }
             | Mark::Hero { at, .. } => at,
             Mark::Building { at, size, .. } => at + size / 2.0,
@@ -382,7 +385,7 @@ impl Mark {
             Mark::Node { .. } => 0,
             Mark::Building { selected, .. } => 1 + u8::from(*selected),
             Mark::Site { .. } | Mark::Hamlet { .. } | Mark::Camp { .. } => 3,
-            Mark::Shrine { .. } | Mark::Heart { .. } => 4,
+            Mark::Shrine { .. } | Mark::Heart { .. } | Mark::LastSeen { .. } => 4,
             Mark::Regiment { own, selected, .. } => 5 + u8::from(*own) + 2 * u8::from(*selected),
             Mark::Hero { own, .. } => 9 + u8::from(*own),
         }
@@ -492,14 +495,7 @@ impl Canvas<'_> {
         let c = m.at() * self.scale;
         match *m {
             Mark::Node { marrow, spent, .. } => {
-                let mut colour = if marrow {
-                    [226, 214, 196]
-                } else {
-                    [188, 210, 72]
-                };
-                if spent {
-                    colour = shade(colour, 0.45);
-                }
+                let colour = gc_ui::conquest::node_color(marrow, spent);
                 if marrow {
                     self.diamond(c, 8.0, EDGE);
                     self.diamond(c, 5.5, colour);
@@ -552,6 +548,11 @@ impl Canvas<'_> {
                 self.boxed(c, Vec2::splat(8.0), edge_of(colour));
                 self.boxed(c, Vec2::splat(6.0), colour);
                 self.boxed(c, Vec2::splat(2.5), EDGE);
+            }
+            // Hollow: nobody is known to be there now.
+            Mark::LastSeen { colour, .. } => {
+                self.ring(c, 11.0, 6.0, edge_of(colour));
+                self.ring(c, 9.5, 3.0, colour);
             }
             Mark::Building {
                 size,

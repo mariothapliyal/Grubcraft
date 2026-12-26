@@ -1,16 +1,15 @@
-//! The manifest written beside `models.pak`, and the check CI runs on it.
+//! The manifest written beside a model pack, and the check of it.
 //!
-//! The manifest records the baker and model schema versions, a hash of
-//! `models.ron`, a hash of every source file and a hash of the pack. The
-//! check cannot re-bake: most sources are `shared:` files that only live in
-//! the project's shared folder. So it hashes what the repository holds (the
-//! `repo:` sources, `models.ron` and the pack) and fails when any of them no
-//! longer matches the manifest. A `shared:` source is hashed too, and
+//! The manifest records the baker and model schema versions, a hash of the
+//! config, a hash of every source file and a hash of the pack. The check does
+//! not bake again: it hashes the pack, the config and the sources, and fails
+//! when any of them no longer matches the manifest. A `shared:` source is
 //! marked in the manifest as not in the repo; it is only compared when the
 //! file is found under `--shared` (on a machine that has the folder), and
-//! otherwise reported as not checked. Only the files `models.ron` names are
+//! otherwise reported as not checked. Only the files the config names are
 //! hashed, not the `.bin` or images a `.gltf` file points to.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gc_assets::manifest::{Manifest, hash_hex};
@@ -71,27 +70,48 @@ impl<'a> Stale<'a> {
 }
 
 /// Every source file the config names, each once: models, then their maps.
-fn sources(config: &Config) -> Vec<&str> {
-    let mut all: Vec<&str> = Vec::new();
+fn sources(config: &Config) -> Result<Vec<String>, String> {
+    let mut all: Vec<String> = Vec::new();
     for m in &config.models {
-        all.push(&m.source);
-        all.extend(m.moves_from.as_deref());
-        all.extend(
-            m.move_sets
-                .iter()
-                .filter_map(|s| config.move_sets.get(s))
-                .map(|s| s.from.as_str()),
-        );
+        let named = |e| format!("{}: {e}", m.name);
+        if m.made_lods {
+            all.extend(m.levels().map_err(named)?);
+        } else {
+            all.push(m.source.clone());
+        }
+        all.extend(m.sized_like.clone());
+        all.extend(m.moves_from.clone());
+        let sets = m.move_sets.iter().filter_map(|s| config.move_sets.get(s));
+        all.extend(sets.map(|s| s.from.clone()));
         if let Some(t) = &m.textures {
-            let maps = [Some(&t.albedo), t.team.as_ref(), t.normal.as_ref()]
-                .into_iter()
-                .chain([t.orm.as_ref(), t.emissive.as_ref()]);
-            all.extend(maps.flatten().map(String::as_str));
+            all.extend(t.sources().map_err(named)?);
         }
     }
     let mut seen = std::collections::HashSet::new();
-    all.retain(|s| seen.insert(*s));
-    all
+    all.retain(|s| seen.insert(s.clone()));
+    Ok(all)
+}
+
+/// The maps whose side in the pack may come from the list the hand-made
+/// models share (`sizes.rs`), so a change there shows which packs it dates.
+/// Each once, though many looks share them, with every side they are given.
+fn listed_sides(config: &Config) -> BTreeMap<&str, String> {
+    let glow = |halved: bool| if halved { ", glow at half" } else { "" };
+    (config.models.iter().filter(|m| m.made_lods))
+        .filter_map(|m| m.textures.as_ref())
+        .fold(BTreeMap::new(), |mut sides, t| {
+            let side = format!("{}{}", t.side, glow(t.halves_glow()));
+            let all: &mut String = sides.entry(t.albedo.as_str()).or_default();
+            if !all.split(" and ").any(|s| s == side) {
+                *all += if all.is_empty() { "" } else { " and " };
+                *all += &side;
+            }
+            sides
+        })
+}
+
+fn side_key(albedo: &str) -> String {
+    format!("side {albedo}")
 }
 
 pub(crate) fn read(path: &Path) -> Result<Vec<u8>, String> {
@@ -118,7 +138,7 @@ pub fn write(
     m.set("config", &config_hash(config_text));
     m.set("pack", &hash_hex(pack));
     m.set("pack_bytes", &pack.len().to_string());
-    for src in sources(config) {
+    for src in &sources(config)? {
         let hash = hash_hex(&read(&opts.resolve(src)?)?);
         let value = if src.starts_with("shared:") {
             format!("{hash} {NOT_IN_REPO}")
@@ -127,16 +147,18 @@ pub fn write(
         };
         m.set(&format!("source {src}"), &value);
     }
-    let header = "Written by `cargo run -p gc_artbake --release` beside models.pak and checked by\n\
-        `cargo run -p gc_artbake -- --check` in CI. Do not edit by hand.\n\
-        Hashes are XXH3-128. Sources marked \"not in the repo\" live in the project's\n\
-        shared folder; CI cannot check them, so a change to one shows only in a re-bake.";
+    for (albedo, side) in listed_sides(config) {
+        m.set(&side_key(albedo), &side);
+    }
+    let header = "Written by `cargo run -p gc_artbake --release` beside the pack and checked by the\n\
+        same with `--check`. Do not edit by hand. Hashes are XXH3-128. Sources marked\n\
+        \"not in the repo\" live in the project's shared folder.";
     let path = manifest_path(&opts.out);
     std::fs::write(&path, m.render(header)).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Compare the committed pack with its manifest, `models.ron` and the
-/// sources the repository holds.
+/// Compare the pack with its manifest, its config and the sources that are
+/// there.
 pub fn check(opts: &Options) -> Result<(), String> {
     let path = manifest_path(&opts.out);
     let text = std::fs::read_to_string(&path).map_err(|e| {
@@ -148,8 +170,9 @@ pub fn check(opts: &Options) -> Result<(), String> {
     let m = Manifest::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let config_text = std::fs::read_to_string(&opts.config)
         .map_err(|e| format!("{}: {e}", opts.config.display()))?;
-    let config: Config =
+    let mut config: Config =
         ron::from_str(&config_text).map_err(|e| format!("{}: {e}", opts.config.display()))?;
+    crate::sizes::set_sides(&mut config, opts)?;
 
     let mut stale = Stale::new(&m);
     stale.pack(
@@ -157,10 +180,15 @@ pub fn check(opts: &Options) -> Result<(), String> {
         format!("gc_artbake {BAKER_VERSION}"),
         MODEL_SCHEMA,
     );
-    stale.expect("models.ron hash", "config", config_hash(&config_text));
+    stale.expect("config hash", "config", config_hash(&config_text));
+
+    for (albedo, side) in listed_sides(&config) {
+        let what = format!("the side of {albedo}");
+        stale.expect(&what, &side_key(albedo), side);
+    }
 
     let (mut compared, mut unchecked) = (0, 0);
-    let wanted = sources(&config);
+    let wanted = sources(&config)?;
     for src in &wanted {
         let key = format!("source {src}");
         let Some(value) = m.get(&key) else {
@@ -193,7 +221,7 @@ pub fn check(opts: &Options) -> Result<(), String> {
     }
     for (key, _) in m.entries() {
         if let Some(src) = key.strip_prefix("source ")
-            && !wanted.contains(&src)
+            && !wanted.iter().any(|w| w == src)
         {
             stale.found.push(format!(
                 "{src} is in the manifest but no longer in the config"
@@ -209,7 +237,7 @@ pub fn check(opts: &Options) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{} is stale:\n  {}\nRe-bake with `cargo run -p gc_artbake --release -- --config {} --out {}` (it needs the shared sources) and commit the pack and its manifest together.",
+        "{} is stale:\n  {}\nRe-bake with `cargo run -p gc_artbake --release -- --config {} --out {}` (it needs the shared sources).",
         opts.out.display(),
         stale.found.join("\n  "),
         opts.config.display(),

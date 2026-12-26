@@ -63,7 +63,7 @@ impl Running {
         self.hands.glide.stop();
         self.director.start(&self.camera);
         self.tell(
-            "Director camera on: it follows the fight. Move the view, or press F8, to take over."
+            "Director camera on: it follows the fight. Move the view, or press {Director}, to take over."
                 .to_string(),
         );
     }
@@ -76,6 +76,9 @@ impl Running {
             return;
         };
         self.hands.glide.stop();
+        if ride.camera.is_in_person() {
+            self.fx.back = ride.camera.back_goal();
+        }
         // The hero is told to stop where it stands (unless it is gone), and
         // nothing of first person may stay down behind it.
         if let Some(h) = self.steer_in.live_hero()
@@ -129,7 +132,8 @@ impl Running {
         };
         // The hero fell: the view waits at its eye, then lifts.
         if self.fx.fall.is_some() {
-            return self.update_fall(dt);
+            self.update_fall(dt);
+            return self.clear_boom(dt);
         }
         let mut target = self
             .world
@@ -149,16 +153,23 @@ impl Running {
         // A hero's regiment is gone because it died: the eye falls with it.
         if target.is_none() && self.in_person() && self.hero_has_fallen() {
             self.begin_fall();
-            return self.update_fall(dt);
+            self.update_fall(dt);
+            return self.clear_boom(dt);
         }
         let target = target.map(|(t, _)| t);
+        // (Fallen, he is gone, and the view stays where they were.)
+        let feet = target.map(|t| self.hero_feet(handle, t.centre));
         let heightmap = &self.heightmap;
         match (target, &mut self.ride) {
             (Some(target), Some(ride)) => {
+                if let Some(feet) = feet {
+                    ride.camera.stand_at(feet);
+                }
                 ride.camera.update(dt, target, |p| ground_of(heightmap, p));
             }
             _ => self.leave_ride(),
         }
+        self.clear_boom(dt);
     }
 
     pub(crate) fn update_camera(&mut self, dt: f32) {
@@ -169,6 +180,22 @@ impl Running {
             let heightmap = &self.heightmap;
             room.aim(&mut self.camera, |p| heightmap.height_at(p.x, p.y));
             return;
+        }
+        // A Siege's opening has the camera to itself: the battlefield view
+        // waits at the viewer's base, and nothing held moves it.
+        if self.opening.is_some() && !self.menu_open {
+            self.advance_opening(dt);
+            self.hands.glide.stop();
+            self.input.turn = [false; 2];
+            self.input.arrows = [false; 4];
+            self.commander = false;
+            return;
+        }
+        // A Siege's title ages in the frames that draw it.
+        // `GC_OPENING_AT` holds it too, for screenshots.
+        let held = self.opening_held.is_some() && self.titles.settled();
+        if !held && !self.paused {
+            self.titles.advance(dt);
         }
         // The unit viewer's camera orbits the model on show.
         if let Some(viewer) = &mut self.viewer {
@@ -189,6 +216,7 @@ impl Running {
         if self.menu_open {
             // The menu eats key releases; don't resume with a key stuck down.
             self.input.turn = [false; 2];
+            self.input.arrows = [false; 4];
         } else {
             let [l, r] = self.input.turn;
             // Turning is a move of the view: back to the map.
@@ -230,8 +258,9 @@ impl Running {
             if c.y <= EDGE_SCROLL_PX {
                 dy += 1.0;
             }
-            // The bar fills the bottom edge during a match.
-            if c.y >= f64::from(size.height) - EDGE_SCROLL_PX && !self.match_started {
+            // During a match the foot scrolls between the islands, not on
+            // them.
+            if c.y >= f64::from(size.height) - EDGE_SCROLL_PX && !self.hud_wants_mouse() {
                 dy -= 1.0;
             }
         }
@@ -339,6 +368,9 @@ impl Running {
     /// Where the view in use is looking and how far it is from the ground:
     /// the bird's-eye camera's focus, or a little ahead of a ride.
     pub(crate) fn view_focus(&self) -> (Vec2, f32) {
+        if let Some(shot) = self.opening_shot() {
+            return shot.view();
+        }
         match &self.ride {
             Some(ride) => {
                 let (eye, forward) = (ride.camera.eye(), ride.camera.forward());
@@ -349,6 +381,16 @@ impl Running {
             }
             None => (self.camera.focus, self.camera.distance),
         }
+    }
+
+    /// How far the eye is above the ground under it, in tiles.
+    pub(crate) fn eye_height(&self) -> f32 {
+        let eye = match (self.opening_shot(), &self.ride) {
+            (Some(shot), _) => shot.eye,
+            (None, Some(ride)) => ride.camera.eye(),
+            (None, None) => self.camera.eye(),
+        };
+        eye.y - self.heightmap.height_at(eye.x, eye.z)
     }
 
     /// The way the camera looks over the map, as a unit vector.

@@ -190,7 +190,7 @@ None of these findings changes simulation behaviour. Replays record commands, so
   - `steward/engineer.rs:1096-1150`, `lay_works`: runs the minimum cut (`ringwork::lay`, about 7,400 nodes) twice, once to find a door and once to use it. `ringwork`'s `push` starts from the source again for each path. Again every 60 s while there is no wall, 10 s after a breach.
   - `terrain.rs:672-717`, `thicket_on_way`: builds three whole-map arrays (409,600 tiles on a Large map) for one A* every 90 s, for Veterans too.
 - Change: dams: skip when Grub is below the cheapest dam, remember stretches with no place until the ground changes, look at one stretch a think, and order places by bank distance so the first that fits is best. Ring: keep the flow from the first cut and only add the door's change; keep the last ring and re-lay only near a breach. Thicket: skip when home and target are already joined by the labels from AI-2, and reuse the arrays.
-- Verify: AI-6's planner times before and after. `ringwork` tests, `ai_only_generals_wall_and_trap_veterans_only_field_works`, and the thicket test stay green.
+- Verify: AI-6's planner times before and after. `ringwork` tests, `ai_only_generals_lay_traps_veterans_wall_too`, and the thicket test stay green.
 
 ### AI-13 · Its troops stand in burning woods in Conquest
 - Kind: bug
@@ -256,6 +256,8 @@ None of these findings changes simulation behaviour. Replays record commands, so
 - Verify: the report appears in `balance-report`; break something on purpose once.
 
 ### AI-20 · Split `marshal.rs` (2,889 lines) and `steward.rs` (1,971)
+*Done, December 2026, as moves only. `decide` is still one function, and `engineer.rs` was left whole.*
+
 - Kind: cleanup
 - Payoff: medium. AI-1, AI-4 and AI-16 all land in `decide`, which is about 415 lines in one function.
 - Effort: M, Risk: low if only moved. Do it before AI-1 and AI-4.

@@ -111,7 +111,8 @@ record; anything I worked out myself says so. All paths are under `crates/gc_sim
 - **Watch for:** sight is edge to edge today (docs/20); a grid makes it cell to cell, so ranges shift
   by up to 2 tiles and `tests/fog.rs` needs new numbers. Keep cover and spotting (`near`) as they are.
   `gc_game/src/fog.rs` and the minimap should then read this grid rather than `World::sight` circles,
-  or the picture and the rules will disagree behind hills.
+  or the picture and the rules will disagree behind hills. (Done another way: lines of sight between
+  blocks, see docs/20; the picture reads `World::looks`.)
 - **Verify:** `tests/fog.rs`, a new ridge test, `conquest-6p` with and without `--no-fog`, and a
   balance batch (bows shoot at what a side sees).
 
@@ -238,6 +239,7 @@ record; anything I worked out myself says so. All paths are under `crates/gc_sim
   check that fails when twelve regiments arrive more than 5% later. Report `gated-towns` per swing.
 
 ### SIM-MOVE-11 · File splits and small upkeep
+*Done, December 2026, with the comments and docs/10. Left: `nav.rs`, `nav_reblock.rs` and `GREED`, which wait for a change to those files.*
 
 - **Kind:** cleanup and docs
 - **Payoff:** small to medium. **Effort** M in all, **risk** low. Changes play: no.

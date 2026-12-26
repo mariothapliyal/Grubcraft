@@ -7,7 +7,7 @@
 //! posing it each frame.
 
 use gc_assets::model::{BONE_TEXELS_PER_ROW, LODS, Models};
-use gc_render::{Cull, Figure, SHADOW_MIN_LOD, Shown, SoldierBatch, SoldierInstance};
+use gc_render::{Bend, Cull, Figure, SHADOW_MIN_LOD, Shown, SoldierBatch, SoldierInstance};
 use glam::{Vec2, Vec3};
 
 use crate::models::{Action, Pose};
@@ -82,6 +82,19 @@ impl Size {
         }
     }
 
+    /// A bridge's piece of this size, laid along `bend`. A tile of deck is
+    /// a hand thick and a tile wide, so it counts as a tile tall, or it would
+    /// be at its coarsest a few tiles from the camera.
+    fn bent(self, bend: &Bend) -> Size {
+        let stretched = bend.wide.max(bend.deep).max(bend.long).max(1.0);
+        let up = bend.high[0].abs().max(bend.high[1].abs());
+        Size {
+            height: self.height.max(1.0),
+            middle: self.middle,
+            reach: (self.reach + self.middle.abs()) * stretched + up,
+        }
+    }
+
     /// Model `model`'s. A still one (a wall, a building, an engine) is held
     /// from where it stands, however it is turned or tipped over: many are
     /// far wider than they are tall.
@@ -113,8 +126,18 @@ pub struct Art {
     pub clips: models::Clips,
     /// Which models dress the buildings, stage by stage.
     pub looks: buildings::Looks,
+    /// What each building comes down as.
+    pub wrecks: crate::wreck::Wrecks,
+    /// The small things drawn as models in place of boxes.
+    pub props: crate::props::Props,
     /// How big each model is.
     pub sizes: Vec<Size>,
+    /// By model, those its men are drawn as ([`Art::dressed`]).
+    pub(crate) dress: Vec<Vec<usize>>,
+    /// By model, how far ahead of where it stands its front reaches.
+    pub fronts: Vec<f32>,
+    /// The building models' surfaces, which shots and rams meet.
+    pub skins: std::sync::Arc<crate::skin::Skins>,
     /// How tall the middle soldier model is, which the contact shadows fade
     /// by ([`contact_reach`]).
     pub man_height: f32,
@@ -126,14 +149,23 @@ pub struct Art {
     /// the pack has it (a pack without the goat or the hare shows only the
     /// others).
     pub fauna: [Option<usize>; ambient::wildlife::Species::ALL.len()],
+    /// How big the animals are drawn.
+    pub animals: ambient::sizes::Sizes,
+    /// The stag among the deer, if the pack has it.
+    pub stag: Option<usize>,
     /// The dove of the ambient birds, if the pack has it.
     pub dove: Option<usize>,
     /// The crow of the battlefield's aftermath, if the pack has it (else
     /// the crows are boxes).
     pub crow: Option<usize>,
-    /// The villagers' models, by `ambient::villagers::Kind`, if the pack
-    /// has them all.
-    pub folk: Option<[usize; 4]>,
+    /// The Titan's Heart's model, if the pack has it (else it is boxes).
+    pub heart: Option<usize>,
+    /// The models of the Shrine, the rally pennant and the frontier sites,
+    /// each if the pack has it.
+    pub landmarks: crate::landmarks::Landmarks,
+    /// The villagers' models, by `folk::people::Job`, each its stand-in's
+    /// where the pack lacks its own.
+    pub folk: [Option<usize>; crate::folk::people::Job::ALL.len()],
     /// The ox cart of the caravans between hamlets, if the pack has it.
     pub cart: Option<usize>,
     /// The insects' models, by `ambient::insects::Kind`, if the pack has
@@ -151,6 +183,35 @@ pub struct Art {
     pub batches: Vec<SoldierBatch>,
 }
 
+/// `model` and the models of its other dresses: named after it with a letter
+/// ("Katana Samurai b"), and on its skeleton, so that they take its poses.
+fn dress(models: &Models<'_>, model: usize) -> Vec<usize> {
+    let name = models.models[model].name();
+    let skeleton = |m| models.anim.fit(m).map(|f| f.skeleton);
+    let own = skeleton(model);
+    let others = ["b", "c"]
+        .into_iter()
+        .filter(|_| own.is_some())
+        .filter_map(|letter| models.by_name(&format!("{name} {letter}")))
+        .filter(|&m| skeleton(m) == own);
+    std::iter::once(model).chain(others).collect()
+}
+
+/// How far ahead of where it stands model `model`'s front reaches at rest.
+fn front(models: &Models<'_>, model: usize) -> f32 {
+    let far = (models.close_vertices(model))
+        .map(|v| v.pos[2])
+        .max()
+        .unwrap_or(0);
+    f32::from(far) / gc_assets::model::POSITION_SCALE + models.feet_shift(model)
+}
+
+/// [`Art::dressed`], for when the rest of the art is borrowed.
+pub fn dressed(dress: &[Vec<usize>], model: usize, look: u8) -> usize {
+    let of = &dress[model];
+    of[models::by_look(u32::from(look), models::DRESS_SALT) as usize % of.len()]
+}
+
 impl Art {
     /// The art of the model pack `models`, dressing the buildings of
     /// `buildings`, with every soldier at level `force` if given.
@@ -158,20 +219,28 @@ impl Art {
         let looks = buildings::Looks::new(buildings, models);
         let count = models.models.len();
         let clips = models::Clips::new(models);
+        let realistic = gc_render::Renderer::realistic();
         Art {
+            props: crate::props::Props::new(|name| models.by_name(name), realistic),
             steady: (0..count).map(|m| steady_pose(models, &clips, m)).collect(),
             man_height: man_height(models).unwrap_or(1.0),
             clips,
             sizes: (0..count).map(|m| Size::of(models, &looks, m)).collect(),
+            dress: (0..count).map(|m| dress(models, m)).collect(),
+            fronts: (0..count).map(|m| front(models, m)).collect(),
+            skins: crate::skin::Skins::new(models, |m| looks.top(m)).into(),
             looks,
+            wrecks: crate::wreck::Wrecks::new(buildings, models),
             fauna: ambient::wildlife::Species::ALL.map(|k| models.by_name(k.model())),
+            animals: ambient::sizes::Sizes::new(realistic),
+            stag: models.by_name("Deer Stag"),
             dove: models.by_name("Dove"),
             crow: models.by_name("Crow"),
-            folk: ambient::villagers::Kind::ALL
-                .map(|k| models.by_name(k.model()))
-                .into_iter()
-                .collect::<Option<Vec<_>>>()
-                .and_then(|v| v.try_into().ok()),
+            heart: models.by_name(crate::heart::MODEL),
+            landmarks: crate::landmarks::Landmarks::new(|name| models.by_name(name)),
+            folk: crate::folk::people::Job::ALL.map(|j| {
+                (models.by_name(j.model())).or_else(|| models.by_name(j.stand_in().model()))
+            }),
             cart: models.by_name("Oxcart"),
             insects: ambient::insects::Kind::ALL
                 .map(|k| models.by_name(k.model()))
@@ -185,7 +254,11 @@ impl Art {
                 cull: Cull::EVERYTHING,
                 force,
             },
-            buckets: Buckets(vec![Vec::new(); count * BUCKETS]),
+            buckets: Buckets {
+                of: vec![Vec::new(); count * BUCKETS],
+                used: Vec::with_capacity(count * BUCKETS),
+                count: 0,
+            },
             ghost: None,
             full: Vec::with_capacity(count * BUCKETS),
             soldiers: Vec::with_capacity(gc_render::MAX_SOLDIER_INSTANCES),
@@ -197,7 +270,7 @@ impl Art {
     /// where `pixel_scale` is the camera's (`RtsCamera::pixel_scale` for a
     /// viewport of the window's height).
     pub fn begin(&mut self, eye: Vec3, forward: Vec3, pixel_scale: f32, cull: Cull) {
-        self.buckets.0.iter_mut().for_each(Vec::clear);
+        self.buckets.clear();
         self.ghost = None;
         self.view = LodView {
             eye,
@@ -208,15 +281,43 @@ impl Art {
         };
     }
 
+    /// What a building of this type breaks into as it comes down, if its
+    /// pack has the pieces and it stood `finished`: one going up falls as
+    /// the little there is of it.
+    pub fn wreck(
+        &self,
+        building: gc_sim::BuildingId,
+        finished: bool,
+    ) -> Option<&crate::wreck::Wreck> {
+        (self.wrecks.at(self.looks.place(building))).filter(|_| finished)
+    }
+
     /// How tall each model is.
     pub fn heights(&self) -> Vec<f32> {
         self.sizes.iter().map(|s| s.height).collect()
+    }
+
+    /// The model a man of `model` with `look` is drawn as: one of its few
+    /// dresses, alive and dead. He moves as `model` whichever he wears.
+    pub fn dressed(&self, model: usize, look: u8) -> usize {
+        dressed(&self.dress, model, look)
     }
 
     /// Where `model` standing at `pos`, `scale` times its size, is drawn, or
     /// none when it is worth no drawing (see [`LodView::place`]).
     pub fn place(&self, model: usize, scale: f32, pos: Vec3) -> Option<Spot> {
         self.view.place(self.sizes[model].scaled(scale), pos)
+    }
+
+    /// The same for a piece of a bridge bent by `bend` (see
+    /// [`Size::bent`]). A deck's coarsest level is one flat face showing the
+    /// dark under its boards, so no piece goes that far down.
+    pub fn place_bent(&self, model: usize, bend: &Bend, pos: Vec3) -> Option<Spot> {
+        let spot = self.view.place(self.sizes[model].bent(bend), pos)?;
+        Some(Spot {
+            lod: spot.lod.min(LODS - 2),
+            ..spot
+        })
     }
 
     /// Gather the buckets into one instance list with a batch per bucket:
@@ -248,14 +349,14 @@ impl Art {
         };
         self.full.clear();
         self.full.extend(
-            (self.buckets.0.iter().enumerate())
-                .filter(|(_, b)| !b.is_empty())
-                .map(|(k, _)| (figure(k), k)),
+            (self.buckets.used.iter())
+                .map(|&k| k as usize)
+                .map(|k| (figure(k), k)),
         );
         self.full.sort_unstable();
         let eye = Vec2::new(self.view.eye.x, self.view.eye.z);
         for &(figure, k) in &self.full {
-            let b = &self.buckets.0[k];
+            let b = &self.buckets.of[k];
             let far: f32 = b.iter().map(|s| eye.distance(Vec2::from(s.pos))).sum();
             self.batches.push(SoldierBatch {
                 model: (k / BUCKETS) as u16,
@@ -291,24 +392,30 @@ fn bucket_of(model: usize, spot: Spot) -> usize {
 
 /// A frame's figures by model, level of detail, whether they are on screen
 /// and whether they are dead or stand still ([`BUCKETS`]).
-pub struct Buckets(Vec<Vec<SoldierInstance>>);
+pub struct Buckets {
+    of: Vec<Vec<SoldierInstance>>,
+    /// Those that hold any: a few hundred of some fifty thousand.
+    used: Vec<u32>,
+    /// Figures in them all.
+    count: usize,
+}
 
 impl Buckets {
     /// Draw `figure`, a `model`, at `spot`.
     pub fn push(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
-        self.0[bucket_of(model, spot)].push(figure);
+        self.put(bucket_of(model, spot), figure);
     }
 
     /// Draw one of the fallen.
     pub fn push_dead(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
-        self.0[bucket_of(model, spot) + DEAD].push(figure);
+        self.put(bucket_of(model, spot) + DEAD, figure);
     }
 
     /// Draw one that stands still: a building or wall at rest (with its
     /// [`Art::steady`] pose), or a body lying in its last one. It must keep
     /// its pose, its place and its size from frame to frame.
     pub fn push_settled(&mut self, model: usize, spot: Spot, figure: SoldierInstance) {
-        self.0[bucket_of(model, spot) + SETTLED].push(figure);
+        self.put(bucket_of(model, spot) + SETTLED, figure);
     }
 
     /// Draw a building or wall piece, which stands still while it is
@@ -327,9 +434,24 @@ impl Buckets {
         }
     }
 
+    fn clear(&mut self) {
+        for k in self.used.drain(..) {
+            self.of[k as usize].clear();
+        }
+        self.count = 0;
+    }
+
+    fn put(&mut self, bucket: usize, figure: SoldierInstance) {
+        if self.of[bucket].is_empty() {
+            self.used.push(bucket as u32);
+        }
+        self.of[bucket].push(figure);
+        self.count += 1;
+    }
+
     /// How many figures there are so far this frame.
     pub fn len(&self) -> usize {
-        self.0.iter().map(Vec::len).sum()
+        self.count
     }
 }
 
@@ -421,6 +543,29 @@ impl LodView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_regiment_wears_all_its_dresses_and_moves_as_one() {
+        let models = models::load().unwrap();
+        let dresses: Vec<_> = (0..models.models.len())
+            .map(|m| dress(&models, m))
+            .collect();
+        for (m, of) in dresses.iter().enumerate() {
+            assert_eq!(of[0], m);
+            for &d in of {
+                // A pose is a row of the skeleton's own block.
+                let skeleton = |m| models.anim.fit(m).map(|f| f.skeleton);
+                assert_eq!(skeleton(d), skeleton(m));
+                let worn = (0..=u8::MAX).filter(|&l| dressed(&dresses, m, l) == d);
+                assert!(worn.count() > 256 / of.len() / 2);
+            }
+        }
+        if let Some(b) = models.by_name("Katana Samurai b") {
+            let own = models.by_name("Katana Samurai").unwrap();
+            assert!(dresses[own].contains(&b));
+            assert_eq!(dresses[b], [b]);
+        }
+    }
+
     use super::*;
 
     /// A scale of 1 makes `height / distance` the pixel count directly.

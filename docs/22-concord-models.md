@@ -84,7 +84,7 @@ The build tools need Blender's Python module (`pip install bpy` in a virtual env
 1. From the `source/` folder, run `bake.sh <script> <out folder> <slug>` (for example `bake.sh bone_pikes pikes bone-pikes`). It runs `units/<script>.py`, which builds the model as a Blender file, and then `lowpoly.py`, which makes the game mesh and its maps. The script names are in `facts.json`.
 2. Copy the baked model and its maps from `<out folder>/asset/` to `/mnt/project-files/assets-src/grubcraft/concord/<slug>/`.
 3. Check the model's entry in `assets-src/models.ron`, including its path, height and maps.
-4. From the repository root, run `cargo run --release -p gc_artbake`. This rewrites `assets/models.pak` and `assets/models.manifest`. Commit those with the `models.ron` change, as [09 · Art and Audio](09-art-and-audio.md) describes.
+4. Bake and release it with the other art files, as [52 · Model deliveries](52-model-deliveries.md) describes.
 
 ## Known limits
 

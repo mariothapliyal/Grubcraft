@@ -1,11 +1,14 @@
 //! How regiments march, turn and re-form under orders.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{
-    Capacities, Command, MatchSetup, PlayerCommand, RegimentHandle, RegimentView, TICKS_PER_SECOND,
-    World,
+    Capacities, Command, MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, World,
 };
+
+use common::view;
 
 const EAST: Angle = Angle(0);
 const SOUTH: Angle = Angle(0x4000);
@@ -56,10 +59,6 @@ fn order(
         },
     }]);
     assert_eq!(stats.commands_applied, 1);
-}
-
-fn view(w: &World, h: RegimentHandle) -> RegimentView {
-    w.regiments.get(h).unwrap()
 }
 
 fn run_until_still(w: &mut World, h: RegimentHandle, max_ticks: u32) -> u32 {

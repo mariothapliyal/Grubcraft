@@ -14,6 +14,7 @@
 
 use std::f32::consts::TAU;
 
+use gc_data::Faction;
 use gc_render::BoxInstance;
 use gc_sim::{PlayerId, RegimentHandle};
 use glam::{Vec2, Vec3};
@@ -31,12 +32,24 @@ const MAX_TROPHIES: usize = 96;
 const TROPHIES_PER_REGIMENT: usize = 3;
 /// Seconds a captured standard is carried before it is put away.
 const TROPHY_SECONDS: f32 = 600.0;
+/// What becomes of the standard of a regiment that was wiped out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Colours {
+    /// It is left torn where it fell.
+    Torn,
+    /// The foe standing by carries it off.
+    Taken(RegimentHandle),
+    /// It is one of those that count (`gc_sim::standards`), which
+    /// `standard_ui` draws.
+    Count,
+}
+
 /// How near a living regiment of a foe must stand to take the standard of
 /// one wiped out, in tiles.
 pub const TAKE_RADIUS: f32 = 10.0;
 /// A captured standard rides this far behind the centre of the regiment
 /// that took it, and this far apart from the others, in tiles.
-const TROPHY_BEHIND: f32 = 1.6;
+pub(crate) const TROPHY_BEHIND: f32 = 1.6;
 const TROPHY_APART: f32 = 0.9;
 /// The fallen this close to where a regiment was wiped out are counted for
 /// the crows.
@@ -114,9 +127,38 @@ struct Standard {
     facing: Vec2,
     /// Its team colour.
     tint: [u8; 3],
+    /// Whose it was, for its model.
+    faction: Faction,
     /// Seconds since it fell.
     age: f32,
     seen: SeenBy,
+}
+
+/// A planted standard as it shows now.
+#[derive(Clone, Copy, Debug)]
+pub struct Planted {
+    pub at: Vec2,
+    pub facing: Vec2,
+    pub tint: [u8; 3],
+    pub faction: Faction,
+    /// 1, falling to 0 as it goes.
+    pub size: f32,
+}
+
+impl Planted {
+    /// It as scenery's torn banner, on `ground` high.
+    pub fn extra(self, ground: f32) -> Extra {
+        Extra {
+            model: Model::BannerShattered,
+            at: Vec3::new(self.at.x, ground, self.at.y),
+            turn: scenery::turn_of(self.facing),
+            scale: self.size,
+            tint: self.tint.map(|c| c / 3),
+            phase: scenery::turn_of(self.facing),
+            lean: 0,
+            fall: 0,
+        }
+    }
 }
 
 /// A standard taken from a wiped-out regiment, carried in the rear by the
@@ -218,6 +260,8 @@ pub struct Aftermath {
     flocks: Vec<Flock>,
     /// The crows of ruined hamlets, one flock each.
     roosts: Vec<Flock>,
+    /// The fallen standards that count (see `standard_ui`), as last seen.
+    pub(crate) fallen: crate::standard_ui::Memory,
     /// Per regiment slot.
     seen: Vec<Option<Seen>>,
     /// Scratch for [`Aftermath::advance`].
@@ -231,6 +275,7 @@ impl Aftermath {
         self.trophies.clear();
         self.flocks.clear();
         self.roosts.clear();
+        self.fallen.clear();
         self.seen.clear();
     }
 
@@ -254,8 +299,7 @@ impl Aftermath {
 
     /// Regiment `h` of `tint`'s colour was wiped out at `at`, facing
     /// `facing`, with `dead` fallen soldiers lying around (its own included).
-    /// A `victor` standing by takes its standard and carries it; else the
-    /// torn standard is left where it fell. Workers go unmourned.
+    /// What becomes of its `colours`, see [`Colours`]. Workers go unmourned.
     pub fn wiped(
         &mut self,
         h: RegimentHandle,
@@ -263,26 +307,27 @@ impl Aftermath {
         facing: Vec2,
         tint: [u8; 3],
         dead: usize,
-        victor: Option<RegimentHandle>,
+        colours: Colours,
     ) {
         if self.slot(h).is_some_and(|s| s.worker) {
             return;
         }
-        if let Some(winner) = victor {
-            self.take(winner, tint);
-        } else {
-            push_oldest(
+        match colours {
+            Colours::Taken(victor) => self.take(victor, tint),
+            Colours::Torn => push_oldest(
                 &mut self.standards,
                 MAX_STANDARDS,
                 Standard {
                     at,
                     facing,
                     tint,
+                    faction: Faction::EmberClans,
                     age: 0.0,
                     seen: SeenBy::default(),
                 },
                 |s| s.age,
-            );
+            ),
+            Colours::Count => {}
         }
         if let Some(f) = self.flocks.iter_mut().find(|f| f.joins(at)) {
             // The same fight going on: more crows for the dead, and if none
@@ -448,24 +493,36 @@ impl Aftermath {
         }
     }
 
+    /// The standard just planted at `at` was `faction`'s.
+    pub fn raised_by(&mut self, at: Vec2, faction: Faction) {
+        for s in &mut self.standards {
+            if s.at == at && s.age == 0.0 {
+                s.faction = faction;
+            }
+        }
+    }
+
     /// The torn standards planted where regiments fell that side `viewer`
     /// has seen (`None`: every one).
+    pub fn planted(&self, viewer: Option<PlayerId>) -> impl Iterator<Item = Planted> + '_ {
+        let known = move |s: &&Standard| viewer.is_none_or(|side| s.seen.by(side));
+        self.standards.iter().filter(known).map(|s| Planted {
+            at: s.at,
+            facing: s.facing,
+            tint: s.tint,
+            faction: s.faction,
+            size: ((STANDARD_SECONDS - s.age) / STANDARD_FADE).clamp(0.0, 1.0),
+        })
+    }
+
+    /// [`Aftermath::planted`] as scenery, on the `ground`.
+    #[cfg(test)]
     pub fn standards<'a>(
         &'a self,
         viewer: Option<PlayerId>,
         ground: impl Fn(Vec2) -> f32 + 'a,
     ) -> impl Iterator<Item = Extra> + 'a {
-        let known = move |s: &&Standard| viewer.is_none_or(|side| s.seen.by(side));
-        self.standards.iter().filter(known).map(move |s| Extra {
-            model: Model::BannerShattered,
-            at: Vec3::new(s.at.x, ground(s.at), s.at.y),
-            turn: scenery::turn_of(s.facing),
-            scale: ((STANDARD_SECONDS - s.age) / STANDARD_FADE).clamp(0.0, 1.0),
-            tint: s.tint.map(|c| c / 3),
-            phase: scenery::turn_of(s.facing),
-            lean: 0,
-            fall: 0,
-        })
+        self.planted(viewer).map(move |p| p.extra(ground(p.at)))
     }
 
     /// Whether the standard a flock was drawn to (the first to fall at its
@@ -754,7 +811,7 @@ mod tests {
             Vec2::X,
             [200, 40, 40],
             40,
-            None,
+            Colours::Torn,
         );
         a
     }
@@ -790,7 +847,7 @@ mod tests {
         let mut a = Aftermath::default();
         let fell = |a: &mut Aftermath, n: u32, tint: [u8; 3]| {
             let (at, facing) = (Vec2::new(30.0, 30.0), Vec2::X);
-            a.wiped(handle(n), at, facing, tint, 8, Some(handle(9)));
+            a.wiped(handle(n), at, facing, tint, 8, Colours::Taken(handle(9)));
         };
         let pose = |h: RegimentHandle| (h == handle(9)).then_some((Vec2::new(50.0, 40.0), Vec2::X));
         fell(&mut a, 1, [200, 40, 40]);
@@ -990,7 +1047,14 @@ mod tests {
         // jumped on: crows on the ground stay where they are.
         let before = settled(&a).iter().map(|b| b.pos).collect::<Vec<_>>();
         let more: Vec<Vec2> = (0..5).map(|k| Vec2::new(29.0 - k as f32, 31.0)).collect();
-        a.wiped(handle(2), Vec2::new(31.0, 31.0), Vec2::X, [9; 3], 50, None);
+        a.wiped(
+            handle(2),
+            Vec2::new(31.0, 31.0),
+            Vec2::X,
+            [9; 3],
+            50,
+            Colours::Torn,
+        );
         a.bodies(handle(2), Vec2::new(31.0, 31.0), more.iter().copied());
         let after = settled(&a).iter().map(|b| b.pos).collect::<Vec<_>>();
         assert!(after.iter().all(|p| !more.contains(p)));
@@ -1002,7 +1066,14 @@ mod tests {
         let mut a = Aftermath::default();
         a.tend(handle(4), false, false, 0.1);
         a.tend(handle(5), false, true, 0.1);
-        a.wiped(handle(4), Vec2::new(30.0, 30.0), Vec2::X, [9; 3], 40, None);
+        a.wiped(
+            handle(4),
+            Vec2::new(30.0, 30.0),
+            Vec2::X,
+            [9; 3],
+            40,
+            Colours::Torn,
+        );
         a.bodies(
             handle(5),
             Vec2::new(30.0, 30.0),
@@ -1064,7 +1135,7 @@ mod tests {
         );
         a.roosts[0].perches[0].up = roofs[0].1;
         // A wipe-out in the ruin brings its own flock, not more roost.
-        a.wiped(handle(3), centre, Vec2::X, [90; 3], 30, None);
+        a.wiped(handle(3), centre, Vec2::X, [90; 3], 30, Colours::Torn);
         assert_eq!(a.roosts.len(), 1);
         assert_eq!(a.flocks.len(), 1);
         a.clear();
@@ -1111,7 +1182,7 @@ mod tests {
             Vec2::Y,
             [40, 40, 200],
             60,
-            None,
+            Colours::Torn,
         );
         assert_eq!(
             a.standards(None, flat).count(),
@@ -1128,7 +1199,7 @@ mod tests {
             Vec2::Y,
             [40, 40, 200],
             10,
-            None,
+            Colours::Torn,
         );
         assert_eq!(a.flocks.len(), 2);
     }
@@ -1143,7 +1214,7 @@ mod tests {
             Vec2::Y,
             [40, 40, 200],
             60,
-            None,
+            Colours::Torn,
         );
         assert_eq!(a.flocks.len(), 2, "a new battle there has crows of its own");
     }
@@ -1152,7 +1223,14 @@ mod tests {
     fn workers_are_not_mourned() {
         let mut a = Aftermath::default();
         a.tend(handle(5), true, true, 1.0);
-        a.wiped(handle(5), Vec2::new(30.0, 30.0), Vec2::X, [90; 3], 40, None);
+        a.wiped(
+            handle(5),
+            Vec2::new(30.0, 30.0),
+            Vec2::X,
+            [90; 3],
+            40,
+            Colours::Torn,
+        );
         assert_eq!(a.standards(None, flat).count(), 0);
         assert!(a.flocks.is_empty());
     }
@@ -1167,7 +1245,7 @@ mod tests {
                 Vec2::X,
                 [90; 3],
                 50,
-                None,
+                Colours::Torn,
             );
             a.advance(1.0, std::iter::empty());
         }
@@ -1220,5 +1298,15 @@ mod tests {
         let ([r, g, b], tone) = worn([200, 100, 40], 128, 1.0);
         assert_eq!([r, g, b], [144, 72, 29]);
         assert_eq!(tone, 0);
+    }
+
+    #[test]
+    fn a_standard_that_counts_leaves_no_torn_one_and_none_to_carry() {
+        let mut a = Aftermath::default();
+        let tint = [200, 40, 40];
+        a.wiped(handle(1), Vec2::ZERO, Vec2::X, tint, 8, Colours::Count);
+        assert_eq!(a.standards(None, flat).count(), 0);
+        let pose = |_| Some((Vec2::ZERO, Vec2::X));
+        assert_eq!(a.trophies(pose, flat).count(), 0);
     }
 }

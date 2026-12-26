@@ -3,6 +3,8 @@
 //! Return), earned by Shrines and by routs, and lost when one of the Clans'
 //! own regiments routs.
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::honor::{FLED_HONOR, OUTNUMBERED_HONOR, ROUT_HONOR};
 use gc_sim::nav::CELLS_PER_TILE;
@@ -13,6 +15,8 @@ use gc_sim::{
     Meter, PlayerCommand, PowerEffect, PowerStats, PowerTarget, Refusal, RegimentHandle,
     StructureHandle, TICKS_PER_SECOND, TickStats, UnitStats, World,
 };
+
+use common::{at, move_to, position, put_up, run, spawn};
 
 const HALL: u16 = 0;
 /// A Shrine. Put up with [`put_up`] it stands finished at once; laid as a
@@ -231,68 +235,6 @@ fn tick_one(w: &mut World, player: u8, command: Command) -> TickStats {
 
 fn order(w: &mut World, player: u8, command: Command) -> bool {
     tick_one(w, player, command).commands_applied == 1
-}
-
-fn at(w: &World, x: i32, y: i32) -> Option<StructureHandle> {
-    w.structures()?
-        .iter()
-        .find(|v| v.tile == (x, y))
-        .map(|v| v.handle)
-}
-
-/// Player `player` puts up a finished building with its north-west tile at
-/// `(x, y)`.
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        }
-    ));
-    at(w, i32::from(x), i32::from(y)).unwrap()
-}
-
-/// Player `player` spawns a regiment of type `unit` at `(x, y)`.
-fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn position(w: &World, h: RegimentHandle) -> FxVec2 {
-    w.regiments.iter().find(|r| r.handle == h).unwrap().position
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
-}
-
-fn move_to(regiment: RegimentHandle, x: i32, y: i32) -> Command {
-    Command::MoveTo {
-        regiment,
-        target: FxVec2::from_ints(x, y),
-        facing: None,
-        files: 0,
-        pace: Fx::ZERO,
-        brigade: 0,
-    }
 }
 
 fn edict(power: u8, target: PowerTarget) -> Command {

@@ -56,7 +56,7 @@ const CLANS: Primer = Primer {
         ),
         l(
             "Your Honor",
-            "Honor rises when enemy regiments rout against yours (+5) and when you win while outnumbered (+10). It falls 5 when yours rout. Edicts need a finished Ancestor Shrine. Spend Honor on F2 Rice Tax (25, for 300 Grub) or F4 Banner of the Ancestors (35).",
+            "Honor rises when enemy regiments rout against yours (+5) and when you win while outnumbered (+10). It falls 5 when yours rout. Edicts need a finished Ancestor Shrine. Spend Honor on {Power1} Rice Tax (25, for 300 Grub) or {Power3} Banner of the Ancestors (35).",
         ),
         l(
             "Your army",
@@ -71,7 +71,7 @@ const CLANS: Primer = Primer {
             "Letting supply reach the cap, so training waits in the queue with no room. Sending Mounted Samurai at a Ballista Yagura, which is strong against cavalry.",
         ),
     ],
-    goal: "Build an Ancestor Shrine, then spend 25 Honor on F2 Rice Tax.",
+    goal: "Build an Ancestor Shrine, then spend 25 Honor on {Power1} Rice Tax.",
 };
 
 const BROOD: Primer = Primer {
@@ -95,7 +95,7 @@ const BROOD: Primer = Primer {
         ),
         l(
             "Your heroes and orders",
-            "Hire your heroes at your hero building: the Queen-in-Waiting, Devourer and Whisperer. Press A, then click, to advance in line: the line stops to fight any enemy within 12 tiles, then marches on.",
+            "Hire your heroes at your hero building: the Queen-in-Waiting, Devourer and Whisperer. Press {Slot5}, then click, to advance in line: the line stops to fight any enemy within 12 tiles, then marches on.",
         ),
         l(
             "Common mistakes",
@@ -110,7 +110,7 @@ const CHOIR: Primer = Primer {
     lessons: [
         l(
             "Your opening",
-            "You start with a Spire, a Resonator, 3 Tuners and 300 Grub. Put a Resonator on a seep at once, since it tunes that seep with no workers. Tuners only build.",
+            "You start with a Spire, two Resonators, 3 Tuners and 300 Grub. Each Resonator tunes one seep with no workers, so put another on a third seep early. Tuners only build.",
         ),
         l(
             "Your economy",
@@ -118,7 +118,7 @@ const CHOIR: Primer = Primer {
         ),
         l(
             "Resonance and power",
-            "Chords charge Resonance, up to 100. F2 Overclock costs 20 Resonance, and F3 Phase Shift costs 60 and teleports selected regiments to one of your Resonators. Most Choir buildings need power from a Spire (8 tiles) or a Resonator (6 tiles).",
+            "Chords charge Resonance, up to 100. {Power1} Overclock costs 20 Resonance, and {Power2} Phase Shift costs 60 and teleports selected regiments to one of your Resonators. Most Choir buildings need power from a Spire (8 tiles) or a Resonator (6 tiles).",
         ),
         l(
             "Your army",
@@ -126,7 +126,7 @@ const CHOIR: Primer = Primer {
         ),
         l(
             "Your heroes and orders",
-            "Hire your heroes at your Sanctum of Echoes: the Maestro, Refractor and Hollow Bell. Keep your hero within 16 tiles of your line, since his fall costs nearby regiments 10 morale. Press S to hold a line so it fights only what reaches it.",
+            "Hire your heroes at your Sanctum of Echoes: the Maestro, Refractor and Hollow Bell. Keep your hero within 16 tiles of your line, since his fall costs nearby regiments 10 morale. Press {Slot6} to hold a line so it fights only what reaches it.",
         ),
         l(
             "Common mistakes",
@@ -145,7 +145,7 @@ const CONCORD: Primer = Primer {
         ),
         l(
             "Your economy",
-            "Caravans carry Grub from the Counting House to a trade post. A neutral hamlet pays in full, your Waystation pays half, and an allied main building pays in full. Pay is 37 Grub plus 1.1 per tile, so a 40-tile run earns about 81 Grub.",
+            "Caravans carry Grub from the Counting House to a trade post. A neutral hamlet pays in full, your Waystation pays half, and an allied main building pays in full. Pay is 50 Grub plus 0.6 per tile, so a 40-tile run earns 74 Grub.",
         ),
         l(
             "Tithe and the dead",
@@ -157,7 +157,7 @@ const CONCORD: Primer = Primer {
         ),
         l(
             "Your heroes and orders",
-            "The Undertaker, Magnate and Usurer are your heroes. Hire one for 200 Grub and 50 Marrow, and keep it within 16 tiles of your line. Press S to hold undead in place, so they fight only what reaches them.",
+            "The Undertaker, Magnate and Usurer are your heroes. Hire one for 200 Grub and 50 Marrow, and keep it within 16 tiles of your line. Press {Slot6} to hold undead in place, so they fight only what reaches them.",
         ),
         l(
             "Common mistakes",
@@ -176,7 +176,7 @@ mod tests {
         for f in Faction::ALL {
             let p = primer(f);
             assert!(p.tagline.len() <= TAGLINE_MAX, "{f:?} tagline");
-            assert!(p.goal.len() <= GOAL_MAX, "{f:?} goal");
+            assert!(crate::keys::fill(p.goal).len() <= GOAL_MAX, "{f:?} goal");
             for lesson in &p.lessons {
                 assert!(lesson.title.len() <= TITLE_MAX, "{f:?} {}", lesson.title);
                 assert!(
@@ -184,7 +184,11 @@ mod tests {
                     "{f:?} {}",
                     lesson.title
                 );
-                assert!(lesson.text.len() <= TEXT_MAX, "{f:?} {}", lesson.title);
+                assert!(
+                    crate::keys::fill(lesson.text).len() <= TEXT_MAX,
+                    "{f:?} {}",
+                    lesson.title
+                );
                 assert!(!lesson.title.is_empty() && !lesson.text.is_empty());
             }
             let all = p.lessons.iter().map(|x| x.text).collect::<String>();

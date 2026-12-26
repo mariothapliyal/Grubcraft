@@ -1,0 +1,751 @@
+(
+    models: [
+        (
+            // choir/glass-wall: battlements-lost albedo
+            name: "Glass W Battlements Lost",
+            source: "shared:revamp/choir/glass-wall/glass-wall_battlements_lost_lod0.glb",
+            made_lods: true,
+            height: 1.986,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: breach albedo
+            name: "Glass Wall Breach",
+            source: "shared:revamp/choir/glass-wall/glass-wall_breach_lod0.glb",
+            made_lods: true,
+            height: 1.042,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: cracked albedo
+            name: "Glass Wall Cracked",
+            source: "shared:revamp/choir/glass-wall/glass-wall_cracked_lod0.glb",
+            made_lods: true,
+            height: 2.248,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: dropped albedo
+            name: "Glass Wall Dropped",
+            source: "shared:revamp/choir/glass-wall/glass-wall_dropped_lod0.glb",
+            made_lods: true,
+            height: 0.188,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: end-post albedo
+            name: "Glass Wall End Post",
+            source: "shared:revamp/choir/glass-wall/glass-wall_end_post_lod0.glb",
+            made_lods: true,
+            height: 3.266,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: half-run albedo
+            name: "Glass Wall Half Run",
+            source: "shared:revamp/choir/glass-wall/glass-wall_half_run_lod0.glb",
+            made_lods: true,
+            height: 2.136,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: whole albedo
+            name: "Glass Wall",
+            source: "shared:revamp/choir/glass-wall/glass-wall_lod0.glb",
+            made_lods: true,
+            height: 2.248,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: partial-gap albedo
+            name: "Glass Wall Partial Gap",
+            source: "shared:revamp/choir/glass-wall/glass-wall_partial_gap_lod0.glb",
+            made_lods: true,
+            height: 2.086,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: post albedo
+            name: "Glass Wall Post",
+            source: "shared:revamp/choir/glass-wall/glass-wall_post_lod0.glb",
+            made_lods: true,
+            height: 2.455,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: run-b albedo
+            name: "Glass Wall Run B",
+            source: "shared:revamp/choir/glass-wall/glass-wall_run_b_lod0.glb",
+            made_lods: true,
+            height: 2.213,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/glass-wall: run-c albedo
+            name: "Glass Wall Run C",
+            source: "shared:revamp/choir/glass-wall/glass-wall_run_c_lod0.glb",
+            made_lods: true,
+            height: 2.249,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/glass-wall/albedo.png", team: Some("shared:revamp/choir/glass-wall/team.png"), normal: Some("shared:revamp/choir/glass-wall/normal.png"), orm: Some("shared:revamp/choir/glass-wall/orm.png"), emissive: Some("shared:revamp/choir/glass-wall/emissive.png"), glass: Some("shared:revamp/choir/glass-wall/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: battlements-lost albedo
+            name: "Light C Battlements Lost",
+            source: "shared:revamp/choir/light-curtain/light-curtain_battlements_lost_lod0.glb",
+            made_lods: true,
+            height: 1.626,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: breach albedo
+            name: "Light Curtain Breach",
+            source: "shared:revamp/choir/light-curtain/light-curtain_breach_lod0.glb",
+            made_lods: true,
+            height: 1.013,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: cracked albedo
+            name: "Light Curtain Cracked",
+            source: "shared:revamp/choir/light-curtain/light-curtain_cracked_lod0.glb",
+            made_lods: true,
+            height: 2.007,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: dropped albedo
+            name: "Light Curtain Dropped",
+            source: "shared:revamp/choir/light-curtain/light-curtain_dropped_lod0.glb",
+            made_lods: true,
+            height: 0.188,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: end-post albedo
+            name: "Light Curtain End Post",
+            source: "shared:revamp/choir/light-curtain/light-curtain_end_post_lod0.glb",
+            made_lods: true,
+            height: 2.090,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: half-run albedo
+            name: "Light Curtain Half Run",
+            source: "shared:revamp/choir/light-curtain/light-curtain_half_run_lod0.glb",
+            made_lods: true,
+            height: 1.960,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: whole albedo
+            name: "Light Curtain",
+            source: "shared:revamp/choir/light-curtain/light-curtain_lod0.glb",
+            made_lods: true,
+            height: 2.007,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: partial-gap albedo
+            name: "Light Curtai Partial Gap",
+            source: "shared:revamp/choir/light-curtain/light-curtain_partial_gap_lod0.glb",
+            made_lods: true,
+            height: 0.973,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: post albedo
+            name: "Light Curtain Post",
+            source: "shared:revamp/choir/light-curtain/light-curtain_post_lod0.glb",
+            made_lods: true,
+            height: 1.760,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: run-b albedo
+            name: "Light Curtain Run B",
+            source: "shared:revamp/choir/light-curtain/light-curtain_run_b_lod0.glb",
+            made_lods: true,
+            height: 2.009,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/light-curtain: run-c albedo
+            name: "Light Curtain Run C",
+            source: "shared:revamp/choir/light-curtain/light-curtain_run_c_lod0.glb",
+            made_lods: true,
+            height: 1.983,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/light-curtain/albedo.png", team: Some("shared:revamp/choir/light-curtain/team.png"), normal: Some("shared:revamp/choir/light-curtain/normal.png"), orm: Some("shared:revamp/choir/light-curtain/orm.png"), emissive: Some("shared:revamp/choir/light-curtain/emissive.png"), glass: Some("shared:revamp/choir/light-curtain/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: causeway-side albedo
+            name: "Mirror Cha Causeway Side",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_causeway-side_lod0.glb",
+            made_lods: true,
+            height: 0.630,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: causeway albedo
+            name: "Mirror Channel Causeway",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_causeway_lod0.glb",
+            made_lods: true,
+            height: 0.630,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: corner-full albedo
+            name: "Mirror Chann Corner Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_corner-full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: corner albedo
+            name: "Mirror Channel Corner",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_corner_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: cross-full albedo
+            name: "Mirror Channe Cross Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_cross-full_lod0.glb",
+            made_lods: true,
+            height: 0.624,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: cross albedo
+            name: "Mirror Channel Cross",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_cross_lod0.glb",
+            made_lods: true,
+            height: 0.630,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: damaged-full albedo
+            name: "Mirror Chan Damaged Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_damaged-full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: damaged albedo
+            name: "Mirror Channel Damaged",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_damaged_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: end-full albedo
+            name: "Mirror Channel End Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_end-full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: end albedo
+            name: "Mirror Channel End",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_end_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: full albedo
+            name: "Mirror Channel Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: whole albedo
+            name: "Mirror Channel",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: lone-full albedo
+            name: "Mirror Channel Lone Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_lone-full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: lone albedo
+            name: "Mirror Channel Lone",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_lone_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: middle-end-full albedo
+            name: "Mirror C Middle End Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_middle-end-full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: middle-end albedo
+            name: "Mirror Channe Middle End",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_middle-end_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: middle-full albedo
+            name: "Mirror Chann Middle Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_middle-full_lod0.glb",
+            made_lods: true,
+            height: 0.480,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: middle albedo
+            name: "Mirror Channel Middle",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_middle_lod0.glb",
+            made_lods: true,
+            height: 0.100,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: piece1 albedo
+            name: "Mirror Channel Piece 1",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_pieces_lod0.glb",
+            made_lods: true,
+            nodes: ["mirror-channel_pieces_00"],
+            height: 0.556,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: piece2 albedo
+            name: "Mirror Channel Piece 2",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_pieces_lod0.glb",
+            made_lods: true,
+            nodes: ["mirror-channel_pieces_02", "mirror-channel_pieces_01", "mirror-channel_pieces_06", "mirror-channel_pieces_07"],
+            height: 0.556,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: piece3 albedo
+            name: "Mirror Channel Piece 3",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_pieces_lod0.glb",
+            made_lods: true,
+            nodes: ["mirror-channel_pieces_03"],
+            height: 0.556,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: piece4 albedo
+            name: "Mirror Channel Piece 4",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_pieces_lod0.glb",
+            made_lods: true,
+            nodes: ["mirror-channel_pieces_04", "mirror-channel_pieces_08"],
+            height: 0.556,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: piece5 albedo
+            name: "Mirror Channel Piece 5",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_pieces_lod0.glb",
+            made_lods: true,
+            nodes: ["mirror-channel_pieces_05"],
+            height: 0.556,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: side-end-b-full albedo
+            name: "Mirror C Side End B Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_side-end-b-full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: side-end-b albedo
+            name: "Mirror Channe Side End B",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_side-end-b_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: side-end-full albedo
+            name: "Mirror Cha Side End Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_side-end-full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: side-end albedo
+            name: "Mirror Channel Side End",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_side-end_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: side-full albedo
+            name: "Mirror Channel Side Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_side-full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: side albedo
+            name: "Mirror Channel Side",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_side_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: stage1 albedo
+            name: "Mirror Channel Stage1",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_stage1_lod0.glb",
+            made_lods: true,
+            height: 1.127,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: stage2 albedo
+            name: "Mirror Channel Stage2",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_stage2_lod0.glb",
+            made_lods: true,
+            height: 1.124,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: tee-full albedo
+            name: "Mirror Channel Tee Full",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_tee-full_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/mirror-channel: tee albedo
+            name: "Mirror Channel Tee",
+            source: "shared:revamp/choir/mirror-channel/mirror-channel_tee_lod0.glb",
+            made_lods: true,
+            height: 0.645,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/mirror-channel/albedo.png", team: Some("shared:revamp/choir/mirror-channel/team.png"), normal: Some("shared:revamp/choir/mirror-channel/normal.png"), orm: Some("shared:revamp/choir/mirror-channel/orm.png"), emissive: Some("shared:revamp/choir/mirror-channel/emissive.png"), glass: Some("shared:revamp/choir/mirror-channel/glass.png"))),
+        ),
+        (
+            // choir/shard-mine: whole albedo
+            name: "Shard Mine",
+            source: "shared:revamp/choir/shard-mine/shard-mine_lod0.glb",
+            made_lods: true,
+            height: 0.347,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/shard-mine/albedo.png", team: Some("shared:revamp/choir/shard-mine/team.png"), normal: Some("shared:revamp/choir/shard-mine/normal.png"), orm: Some("shared:revamp/choir/shard-mine/orm.png"), emissive: Some("shared:revamp/choir/shard-mine/emissive.png"), glass: Some("shared:revamp/choir/shard-mine/glass.png"))),
+        ),
+        (
+            // choir/shard-mine: sprung albedo
+            name: "Shard Mine Sprung",
+            source: "shared:revamp/choir/shard-mine/shard-mine_sprung_lod0.glb",
+            made_lods: true,
+            height: 0.778,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/shard-mine/albedo.png", team: Some("shared:revamp/choir/shard-mine/team.png"), normal: Some("shared:revamp/choir/shard-mine/normal.png"), orm: Some("shared:revamp/choir/shard-mine/orm.png"), emissive: Some("shared:revamp/choir/shard-mine/emissive.png"), glass: Some("shared:revamp/choir/shard-mine/glass.png"))),
+        ),
+        (
+            // choir/shard-mine: stage1 albedo
+            name: "Shard Mine Stage1",
+            source: "shared:revamp/choir/shard-mine/shard-mine_stage1_lod0.glb",
+            made_lods: true,
+            height: 0.170,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/shard-mine/albedo.png", team: Some("shared:revamp/choir/shard-mine/team.png"), normal: Some("shared:revamp/choir/shard-mine/normal.png"), orm: Some("shared:revamp/choir/shard-mine/orm.png"), emissive: Some("shared:revamp/choir/shard-mine/emissive.png"), glass: Some("shared:revamp/choir/shard-mine/glass.png"))),
+        ),
+        (
+            // choir/shard-mine: stage2 albedo
+            name: "Shard Mine Stage2",
+            source: "shared:revamp/choir/shard-mine/shard-mine_stage2_lod0.glb",
+            made_lods: true,
+            height: 0.197,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/shard-mine/albedo.png", team: Some("shared:revamp/choir/shard-mine/team.png"), normal: Some("shared:revamp/choir/shard-mine/normal.png"), orm: Some("shared:revamp/choir/shard-mine/orm.png"), emissive: Some("shared:revamp/choir/shard-mine/emissive.png"), glass: Some("shared:revamp/choir/shard-mine/glass.png"))),
+        ),
+        (
+            // choir/shard-mine: stage3 albedo
+            name: "Shard Mine Stage3",
+            source: "shared:revamp/choir/shard-mine/shard-mine_stage3_lod0.glb",
+            made_lods: true,
+            height: 0.257,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/shard-mine/albedo.png", team: Some("shared:revamp/choir/shard-mine/team.png"), normal: Some("shared:revamp/choir/shard-mine/normal.png"), orm: Some("shared:revamp/choir/shard-mine/orm.png"), emissive: Some("shared:revamp/choir/shard-mine/emissive.png"), glass: Some("shared:revamp/choir/shard-mine/glass.png"))),
+        ),
+        (
+            // choir/shard-stakes: broken albedo
+            name: "Shard Stakes Broken",
+            source: "shared:revamp/choir/shard-stakes/shard-stakes_broken_lod0.glb",
+            made_lods: true,
+            height: 0.767,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/shard-stakes/albedo.png", team: Some("shared:revamp/choir/shard-stakes/team.png"), normal: Some("shared:revamp/choir/shard-stakes/normal.png"), orm: Some("shared:revamp/choir/shard-stakes/orm.png"), emissive: Some("shared:revamp/choir/shard-stakes/emissive.png"), glass: Some("shared:revamp/choir/shard-stakes/glass.png"))),
+        ),
+        (
+            // choir/shard-stakes: whole albedo
+            name: "Shard Stakes",
+            source: "shared:revamp/choir/shard-stakes/shard-stakes_lod0.glb",
+            made_lods: true,
+            height: 0.795,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/shard-stakes/albedo.png", team: Some("shared:revamp/choir/shard-stakes/team.png"), normal: Some("shared:revamp/choir/shard-stakes/normal.png"), orm: Some("shared:revamp/choir/shard-stakes/orm.png"), emissive: Some("shared:revamp/choir/shard-stakes/emissive.png"), glass: Some("shared:revamp/choir/shard-stakes/glass.png"))),
+        ),
+        (
+            // choir/shard-stakes: run-b albedo
+            name: "Shard Stakes Run B",
+            source: "shared:revamp/choir/shard-stakes/shard-stakes_run_b_lod0.glb",
+            made_lods: true,
+            height: 0.826,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/shard-stakes/albedo.png", team: Some("shared:revamp/choir/shard-stakes/team.png"), normal: Some("shared:revamp/choir/shard-stakes/normal.png"), orm: Some("shared:revamp/choir/shard-stakes/orm.png"), emissive: Some("shared:revamp/choir/shard-stakes/emissive.png"), glass: Some("shared:revamp/choir/shard-stakes/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: battlements-lost albedo
+            name: "Singing Battlements Lost",
+            source: "shared:revamp/choir/singing-wall/singing-wall_battlements_lost_lod0.glb",
+            made_lods: true,
+            height: 2.125,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: breach albedo
+            name: "Singing Wall Breach",
+            source: "shared:revamp/choir/singing-wall/singing-wall_breach_lod0.glb",
+            made_lods: true,
+            height: 0.807,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: cracked albedo
+            name: "Singing Wall Cracked",
+            source: "shared:revamp/choir/singing-wall/singing-wall_cracked_lod0.glb",
+            made_lods: true,
+            height: 2.744,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: dropped albedo
+            name: "Singing Wall Dropped",
+            source: "shared:revamp/choir/singing-wall/singing-wall_dropped_lod0.glb",
+            made_lods: true,
+            height: 0.188,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: end-post albedo
+            name: "Singing Wall End Post",
+            source: "shared:revamp/choir/singing-wall/singing-wall_end_post_lod0.glb",
+            made_lods: true,
+            height: 3.613,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: half-run albedo
+            name: "Singing Wall Half Run",
+            source: "shared:revamp/choir/singing-wall/singing-wall_half_run_lod0.glb",
+            made_lods: true,
+            height: 2.752,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: whole albedo
+            name: "Singing Wall",
+            source: "shared:revamp/choir/singing-wall/singing-wall_lod0.glb",
+            made_lods: true,
+            height: 2.744,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: partial-gap albedo
+            name: "Singing Wall Partial Gap",
+            source: "shared:revamp/choir/singing-wall/singing-wall_partial_gap_lod0.glb",
+            made_lods: true,
+            height: 1.310,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: post albedo
+            name: "Singing Wall Post",
+            source: "shared:revamp/choir/singing-wall/singing-wall_post_lod0.glb",
+            made_lods: true,
+            height: 3.223,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: run-b albedo
+            name: "Singing Wall Run B",
+            source: "shared:revamp/choir/singing-wall/singing-wall_run_b_lod0.glb",
+            made_lods: true,
+            height: 2.747,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+        (
+            // choir/singing-wall: run-c albedo
+            name: "Singing Wall Run C",
+            source: "shared:revamp/choir/singing-wall/singing-wall_run_c_lod0.glb",
+            made_lods: true,
+            height: 2.749,
+            keep_origin: true,
+            clips: {},
+            textures: Some((albedo: "shared:revamp/choir/singing-wall/albedo.png", team: Some("shared:revamp/choir/singing-wall/team.png"), normal: Some("shared:revamp/choir/singing-wall/normal.png"), orm: Some("shared:revamp/choir/singing-wall/orm.png"), emissive: Some("shared:revamp/choir/singing-wall/emissive.png"), glass: Some("shared:revamp/choir/singing-wall/glass.png"))),
+        ),
+    ],
+    move_sets: {
+    },
+)

@@ -4,6 +4,7 @@
 //! Mercenary companies are in [`companies`].
 
 mod companies;
+mod pleas;
 
 use alloc::vec;
 use alloc::vec::Vec;

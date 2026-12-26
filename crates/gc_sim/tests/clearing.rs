@@ -2,6 +2,8 @@
 //! woods and thicket, buildings wait for their ground to be cleared, and
 //! cleared ground is open.
 
+mod common;
+
 use gc_fixed::FxVec2;
 use gc_sim::clearing::{ClearStyle, MAX_CLEAR_SIDE, clear_ticks};
 use gc_sim::events::Event;
@@ -12,6 +14,9 @@ use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Cover, Ground, Growth,
     MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, UnitStats, World,
 };
+
+use common::conquest::grub;
+use common::until;
 
 const WORKER: u16 = 0;
 const SPEARS: u16 = 1;
@@ -141,22 +146,7 @@ fn order(w: &mut World, command: Command) -> bool {
 }
 
 fn spawn(w: &mut World, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn grub(w: &World) -> u32 {
-    w.bank(0).unwrap().grub
+    common::spawn(w, 0, unit, x, y, NORTH)
 }
 
 fn clear(w: &mut World, r: RegimentHandle, tile: (i16, i16), size: (u8, u8)) -> bool {
@@ -168,17 +158,6 @@ fn clear(w: &mut World, r: RegimentHandle, tile: (i16, i16), size: (u8, u8)) -> 
             size,
         },
     )
-}
-
-/// Ticks until `done`, up to `most`.
-fn until(w: &mut World, most: u32, done: impl Fn(&World) -> bool) -> u32 {
-    for t in 1..=most {
-        w.tick(&[]);
-        if done(w) {
-            return t;
-        }
-    }
-    panic!("not done in {most} ticks");
 }
 
 fn all_open(w: &World, [x, y, wide, deep]: [i32; 4]) -> bool {

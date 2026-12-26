@@ -90,11 +90,23 @@ const ASH: [u8; 3] = [70, 66, 62];
 const ICE: [u8; 3] = [120, 220, 255];
 const SPORE: [u8; 3] = [196, 214, 150];
 
+/// The dust and powder the realistic look's men throw up, drabber than
+/// [`DUST`], which a low sun turns orange; and how wet the ground is when it
+/// throws none.
+const DRAB: [u8; 3] = [142, 134, 120];
+const POWDER: [u8; 3] = [226, 231, 240];
+const MUD: f32 = 0.3;
+
 pub struct Field {
     fx: Effects,
     demo: Option<Demo>,
     /// The Settings' Full blood: heavier, darker wounds for flesh and ichor.
     full_blood: bool,
+    /// How far the water stands above the map's own.
+    flood: f32,
+    /// How wet the ground is and how deep in snow, 0 to 1 (`Look`).
+    wet: f32,
+    snow: f32,
 }
 
 impl Field {
@@ -103,6 +115,9 @@ impl Field {
             fx: Effects::default(),
             demo: demo.map(Demo::new),
             full_blood: false,
+            flood: 0.0,
+            wet: 0.0,
+            snow: 0.0,
         }
     }
 
@@ -110,6 +125,36 @@ impl Field {
     /// stylised, the default.
     pub fn set_full_blood(&mut self, full: bool) {
         self.full_blood = full;
+    }
+
+    /// The recipes themselves, for what makes its own (`spells.rs`).
+    pub(crate) fn recipes(&mut self) -> &mut Effects {
+        &mut self.fx
+    }
+
+    /// Draw the big effects from picture sheets.
+    pub fn set_sheets(&mut self, on: bool) {
+        self.fx.set_sheets(on);
+    }
+
+    /// The water stands `rise` above the map's own, in a flood (or below).
+    pub fn set_flood(&mut self, rise: f32) {
+        self.flood = rise;
+    }
+
+    /// How wet the ground is and how deep in snow (`Look`), for the dust.
+    pub fn set_ground(&mut self, wet: f32, snow: f32) {
+        (self.wet, self.snow) = (wet, snow);
+    }
+
+    /// What feet and blows throw off the ground now, from the picture
+    /// sheets: dust, powder off snow, and nothing off wet ground.
+    fn thrown(&self) -> Option<[u8; 3]> {
+        if self.snow > 0.4 {
+            Some(POWDER)
+        } else {
+            (self.wet < MUD).then_some(DRAB)
+        }
     }
 
     /// Whether the renderer should forget its particles before each frame's
@@ -133,14 +178,30 @@ impl Field {
     }
 
     /// A soldier at `pos` moved along `dir` at `speed` tiles a second for
-    /// `dt` seconds of game time.
-    pub fn footstep(&mut self, dt: f32, pos: Vec3, dir: Vec2, speed: f32) {
+    /// `dt` seconds of game time. `water` is the height of the map's water at
+    /// a place he could wade in, there or not.
+    pub fn footstep(
+        &mut self,
+        dt: f32,
+        pos: Vec3,
+        dir: Vec2,
+        speed: f32,
+        water: impl FnOnce(Vec3) -> f32,
+    ) {
         if speed > 0.5
             && self
                 .fx
                 .chance(dt * (FOOTSTEP_RATE + FOOTSTEP_RATE_PER_SPEED * speed))
         {
-            self.fx.footstep(pos, dir, speed, DUST);
+            // Through a ford he throws water up, not dust.
+            let wet = self.fx.sheets().then(|| water(pos) + self.flood);
+            if let Some(surface) = wet.filter(|&w| w > pos.y + 0.03) {
+                self.fx.wade(pos.with_y(surface), dir, speed);
+            } else if !self.fx.sheets() {
+                self.fx.footstep(pos, dir, speed, DUST);
+            } else if let Some(tint) = self.thrown() {
+                self.fx.footstep(pos, dir, speed, tint);
+            }
         }
         // The ground keeps the track: an elongated rut along his heading.
         if speed > 0.5
@@ -272,11 +333,11 @@ impl Field {
             Hit::Wounded => self.wound(pos, dir, style, armoured, 1.0),
             Hit::Crushed => {
                 self.wound(pos, dir, style, armoured, 1.6);
-                self.fx.dust_cloud(pos - Vec3::Y * 0.5, 0.5, 2.0, DUST);
+                self.impact_dust(pos - Vec3::Y * 0.5, 0.5, 2.0);
             }
             Hit::Killed => {
                 self.wound(pos, dir, style, armoured, 2.2);
-                self.fx.dust_cloud(pos - Vec3::Y * 0.5, 0.6, 2.0, DUST);
+                self.impact_dust(pos - Vec3::Y * 0.5, 0.6, 2.0);
             }
         }
     }
@@ -359,6 +420,13 @@ impl Field {
         if self.fx.chance(dt * 2.0) {
             self.fx.embers(pos + Vec3::Y * tall * 0.4, 0.3, 2.0);
         }
+    }
+
+    /// A burning shot `size` tiles across in the air at `pos`, for `dt`
+    /// seconds: fire licking round it and a streak of smoke left behind.
+    pub fn fire_trail(&mut self, pos: Vec3, size: f32, dt: f32) {
+        self.fx.flames(pos, size, dt);
+        self.fx.smoke(pos, size * 1.1, 0.75, dt * 1.5);
     }
 
     /// What a burnt tree leaves as it crumbles at `pos`: a puff of ash.
@@ -446,6 +514,18 @@ impl Field {
         }
     }
 
+    /// `amount` embers drifting up from within `spread` of `pos`.
+    pub fn cinders(&mut self, pos: Vec3, spread: f32, amount: f32) {
+        self.fx.embers(pos, spread, amount);
+    }
+
+    /// The ground heaving up round `pos`, for `dt` seconds.
+    pub fn heave(&mut self, pos: Vec3, radius: f32, dt: f32) {
+        if self.fx.chance(9.0 * dt) {
+            self.impact(pos, radius, 2.0, 5.0, 0.9);
+        }
+    }
+
     /// A torch held at `pos`, for `dt` seconds.
     pub fn torch(&mut self, pos: Vec3, dt: f32) {
         self.fx.torch(pos, dt);
@@ -475,10 +555,23 @@ impl Field {
         self.fx.motes(pos, 0.4, colour, amount);
     }
 
+    /// The dust alone of a blow or a fall, over what the ground is now.
+    fn impact_dust(&mut self, pos: Vec3, radius: f32, puffs: f32) {
+        if !self.fx.sheets() {
+            self.fx.dust_cloud(pos, radius, puffs, DUST);
+        } else if let Some(tint) = self.thrown() {
+            self.fx.battle_dust(pos, radius, puffs, tint);
+        }
+    }
+
     /// Dust rolling out to `radius` from `puffs`, and `clods` thrown up with
     /// `power`.
     fn impact(&mut self, pos: Vec3, radius: f32, puffs: f32, clods: f32, power: f32) {
-        self.fx.dust_burst(pos, radius, puffs, DUST);
+        if self.fx.sheets() {
+            self.impact_dust(pos, radius, puffs);
+        } else {
+            self.fx.dust_burst(pos, radius, puffs, DUST);
+        }
         self.fx.debris(pos, CLOD, clods, power);
     }
 
@@ -674,7 +767,7 @@ mod tests {
         // A footprint is a matter of chance: walk long enough to leave some.
         for &(x, z) in spots {
             for _ in 0..200 {
-                f.footstep(0.1, Vec3::new(x, 0.0, z), Vec2::X, 2.0);
+                f.footstep(0.1, Vec3::new(x, 0.0, z), Vec2::X, 2.0, |_| f32::MIN);
             }
         }
         f.take_stamps()

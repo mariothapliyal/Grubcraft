@@ -34,7 +34,11 @@ If a friend's machine is older than the low tier, the Battery preset is the safe
 
 **Hidden windows (fixed November 2026):** a Mac skips every frame while the game's window is hidden (covered by another window, minimised, or in another Space), and the game asked for the next frame at once, thousands a second. Each frame's uploads (particles, instances, lights, the fog map) still went to the GPU queue, where wgpu keeps each in a staging buffer until the next submit, and a skipped frame submitted nothing: the process grew by hundreds of MB a second, to the 7 to 9 GB Mario saw. Now a skipped frame still submits its uploads (`Renderer::skip`), and the game waits a 60th of a second before the next. The smoke run's hidden frames guard both.
 
+**Drawing into an image (December 2026):** with `GC_SHOT` the renderer draws into an image, not the window, and nothing made the game wait for the GPU: it ran up to Metal's limit of 4,096 command buffers ahead, and a battle that holds 4.6 GB read as 8.8 GB. Each frame now waits for the one before it (`Renderer::image_frame`). Memory read in a `GC_SHOT` run before this is too high.
+
 **Loading a match (November 2026):** the models and their textures (about 350 MB on the GPU) were written all at once, and wgpu stages every write until the next submit, so a match load held two extra copies and peaked about 300 MB above where it settled (1.6 GB against 1.3 GB in a Linux Recruit battle). They now go up 32 MB at a time (`gc_render`'s `Uploader`), and the peak is where it settles.
+
+**Only the art a match shows (December 2026):** all the models together are 2.3 GB, and every match held them all. Now each family of models (a building with its stages and pieces, a unit) is read from the art files when a match first has a use for it, by threads of its own, and copied to the GPU 4 MB a frame ([52](52-model-deliveries.md), "How it works"). The first 600 frames of a four-player match on an M4 peak at about 2.5 GB, from 3.6 ([perf log](perf-log.md)).
 
 The target is that the whole game stays under **6 GB** on the largest map with six players at maximum supply. Apart from the simulation's heap gate and the AI target below, there are no per-subsystem limits inside that ceiling; instead each subsystem is tracked so growth is visible:
 
@@ -71,6 +75,64 @@ The Graphics preset also picks how much the picture costs (`gc_render::Tier`, se
 
 Graphics stage 5 (ground marks, soldier hems, foliage lighting and wind; see [31](31-surface-detail.md#graphics-stage-5-the-battlefield-remembers-2026-12-02)) is High and Ultra only, with the marks map at 4 MB on High and 16 MB on Ultra (the 16 MB stays resident after a governor step down from Ultra to High, and going from High to Ultra starts a fresh, empty map); on lavapipe the Ultra battle scene measured about 1.04 times the base Ultra frame and High about 1.09 (means of three runs, inside the 8 to 10% run-to-run spread, so a bound and not a figure; not a real-GPU number, and the Mac cost is unmeasured), and the marks are the governor's ninth Ultra step (since stage 6). Graphics stage 6 (Ultra shadows and light shafts; see [31](31-surface-detail.md#graphics-stage-6-ultra-shadows-and-light-shafts-2026-12-02)) adds an 8 MiB near shadow map and a twelve-step shafts march on Ultra only, and the governor sheds the shafts first and the near map second. On lavapipe (two Ultra runs per cell) the frame is 1.13 times the base's in a battle, 1.03 in first person (which has no marched shafts) and 1.32 in a wild view toward the golden-hour sun, where the shafts are strongest; the near pass alone is about 6% of the frame in all three, and High is the same code as before (0.95 to 1.01, noise). Lavapipe overstates a real GPU's cost and the Mac cost is unmeasured; see [31](31-surface-detail.md#graphics-stage-6-ultra-shadows-and-light-shafts-2026-12-02) for the table.
 
+### The realistic look at each setting (2026-12-25)
+
+In the realistic look, which every build with art files draws ([docs/52](52-model-deliveries.md)), every Graphics setting draws the same look: the textured ground, the new sky, water, weather, trees and models. (Before, only Ultra had the ground, and Battery and Balanced fell back to the painted sky.) A lighter setting draws it smaller, thinner and with coarser maps. `gc_render::Spend` (`quality.rs`) holds the dials and `resolution.rs` says what each setting gets; `GC_SPEND=SHED,SIZE,BLADES,PLANTS,FIGURES,SHADOW_HALVED` tries another set in one run.
+
+| | Battery | Balanced | High | Ultra |
+|---|---|---|---|---|
+| World drawn at, each way, before the frames are gathered | 50% (down to 40%) | 55% (down to 40%) | 60% | 67% |
+| Ultra's extras (near and soft shadows, sunbeams, soldier and bark detail, relief) | none | none | relief | all |
+| Grass blades near the camera | none | 25% | 60% | all |
+| Grass plants, flowers and pebbles | 40% | 60% | 80% | all |
+| Size a figure or tree counts as when its detail is chosen | 50% | 60% | 80% | 100% |
+| Shadow map | 1024 | 1024 | 2048 | two of 2048 |
+| Shadows of trees and bushes | from their simplest model | from their simplest model | full | full |
+| Texture sides | a quarter | half | full | full |
+
+Trees, bushes, rocks and buildings are never left out: units hide behind them and stop at them. Texture size (`RendererOptions::halve_maps`) is settled when the game starts, so changing it takes a restart; everything else follows the setting at once. High eased off by the governor draws what Balanced does, and Ultra past its last step what High does. Both the governor and the automatic resolution go by the time any of the frame's passes was at work on the GPU, never by the passes added up, which overlap on Apple's GPUs ([perf log](perf-log.md)); the log says when the governor changes what is off.
+
+Time for one frame, ms, of the software renderer (lavapipe, 1280x760, 13 frames, one run each, about 10% noise; read them against each other, they are not a Mac's), and the GPU memory with five packs loaded:
+
+| Scene | Battery | Balanced | High | Ultra |
+|---|---|---|---|---|
+| Ember base, close | 625 | 757 | 992 | 1,294 |
+| Ember base | 513 | 740 | 802 | 1,159 |
+| Ember base, far | 454 | 639 | 739 | 1,208 |
+| Ember base, night and rain | 520 | 790 | 926 | 1,230 |
+| Battle by a wood | 1,133 | 1,494 | 3,012 | 4,752 |
+| Woods in rain | 1,194 | 1,433 | 3,147 | 5,317 |
+| GPU memory, most of the six | 373 MB | 454 MB | 787 MB | 826 MB |
+
+On a MacBook with an M4 (2560x1520, `classic-wild`, governor and vsync off, whole frames timed over 300, with the Ember, wild, siege and common packs loaded, not every faction's):
+
+| Scene, ms a frame | Battery | Balanced | High | Ultra |
+|---|---|---|---|---|
+| Ember base | 9.7 | 11.1 | 13.3 | 17.8 |
+| Battle | 9.1 | 10.6 | 12.8 | 19.0 |
+| GPU memory | 724 MB | 933 MB | 1,757 MB | 1,833 MB |
+
+A bank of Gut Fog that fills the view adds about 1.3 ms on Balanced and 2.1 ms on Ultra there (`land-mixed`; the fog of war was lifted only in the view with the bank, so part of that is not the fog's). The edge of a wood with tall crops and four regiments by a river is the dearest view timed: 28 to 30 ms on Ultra and 17 ms on Balanced (one run each), about the same with the river open or frozen. A dam with a low river below it is 19 to 20 ms on Ultra.
+
+The ground's and the scenery's shaders have the tier written in (`rock::at_tier`), so the tiers do not share pipelines: another tier's are made the first time it is drawn, a hitch, and the last one's are kept. On Ultra with the governor on, High's are made at the start of play on a thread of their own (`Renderer::make_ready_for`), so its first step down is no hitch either.
+
+What each dial saves, from Ultra on the Ember base, one at a time to Battery's value: the drawn size 22%, the extras 16%, the figures' detail 11%, the plants 7% and the blades 3% (both inside the noise there); texture size saves memory, not time. Tried and not kept, because they saved nothing past the noise: one shadow tap in place of eight, no cloud shadows, one ground layer in place of three (5%).
+
+A wood is the dearest thing in view, and most of that is its shadow. On Battery and Balanced leafy plants cast the shadow of their coarsest level. Tried at every setting, it took 29% off the battle by a wood on Ultra and 20% on High, but on an M4 the trees looked flat, because their leaves shade each other less, so High and Ultra keep the finer casters.
+
+Each of the sun's maps is given only the scenery that can touch it, the nearest to the sun first, so that leaves hidden behind others are not cut out (`SceneryGpu::cast`, `scenery.rs`). This does not change a dot of the maps. From a hero's eye, which sees three times the trees the camera over the map does, two more things save work, and only there: a leaf's holes are read from its map once instead of up to eight times (`fs_plant_shadow_quick`), and leafy plants past 60 tiles cast the shadow of their coarsest level into the far map. Software renderer, ms a frame before and after, one run each:
+
+| Scene | Far shadow map | Near shadow map | Whole frame |
+|---|---|---|---|
+| Hero in the open facing a wood, Ultra | 4,886 to 1,778 | 510 to 277 | 7,051 to 4,223 |
+| Hero at the edge of a wood, Ultra | 2,787 to 1,067 | 3,455 to 1,929 | 8,476 to 5,418 |
+| The same two on High | 5,046 to 1,652, and 2,720 to 912 | none | 6,487 to 2,907, and 4,509 to 2,521 |
+| Over the map, battle by a wood, Ultra | 2,242 to 1,673 | 2,947 to 2,401 | 7,368 to 6,026 |
+
+Reading a leaf's map is most of the pass there, because the software renderer unpacks the texture by hand; a graphics chip does that for nearly nothing, so expect a smaller gain on one. Choosing the casters takes 0.5 to 1.9 ms of the processor on the same busy cloud machine. Tried and not kept: leaving plants under 1.6 tiles out of the far map (nothing saved). Not tried: drawing the far map every second or third frame, whose cost would come back as a longer frame each time.
+
+With every pack loaded the models' textures are about 1.6 GB and their vertices 0.6 GB: some 2.4 GB on the GPU on High and Ultra, by that count. A match no longer holds them all, only the families it has a use for; the GPU memory in the tables above is from before that.
+
 ### Simulation tick (low tier, 6 players, late game)
 | System | Budget |
 |---|---|
@@ -105,7 +167,7 @@ Collected here so they're easy to find; detailed in [10 · Architecture](10-arch
 2. **Lockstep networking.** Bandwidth and replays scale with clicks, not units.
 3. **Small shared textures.** Stand-in units and buildings are palette-coloured; textured soldiers share one 512 × 512 texture array, BC7-compressed to about 1 MB per material (4 MB as RGBA8).
 4. **Bone animation textures with four-bone skinning.** Kilobytes per unit type instead of megabytes.
-5. **One instanced draw per model and level of detail**, 64 bytes per soldier (`SoldierInstance`; 16 bytes was the target).
+5. **One instanced draw per model and level of detail**, 64 bytes per soldier (`SoldierInstance`; 16 bytes was the target). Most soldiers' two farthest levels are small meshes painted in their vertices, with no texture reads ([10](10-architecture.md), level of detail).
 6. **Commander View.** Zooming out makes rendering *cheaper*. The terrain follows the same rule: each 32 × 32-tile chunk is drawn at one of four levels of detail by its distance from the eye (8,192, 2,048, 512 or 128 triangles), so the cost of the ground stops growing with the map's size once most of it is far away. The sun's shadow pass draws the same levels. `RenderStats` has the terrain triangles of both passes and the chunk count at each level.
 7. **Target: baked terrain lighting** for the fixed per-map sun, so only dynamic objects cast real-time shadows. Today the terrain also casts into the shadow map in real time; baking waits on a profile showing the shadow pass costs too much.
 8. **Zero-copy, GPU-ready asset packs,** embedded in the executable (the art by the assembler, `gc_art`) and read in place.
@@ -151,6 +213,12 @@ Target suite, replayed headless (sim) and rendered with a scripted camera (frame
 **Conquest soak (step 6b, 2026-10-17):** `cargo test --release -p gc_game conquest_soak -- --ignored --nocapture` plays an hour of game time on a Large (640-tile) Classic: Mixed Conquest map (768 before 2026-10-30, when the lobby sizes came in; Large is now the biggest lobby size), set up as the lobby sets up Conquest, between six scripted sides (the Clans, the Concord and the Choir twice each; the Brood's larvae aren't built yet). Each gathers with up to 14 workers, keeps laying houses and up to three barracks, trains soldiers, upgrades its main building from minute 10 and from minute 8 sends a wave every four minutes at the next side still in, in fog of war with Annihilation on, so bases fall and sides go out. It prints each minute's tick times, regiments, buildings, sim heap, all heap and process memory, and fails if the process goes over 6 GB or the sim heap over the big-map 48 MB. CI runs it on Linux. Last run (on 768): up to about 150 regiments and 70 buildings, worst tick 30 ms (a razed base), sim heap 26 MB, process 57 MB (79 MB at its peak by the OS's count). The process is the simulation, the map and the game data with no window or GPU; the renderer's share of the 6 GB is measured in the game. `SOAK_MINUTES=N` plays a shorter one.
 
 The other scenarios need features that don't exist yet (a recorded hour-long 6-player match, rendering benchmarks).
+
+### What a part of the picture costs
+
+`scripts/shader-trials.py GRUBCRAFT [the game's flags]` runs a release build some twenty times, each time with one costly thing taken out of the shaders (`GC_SHADERS=DIR`, a dev knob, reads them from a folder, with no build), and prints the median frame of each beside the plain runs around it. `--since COMMIT` puts that commit's shaders back one file at a time. Run it on the graphics chip in question; the software renderer's answers are different ones.
+
+`--gpu-times` prints, besides the GPU's passes, the processor's side of a frame (ticks, the lists of what to draw, handing them over, waiting) and the longest frames with how much art was copied just before them. Every `--frames N` run prints the GPU's memory by label when it ends, and F11 does so at any time. `GC_ART_FRAME=MB` sets how much art a frame copies, and `GC_SHADER_CHECKS=1` puts back the counters wgpu writes into loops.
 
 ### Match speed
 

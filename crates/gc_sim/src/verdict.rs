@@ -4,8 +4,13 @@
 //!
 //! A side wins by **holding the field**: it still has regiments fighting,
 //! and none of its enemies' fighting regiments are in its sight, for
-//! [`HOLD_TICKS`] in a row (looked at once a second). Allies share the hold. Once decided, the
-//! verdict stands for the rest of the match; the battle itself goes on.
+//! [`HOLD_TICKS`] in a row (looked at once a second). Enemies it can't see
+//! only keep the battle going while they have a third of its strength
+//! ([`SURVIVORS`]). Allies share the hold. Once decided, the verdict stands
+//! for the rest of the match; the battle itself goes on.
+//! When both sides have been fielded and nobody is left to hold it, not
+//! even one running, for as long (or [`EMPTY_TICKS`] with none but the
+//! broken), nobody won ([`Win::Draw`]).
 //!
 //! Conquest is won otherwise (docs/06-game-modes.md, "Victory conditions"),
 //! by whichever of these the lobby turned on ([`Victories`]):
@@ -18,8 +23,11 @@
 //!   ([`Win::Draw`]).
 //! - **Titan's Heart:** from [`HEART_UNLOCK_TICKS`] (scaled by tempo), a
 //!   side with regiments within [`HEART_REACH`] tiles of the Heart and no
-//!   enemy there holds it; holding it for [`HEART_HOLD_TICKS`] in a row
-//!   wins.
+//!   enemy there holds it; [`HEART_HOLD_TICKS`] of holding wins. The count
+//!   waits while enemies stand there too and runs back while none of the
+//!   side's own do ([`HeartPace`]); an enemy who takes it starts afresh.
+//!   In a match with Titan Events the Titan **wakes** late on: from each
+//!   of [`HEART_WAKES`] a shorter hold wins.
 //!
 //! In any match a side can also **surrender** ([`crate::Command::Concede`],
 //! given by each of its players once a team's vote passes): once every
@@ -36,12 +44,22 @@ use crate::{MAX_PARTIES, PlayerId, TICKS_PER_SECOND};
 
 /// How long a side must hold the field to win.
 pub const HOLD_TICKS: u32 = 10 * TICKS_PER_SECOND;
+/// How long a Field Battle lasts with nobody on either side standing, but
+/// some still running, who may yet rally.
+pub const EMPTY_TICKS: u32 = 60 * TICKS_PER_SECOND;
 /// How long a Conquest player with no main building has to lay one.
 pub const EXILE_TICKS: u32 = 90 * TICKS_PER_SECOND;
 /// When the Titan's Heart can first be held, at Standard tempo: minute 20.
 pub const HEART_UNLOCK_TICKS: u32 = 20 * 60 * TICKS_PER_SECOND;
-/// How long the Heart must be held, uncontested, to win.
+/// How long the Heart must be held, all told, to win.
 pub const HEART_HOLD_TICKS: u32 = 3 * 60 * TICKS_PER_SECOND;
+/// The Titan wakes: from each of these ticks into the battle (at Standard
+/// tempo, scaled as the unlock is), holding the Heart this long wins. Only
+/// with the Titan Events on.
+pub const HEART_WAKES: [(u32, u32); 2] = [
+    (30 * 60 * TICKS_PER_SECOND, 2 * 60 * TICKS_PER_SECOND),
+    (36 * 60 * TICKS_PER_SECOND, 60 * TICKS_PER_SECOND),
+];
 /// How near the Heart (in tiles) a regiment holds or contests it.
 pub const HEART_REACH: Fx = Fx::from_int(6);
 
@@ -55,9 +73,9 @@ pub enum Win {
     Annihilation,
     /// A side held the Titan's Heart.
     Heart,
-    /// The last players in a Conquest match were put out together, or
-    /// everyone conceded: nobody won (the verdict's holder is the lowest of
-    /// them).
+    /// The last players in a Conquest match were put out together, the last
+    /// regiments of a Field Battle fell together, or everyone conceded:
+    /// nobody won (the verdict's holder is the lowest of them).
     Draw,
     /// Every enemy of the holder's side surrendered.
     Surrender,
@@ -87,11 +105,19 @@ impl Win {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Verdict {
     /// The party holding the field, the last standing or holding the
-    /// Heart when it was decided (its allies won too).
+    /// Heart when it was decided (its allies won too). See
+    /// [`Verdict::winner`] for one that may be a draw.
     pub holder: PlayerId,
     /// The tick it was decided on, counted from the start of the match.
     pub tick: u32,
     pub by: Win,
+}
+
+impl Verdict {
+    /// The holder, unless nobody won.
+    pub fn winner(&self) -> Option<PlayerId> {
+        (self.by != Win::Draw).then_some(self.holder)
+    }
 }
 
 /// The parties with a main building finished (`built`) and with one going
@@ -131,17 +157,49 @@ pub struct HeartView {
     pub unlock: u32,
     /// Whether that tick has come.
     pub open: bool,
-    /// The party holding it and the tick it took it, while one does.
+    /// The party holding it and the tick it has held it since, all told
+    /// (later than when it took it, by what was lost), while one does.
     pub held: Option<(PlayerId, u32)>,
+    /// What that hold is doing.
+    pub pace: HeartPace,
+    /// How long it must be held now, all told, to win.
+    pub hold: u32,
+}
+
+impl HeartView {
+    /// Whether the Titan has begun to wake (see [`HEART_WAKES`]).
+    pub fn woken(&self) -> bool {
+        self.hold < HEART_HOLD_TICKS
+    }
+}
+
+/// How a hold on the Titan's Heart is going. One regiment that gets a foot
+/// on it for a second doesn't undo minutes of holding: it stops the clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HeartPace {
+    /// The holder's side is there alone: counting up.
+    #[default]
+    Counting,
+    /// Enemies stand there too: the count waits.
+    Contested,
+    /// None of the holder's side is there: it runs back as fast as it ran
+    /// up, even while others fight over the place.
+    Slipping,
 }
 
 /// Conquest's rulings (see the module docs).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct Throne {
     victories: Victories,
     /// The Heart's middle and unlock tick, if the map has one and it counts.
     heart: Option<(FxVec2, u32)>,
     held: Option<(PlayerId, u32)>,
+    pace: HeartPace,
+    /// The ticks into the battle of [`HEART_WAKES`], if the Titan wakes.
+    wakes: Option<[u32; HEART_WAKES.len()]>,
+    /// How long the Heart must be held, as of the last look. It follows
+    /// from the battle's clock, so it isn't hashed.
+    hold: u32,
     /// Parties that have had a main building: only they can be put out.
     had_main: u8,
     /// Parties put out.
@@ -154,14 +212,47 @@ pub(crate) struct Throne {
 
 impl Throne {
     /// The rulings for a match played for `victories`, with the Heart at
-    /// `heart` unlocking at `HEART_UNLOCK_TICKS` scaled by `percent`.
-    pub(crate) fn new(victories: Victories, heart: Option<FxVec2>, percent: u32) -> Throne {
-        let unlock = (u64::from(HEART_UNLOCK_TICKS) * u64::from(percent) / 100) as u32;
+    /// `heart` unlocking at `HEART_UNLOCK_TICKS` scaled by `percent`, and
+    /// whether the Titan `wakes` late in it.
+    pub(crate) fn new(
+        victories: Victories,
+        heart: Option<FxVec2>,
+        percent: u32,
+        wakes: bool,
+    ) -> Throne {
+        let scale = |t: u32| (u64::from(t) * u64::from(percent) / 100) as u32;
         Throne {
             victories,
-            heart: heart.filter(|_| victories.heart).map(|at| (at, unlock)),
-            ..Throne::default()
+            heart: (heart.filter(|_| victories.heart)).map(|at| (at, scale(HEART_UNLOCK_TICKS))),
+            held: None,
+            pace: HeartPace::default(),
+            wakes: wakes.then(|| HEART_WAKES.map(|(from, _)| scale(from))),
+            hold: HEART_HOLD_TICKS,
+            had_main: 0,
+            out: 0,
+            paused: 0,
+            exiled: [None; MAX_PARTIES],
         }
+    }
+
+    /// The Titan stirs, `battle` ticks into the battle: a shorter hold wins
+    /// from now on. Whoever holds the Heart has no longer left to wait than
+    /// before, but doesn't win by it there and then.
+    fn wake(&mut self, now: u32, battle: u32) {
+        let hold = (self.wakes.iter().flatten())
+            .zip(HEART_WAKES)
+            .filter(|&(&from, _)| battle >= from)
+            .map(|(_, (_, hold))| hold)
+            .min()
+            .unwrap_or(HEART_HOLD_TICKS);
+        if hold == self.hold {
+            return;
+        }
+        if let Some((_, since)) = &mut self.held {
+            let left = (*since + self.hold).saturating_sub(now).min(hold);
+            *since = (now + left).saturating_sub(hold);
+        }
+        self.hold = hold;
     }
 
     /// Whether the rulings want to know who has a main building.
@@ -176,6 +267,8 @@ impl Throne {
             unlock,
             open: battle >= unlock,
             held: self.held,
+            pace: self.pace,
+            hold: self.hold,
         })
     }
 
@@ -204,8 +297,10 @@ impl Throne {
         Some(since + EXILE_TICKS)
     }
 
+    /// Whether `party` is out. Asked of any number an order may carry, so
+    /// one that is no party's is never out.
     pub(crate) fn is_out(&self, party: PlayerId) -> bool {
-        self.out & (1 << party) != 0
+        usize::from(party) < MAX_PARTIES && self.out & (1 << party) != 0
     }
 
     /// The parties that are out, as a bitmask.
@@ -251,17 +346,41 @@ impl Throne {
             self.out |= put_out;
         }
         if self.heart.is_some() {
+            self.wake(now, battle);
             let at_heart = self.at_heart(regs, battle) & !self.out & stances.players_mask();
-            self.held = match (self.held, one_side(at_heart, stances)) {
+            let alone = one_side(at_heart, stances);
+            let defended =
+                (self.held).is_some_and(|(p, _)| parties(at_heart).any(|q| !stances.hostile(p, q)));
+            self.pace = match alone {
+                Some(_) => HeartPace::Counting,
+                None if defended => HeartPace::Contested,
+                None => HeartPace::Slipping,
+            };
+            self.held = match (self.held, alone) {
                 // Allies share a hold, even when the first of them is out.
                 (Some((p, since)), Some(h)) if !stances.hostile(p, h) => {
                     Some((if self.is_out(p) { h } else { p }, since))
                 }
                 (_, Some(h)) => Some((h, now)),
-                (_, None) => None,
+                // (It is looked at once a second.)
+                (Some((p, since)), None) => {
+                    let lost = match self.pace {
+                        HeartPace::Slipping => 2 * TICKS_PER_SECOND,
+                        _ => TICKS_PER_SECOND,
+                    };
+                    // One put out leaves its hold to an ally, if it has one.
+                    let heir = if self.is_out(p) {
+                        parties(self.had_main & !self.out).find(|&q| !stances.hostile(p, q))
+                    } else {
+                        Some(p)
+                    };
+                    heir.map(|p| (p, since + lost))
+                        .filter(|&(_, since)| since < now)
+                }
+                (None, None) => None,
             };
             if let Some((holder, since)) = self.held
-                && now - since >= HEART_HOLD_TICKS
+                && now - since >= self.hold
             {
                 return (
                     put_out,
@@ -309,6 +428,7 @@ impl Throne {
             }
             None => h.u8(0),
         }
+        h.u8(self.pace as u8);
         h.u8(self.had_main);
         h.u8(self.out);
         h.u8(self.paused);
@@ -341,6 +461,10 @@ fn fighting(regs: &Regiments, i: usize) -> bool {
 pub(crate) struct Judge {
     /// The party holding the field and the tick it took it, while one does.
     held: Option<(PlayerId, u32)>,
+    /// Parties that have had a regiment standing on the field, and the tick
+    /// since when nobody has.
+    fielded: u8,
+    empty: Option<u32>,
     decided: Option<Verdict>,
     /// Conquest's rulings, which take the place of holding the field.
     throne: Option<Throne>,
@@ -425,6 +549,33 @@ impl Judge {
                 by: Win::Field,
             });
         }
+        self.look_for_a_draw(regs, stances, now);
+    }
+
+    /// Whether the last of both sides fell together, or ran and never
+    /// rallied: nobody is left to hold the field.
+    fn look_for_a_draw(&mut self, regs: &Regiments, stances: &Stances, now: u32) {
+        let (mut standing, mut running) = (0u8, false);
+        for i in 0..regs.alive.len() {
+            if fighting(regs, i) {
+                standing |= 1 << regs.owner[i];
+            } else {
+                running |= regs.alive[i] && regs.models[i] > 0;
+            }
+        }
+        self.fielded |= standing & stances.players_mask();
+        if standing != 0 || self.fielded == 0 || one_side(self.fielded, stances).is_some() {
+            self.empty = None;
+            return;
+        }
+        let since = *self.empty.get_or_insert(now);
+        if now - since >= if running { EMPTY_TICKS } else { HOLD_TICKS } {
+            self.decided = self.decided.or(Some(Verdict {
+                holder: self.fielded.trailing_zeros() as PlayerId,
+                tick: now,
+                by: Win::Draw,
+            }));
+        }
     }
 
     /// Party `party` surrenders (see the module docs). Refused once the
@@ -507,7 +658,21 @@ impl Judge {
             t.hash_into(h);
         }
         h.u8(self.conceded);
+        h.u8(self.fielded);
+        h.u32(self.empty.map_or(0, |t| t + 1));
     }
+}
+
+/// Enemies out of sight are survivors, not an army, when the side holding
+/// the field has more than this many times their hit points.
+const SURVIVORS: u64 = 3;
+
+/// The hit points of the regiments still fighting of the parties in `mask`.
+fn strength(regs: &Regiments, mask: u8) -> u64 {
+    (0..regs.alive.len())
+        .filter(|&i| fighting(regs, i) && mask & (1 << regs.owner[i]) != 0)
+        .map(|i| u64::from(regs.hp_left(i)))
+        .sum()
 }
 
 /// The party holding the field, if one is: it has regiments still fighting
@@ -515,9 +680,10 @@ impl Judge {
 /// regiments. It must also have one not hidden from its enemies, so
 /// survivors rallying in a wood don't drag a battle on; two armies out of
 /// each other's sight are still facing each other, and so are two armies
-/// hidden from each other only by the dark. With no enemy left
-/// standing at all, hiding doesn't matter. Among allies that qualify, the
-/// lowest-numbered party is named.
+/// hidden from each other only by the dark or a hill. An army standing in a
+/// wood is still in the battle too, seen or not (see [`SURVIVORS`]). With no enemy
+/// left standing at all, hiding doesn't matter. Among allies that qualify,
+/// the lowest-numbered party is named.
 pub(crate) fn holding_the_field(
     regs: &Regiments,
     stances: &Stances,
@@ -545,8 +711,9 @@ pub(crate) fn holding_the_field(
             && !(0..regs.alive.len()).any(|i| {
                 fighting(regs, i)
                     && foes & (1 << regs.owner[i]) != 0
-                    && vision.faces(p, i, regs.owner[i])
+                    && vision.on_field(p, i, regs.owner[i])
             })
+            && strength(regs, foes) * SURVIVORS < strength(regs, standing & !foes)
     })
 }
 

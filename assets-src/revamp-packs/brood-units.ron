@@ -1,0 +1,272 @@
+(
+    models: [
+        (
+            name: "Broodmother Bulk",
+            source: "shared:revamp/brood/bulk/bulk_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/bulk/bulk.glb"),
+            height: 2.144,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer", "Shoot": "Shoot",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/bulk-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/bulk/albedo.png", team: Some("shared:revamp/brood/bulk/team.png"), normal: Some("shared:revamp/brood/bulk/normal.png"), orm: Some("shared:revamp/brood/bulk/orm.png"), emissive: Some("shared:revamp/brood/bulk/emissive.png"))),
+            move_sets: ["Bulk crush"],
+        ),
+        (
+            name: "Burrowers",
+            source: "shared:revamp/brood/burrowers/burrowers_lod0.glb",
+            made_lods: true,
+            height: 0.532,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/burrowers-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/burrowers/albedo.png", team: Some("shared:revamp/brood/burrowers/team.png"), normal: Some("shared:revamp/brood/burrowers/normal.png"), orm: Some("shared:revamp/brood/burrowers/orm.png"), emissive: Some("shared:revamp/brood/burrowers/emissive.png"))),
+        ),
+        (
+            name: "Chitin Guard",
+            source: "shared:revamp/brood/chitinguard/chitinguard_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/chitinguard/chitinguard.glb"),
+            height: 1.358,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer", "Block": "Block",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/chitinguard-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            move_sets: ["Brood pin"],
+            textures: Some((albedo: "shared:revamp/brood/chitinguard/albedo.png", team: Some("shared:revamp/brood/chitinguard/team.png"), normal: Some("shared:revamp/brood/chitinguard/normal.png"), orm: Some("shared:revamp/brood/chitinguard/orm.png"), emissive: Some("shared:revamp/brood/chitinguard/emissive.png"))),
+        ),
+        (
+            name: "The Devourer",
+            source: "shared:revamp/brood/devourer/devourer_lod0.glb",
+            move_sets: ["Devourer kill"],
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/devourer/devourer.glb"),
+            height: 1.163,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/devourer-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/devourer/albedo.png", team: Some("shared:revamp/brood/devourer/team.png"), normal: Some("shared:revamp/brood/devourer/normal.png"), orm: Some("shared:revamp/brood/devourer/orm.png"), emissive: Some("shared:revamp/brood/devourer/emissive.png"))),
+        ),
+        (
+            name: "Gnawer",
+            source: "shared:revamp/brood/gnawer/gnawer_lod0.glb",
+            made_lods: true,
+            height: 0.526,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/gnawer-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            move_sets: ["Brood bite"],
+            textures: Some((albedo: "shared:revamp/brood/gnawer/albedo.png", team: Some("shared:revamp/brood/gnawer/team.png"), normal: Some("shared:revamp/brood/gnawer/normal.png"), orm: Some("shared:revamp/brood/gnawer/orm.png"), emissive: Some("shared:revamp/brood/gnawer/emissive.png"))),
+        ),
+        (
+            name: "Mantid Reapers",
+            source: "shared:revamp/brood/mantid/mantid_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/mantid/mantid.glb"),
+            height: 1.437,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.17},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/mantid-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            move_sets: ["Brood reap"],
+            textures: Some((albedo: "shared:revamp/brood/mantid/albedo.png", team: Some("shared:revamp/brood/mantid/team.png"), normal: Some("shared:revamp/brood/mantid/normal.png"), orm: Some("shared:revamp/brood/mantid/orm.png"), emissive: Some("shared:revamp/brood/mantid/emissive.png"))),
+        ),
+        (
+            name: "Colossus Maw",
+            source: "shared:revamp/brood/maw/maw_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/maw/maw.glb"),
+            height: 3.258,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.5, "Attack2": 0.8},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/maw-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/maw/albedo.png", team: Some("shared:revamp/brood/maw/team.png"), normal: Some("shared:revamp/brood/maw/normal.png"), orm: Some("shared:revamp/brood/maw/orm.png"), emissive: Some("shared:revamp/brood/maw/emissive.png"))),
+            move_sets: ["Maw toss"],
+        ),
+        (
+            name: "Drone-Moths",
+            source: "shared:revamp/brood/moths/moths_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/moths/moths.glb"),
+            height: 0.878,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer", "Shoot": "Shoot",
+            },
+            contacts: {"Attack": 0.5, "Attack2": 0.37},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/moths-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/moths/albedo.png", team: Some("shared:revamp/brood/moths/team.png"), normal: Some("shared:revamp/brood/moths/normal.png"), orm: Some("shared:revamp/brood/moths/orm.png"), emissive: Some("shared:revamp/brood/moths/emissive.png"))),
+        ),
+        (
+            name: "The Queen-in-Waiting",
+            source: "shared:revamp/brood/queen/queen_lod0.glb",
+            move_sets: ["Queen-in-Waiting kill"],
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/queen/queen.glb"),
+            height: 1.758,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/queen-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/queen/albedo.png", team: Some("shared:revamp/brood/queen/team.png"), normal: Some("shared:revamp/brood/queen/normal.png"), orm: Some("shared:revamp/brood/queen/orm.png"), emissive: Some("shared:revamp/brood/queen/emissive.png"))),
+        ),
+        (
+            name: "Reclaimer",
+            source: "shared:revamp/brood/reclaimer/reclaimer_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/reclaimer/reclaimer.glb"),
+            height: 0.798,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/reclaimer-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/reclaimer/albedo.png", team: Some("shared:revamp/brood/reclaimer/team.png"), normal: Some("shared:revamp/brood/reclaimer/normal.png"), orm: Some("shared:revamp/brood/reclaimer/orm.png"), emissive: Some("shared:revamp/brood/reclaimer/emissive.png"))),
+        ),
+        (
+            name: "Shellbacks",
+            source: "shared:revamp/brood/shellbacks/shellbacks_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/shellbacks/shellbacks.glb"),
+            height: 0.973,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer", "Shoot": "Shoot", "Block": "Block",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/shellbacks-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/shellbacks/albedo.png", team: Some("shared:revamp/brood/shellbacks/team.png"), normal: Some("shared:revamp/brood/shellbacks/normal.png"), orm: Some("shared:revamp/brood/shellbacks/orm.png"), emissive: Some("shared:revamp/brood/shellbacks/emissive.png"))),
+        ),
+        (
+            name: "Skitterlings",
+            source: "shared:revamp/brood/skitterlings/skitterlings_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/skitterlings/skitterlings.glb"),
+            height: 0.654,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/skitterlings-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/skitterlings/albedo.png", team: Some("shared:revamp/brood/skitterlings/team.png"), normal: Some("shared:revamp/brood/skitterlings/normal.png"), orm: Some("shared:revamp/brood/skitterlings/orm.png"), emissive: Some("shared:revamp/brood/skitterlings/emissive.png"))),
+        ),
+        (
+            name: "Spawnlings",
+            source: "shared:revamp/brood/spawnlings/spawnlings_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/spawnlings/spawnlings.glb"),
+            height: 0.383,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.23},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/spawnlings-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/spawnlings/albedo.png", team: Some("shared:revamp/brood/spawnlings/team.png"), normal: Some("shared:revamp/brood/spawnlings/normal.png"), orm: Some("shared:revamp/brood/spawnlings/orm.png"), emissive: Some("shared:revamp/brood/spawnlings/emissive.png"))),
+        ),
+        (
+            name: "Spitters",
+            source: "shared:revamp/brood/spitters/spitters_lod0.glb",
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/spitters/spitters.glb"),
+            height: 0.86,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer", "Shoot": "Shoot",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/spitters-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/spitters/albedo.png", team: Some("shared:revamp/brood/spitters/team.png"), normal: Some("shared:revamp/brood/spitters/normal.png"), orm: Some("shared:revamp/brood/spitters/orm.png"), emissive: Some("shared:revamp/brood/spitters/emissive.png"))),
+        ),
+        (
+            name: "The Whisperer",
+            source: "shared:revamp/brood/whisperer/whisperer_lod0.glb",
+            move_sets: ["Whisperer kill"],
+            made_lods: true, sized_like: Some("shared:grubcraft/brood/whisperer/whisperer.glb"),
+            height: 2.231,
+            clips: {
+                "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
+            },
+            contacts: {"Attack": 0.47, "Attack2": 0.33},
+            // Two reels from a blow, made for its rig (docs/33, stage 5).
+            moves_from: Some("shared:grubcraft/fight-library/staggers/whisperer-staggers.glb"),
+            moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
+            textures: Some((albedo: "shared:revamp/brood/whisperer/albedo.png", team: Some("shared:revamp/brood/whisperer/team.png"), normal: Some("shared:revamp/brood/whisperer/normal.png"), orm: Some("shared:revamp/brood/whisperer/orm.png"), emissive: Some("shared:revamp/brood/whisperer/emissive.png"))),
+        ),
+    ],
+    move_sets: {
+        "Brood bite": (
+            from: "shared:grubcraft/fight-library/foes/gnawer-kills.glb",
+            moves: [
+                (anim: "K_Brood_Bite_Kill", act: "Kill", contact: Some(0.4), pair: Some("Brood_Bite"), reach: Some(1.008), victim_size: Some(0.75)),
+            ],
+        ),
+        "Brood pin": (
+            from: "shared:grubcraft/fight-library/foes/chitinguard-kills.glb",
+            moves: [
+                (anim: "K_Brood_Pin_Kill", act: "Kill", contact: Some(0.433), pair: Some("Brood_Pin"), reach: Some(1.129), victim_size: Some(0.6667)),
+            ],
+        ),
+        "Brood reap": (
+            from: "shared:grubcraft/fight-library/foes/mantid-kills.glb",
+            moves: [
+                (anim: "K_Brood_Reap_Kill", act: "Kill", contact: Some(0.4), pair: Some("Brood_Reap"), reach: Some(1.036), victim_size: Some(0.6667)),
+            ],
+        ),
+        "Bulk crush": (
+            from: "shared:grubcraft/fight-library/foes/bulk-kills.glb",
+            moves: [
+                (anim: "K_Bulk_Crush_Kill", act: "Kill", contact: Some(0.5), pair: Some("Bulk_Crush"), reach: Some(2.234), victim_size: Some(0.6667)),
+            ],
+        ),
+        "Devourer kill": (
+            from: "shared:grubcraft/fight-library/foes/devourer-kills.glb",
+            moves: [
+                (anim: "K_Devourer_Shake_Kill", act: "Kill", contact: Some(0.433), pair: Some("Devourer_Shake"), reach: Some(1.75), victim_size: Some(0.6668)),
+            ],
+        ),
+        "Maw toss": (
+            from: "shared:grubcraft/fight-library/foes/maw-kills.glb",
+            moves: [
+                (anim: "K_Maw_Toss_Kill", act: "Kill", contact: Some(0.5), pair: Some("Maw_Toss"), reach: Some(0.834), victim_size: Some(0.6667)),
+            ],
+        ),
+        "Queen-in-Waiting kill": (
+            from: "shared:grubcraft/fight-library/foes/queen-kills.glb",
+            moves: [
+                (anim: "K_Queen_Embrace_Kill", act: "Kill", contact: Some(0.467), pair: Some("Queen_Embrace"), reach: Some(1.45), victim_size: Some(0.6668)),
+            ],
+        ),
+        "Whisperer kill": (
+            from: "shared:grubcraft/fight-library/foes/whisperer-kills.glb",
+            moves: [
+                (anim: "K_Whisper_Mind_Kill", act: "Kill", contact: Some(0.533), pair: Some("Whisper_Mind"), reach: Some(1.62), victim_size: Some(0.6668)),
+            ],
+        ),
+    },
+)

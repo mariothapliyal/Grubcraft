@@ -2,21 +2,19 @@
 //! with a brigade number set off together, keep their shape on the way,
 //! file through a narrows and arrive together.
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::formation::{GroupMember, GroupOrder, group_move};
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
-use gc_sim::scenario::{DRILL_UNITS, NORTH};
+use gc_sim::scenario::NORTH;
 use gc_sim::{
-    Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND,
-    UnitStats, World,
+    Capacities, Command, Ground, MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, World,
 };
 
-const MAP: i32 = 256;
+use common::fearless;
 
-/// The drill units with morale off, so nobody runs.
-fn fearless() -> [UnitStats; 4] {
-    DRILL_UNITS.map(|u| UnitStats { morale: 0, ..u })
-}
+const MAP: i32 = 256;
 
 fn world(nav: &[u8]) -> World {
     World::new(&MatchSetup {
@@ -308,31 +306,6 @@ fn a_brigade_files_through_a_gap_and_forms_again_beyond_it() {
         together.iter().max().unwrap() <= &(alone.iter().max().unwrap() + 15),
         "{together:?} against {alone:?}"
     );
-}
-
-#[test]
-fn a_copy_of_a_brigade_on_the_march_marches_on_like_the_original() {
-    let nav = walled();
-    let mut w = world(&nav);
-    let who = spawn(&mut w, 0, &SCATTERED);
-    let orders = group(&w, &who, 128, 60, 1);
-    w.tick(&orders);
-    for _ in 0..20 * TICKS_PER_SECOND {
-        w.tick(&[]);
-    }
-    let mut copy = w.fork_region(FxVec2::from_ints(128, 128), Fx::from_int(1000));
-    for tick in 0..60 * TICKS_PER_SECOND {
-        w.tick(&[]);
-        copy.tick(&[]);
-        for &h in &who {
-            assert_eq!(
-                w.regiments.get(h).unwrap(),
-                copy.regiments.get(h).unwrap(),
-                "tick {tick}"
-            );
-            assert_eq!(w.brigade(h), copy.brigade(h), "tick {tick}");
-        }
-    }
 }
 
 /// The `orders` (moves) as attack-moves.
