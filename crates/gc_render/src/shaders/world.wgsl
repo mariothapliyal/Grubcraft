@@ -2022,7 +2022,10 @@ fn fs_terrain_mark(@builtin(position) clip: vec4<f32>) -> @builtin(frag_depth) f
 @fragment
 fn fs_terrain_under(in: TerrainOut) -> @location(0) vec4<u32> {
     let up = cross(dpdy(in.world), dpdx(in.world));
-    return vec4<u32>(bitcast<vec3<u32>>(in.world), pack2x16snorm(oct_fold(up)));
+    // (A part at a time: what comes in is packed closer on Metal than a vector
+    // of its own, and it casts only between sizes that are the same.)
+    let at = vec3<u32>(bitcast<u32>(in.world.x), bitcast<u32>(in.world.y), bitcast<u32>(in.world.z));
+    return vec4<u32>(at, pack2x16snorm(oct_fold(up)));
 }
 
 // From the eye to one tile ahead at a pixel.

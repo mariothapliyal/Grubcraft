@@ -1,0 +1,54 @@
+name: Mac check
+
+# For this branch only, and gone before it is merged: does the renderer start
+# and draw on Metal, on every quality level, and is the ground worked out once
+# a pixel the same picture as the ground as triangles? (The runner's GPU is
+# Apple's paravirtual Metal device.)
+on:
+  push:
+    branches: [claude/project-thread-59po8j]
+
+concurrency:
+  group: mac-check
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/art
+      - run: cargo build --release -p gc_game --bin grubcraft
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      - name: Every quality level, both ways, with pictures
+        run: |
+          mkdir -p shots; bad=0
+          for once in 1 0; do
+            for q in ultra high standard battery; do
+              n="$q-$once"
+              echo "=== $n"
+              GRUBCRAFT_SETTINGS="$RUNNER_TEMP/$n/settings.ron" GRUBCRAFT_NO_DIALOGS=1 \
+              GC_GROUND_ONCE=$once GC_FILM=1 GC_SHOT="20+40:shots/$n.png" \
+                target/release/grubcraft --no-audio --conquest four_teeth --seed 7 --players 4 \
+                --frames 42 --quality $q --no-governor --gpu-times > "shots/$n.log" 2>&1 || { echo "exit $?"; bad=1; }
+              if grep -nE "PANIC|panicked|GPU error|GPU device lost|art files? off|models off|Ultra .* off" "shots/$n.log"; then bad=1; fi
+              grep -E "gpu times|^GPU|ground's depth|  world  " "shots/$n.log" || true
+            done
+          done
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-check
+          path: shots
+          retention-days: 5
