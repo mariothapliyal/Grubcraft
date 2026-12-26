@@ -75,7 +75,7 @@ jobs:
           fi
 
           # The Windows smoke and update runs: anything drawn differently.
-          drawing='^(crates/gc_(render|platform|art|assets|type)/|crates/gc_game/(build\.rs|src/(main|startup|art|art_ahead|models|options|resolution|updater)\.rs)|assets/|rust-toolchain|scripts/(bundle-windows|smoke-run|art-files)|\.github/)|(^|/)Cargo\.|\.wgsl$'
+          drawing='^(crates/gc_(render|platform|art|assets|type)/|crates/gc_game/(build\.rs|src/(main|startup|art|art_ahead|models|options|resolution|updater)\.rs)|assets/|rust-toolchain|scripts/(bundle-windows|check-windows-imports|smoke-run|art-files)|packaging/readme-windows|\.github/)|(^|/)Cargo\.|\.wgsl$'
           if ! grep -qE "$drawing" <<<"$files"; then
             echo "drawing=false" >> "$GITHUB_OUTPUT"
             echo "Nothing drawn differently: the Windows smoke runs wait for main."
