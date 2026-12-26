@@ -199,19 +199,7 @@ fn world_by_water(grub: u32, water: usize) -> World {
 }
 
 fn spawn(w: &mut World, player: u8, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit: WORKER,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, WORKER, x, y, NORTH)
 }
 
 fn draw(w: &mut World, player: u8, r: RegimentHandle, from: (i16, i16), to: (i16, i16)) -> bool {

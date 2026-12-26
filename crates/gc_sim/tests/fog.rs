@@ -4,7 +4,7 @@
 
 mod common;
 
-use gc_fixed::{Fx, FxVec2};
+use gc_fixed::Fx;
 use gc_sim::nav::CELLS_PER_TILE;
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::structures::{Armour, Role};
@@ -14,7 +14,7 @@ use gc_sim::{
     TICKS_PER_SECOND, UnitStats, Victories, World,
 };
 
-use common::{order, run, until};
+use common::{order, put_up, run, until};
 
 const HALL: u16 = 0;
 const HOUSE: u16 = 1;
@@ -93,51 +93,11 @@ fn spawn(w: &mut World, player: u8, x: i32, y: i32) -> RegimentHandle {
 }
 
 fn spawn_as(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        },
-    ));
-    (w.regiments.iter())
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        },
-    ));
-    (w.structures().unwrap().iter())
-        .find(|v| v.tile == (i32::from(x), i32::from(y)))
-        .unwrap()
-        .handle
+    common::spawn(w, player, unit, x, y, NORTH)
 }
 
 fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) {
-    assert!(order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        },
-    ));
+    assert!(order(w, player, common::move_to(regiment, x, y)));
 }
 
 fn seen_by(w: &World, h: StructureHandle, party: u8) -> bool {

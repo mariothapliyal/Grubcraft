@@ -102,21 +102,7 @@ fn ramp(per_tile: u16) -> Vec<u16> {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: Fx, y: Fx, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::new(x, y),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn_at(w, player, unit, FxVec2::new(x, y), facing)
 }
 
 fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: Fx, y: Fx) {

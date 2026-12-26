@@ -15,7 +15,7 @@ use gc_sim::{
 };
 
 use common::conquest::grub;
-use common::{order, run};
+use common::{order, put_up, run};
 
 const SPEARS: u16 = 0;
 const KNIGHTS: u16 = 1;
@@ -149,37 +149,8 @@ fn seeded(studies: &[ResearchStats], build_percent: u32, seed: u64) -> World {
     w
 }
 
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    let tile = (x, y);
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile,
-            turn: 0
-        }
-    ));
-    (w.structures().unwrap().iter())
-        .find(|v| v.tile == (i32::from(x), i32::from(y)))
-        .unwrap()
-        .handle
-}
-
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, unit, x, y, NORTH)
 }
 
 fn study(w: &mut World, player: u8, structure: StructureHandle, item: u8) -> bool {

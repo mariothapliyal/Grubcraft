@@ -115,36 +115,11 @@ fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16, turn: u8) ->
 }
 
 fn spawn(w: &mut World, player: u8, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit: SPEARS,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        }
-    ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, SPEARS, x, y, facing)
 }
 
 fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) {
-    assert!(order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        }
-    ));
+    assert!(order(w, player, common::move_to(regiment, x, y)));
 }
 
 fn set_gate(w: &mut World, player: u8, gate: StructureHandle, mode: GateMode) -> bool {

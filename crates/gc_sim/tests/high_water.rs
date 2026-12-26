@@ -101,15 +101,7 @@ fn highland_water_is_wet_at_its_own_level() {
 }
 
 fn spawn(w: &mut World, y: i32) -> RegimentHandle {
-    w.tick(&[PlayerCommand {
-        player: 0,
-        command: Command::SpawnRegiment {
-            unit: SPEARS,
-            position: FxVec2::new(tile(32), tile(y)),
-            facing: NORTH,
-        },
-    }]);
-    w.regiments.iter().last().unwrap().handle
+    common::spawn_at(w, 0, SPEARS, FxVec2::new(tile(32), tile(y)), NORTH)
 }
 
 /// How far spearmen march north in two seconds from row `y`.

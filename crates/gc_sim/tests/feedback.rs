@@ -8,7 +8,7 @@ use gc_sim::morale::{WHY_ALLY_BROKE, WHY_FLANK, WHY_REAR};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{Capacities, Command, Doing, MatchSetup, MoraleState, PlayerCommand, World};
 
-use common::spawn;
+use common::{seconds, spawn};
 
 const SOUTH: Angle = Angle(0x4000);
 /// Drill unit 0: 24 spearmen, morale 60.
@@ -29,12 +29,6 @@ fn world() -> World {
         sky: gc_sim::Sky::STILL,
         generals: false,
     })
-}
-
-fn run(w: &mut World, seconds: u32) {
-    for _ in 0..seconds * 20 {
-        w.tick(&[]);
-    }
 }
 
 #[test]
@@ -63,7 +57,7 @@ fn a_regiment_hit_from_behind_says_so() {
     let mut w = world();
     let skitters = spawn(&mut w, 1, SKITTERS, 100, 100, NORTH);
     spawn(&mut w, 0, SPEARS, 100, 103, NORTH);
-    run(&mut w, 4);
+    seconds(&mut w, 4);
     let r = w.regiments.feedback(skitters).unwrap();
     assert_eq!(r.doing, Doing::Fighting);
     // By its first check it is already turning, so the blows land on its

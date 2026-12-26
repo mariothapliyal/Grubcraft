@@ -9,7 +9,7 @@ use gc_sim::{
     Capacities, Command, MatchSetup, PlayerCommand, RegimentHandle, TICKS_PER_SECOND, World,
 };
 
-use common::{move_to, view};
+use common::{move_to, seconds, view};
 
 fn world() -> World {
     World::new(&MatchSetup {
@@ -28,20 +28,7 @@ fn world() -> World {
 
 /// Spawn a regiment of drill unit 0 for `player` at `at`, facing north.
 fn spawn(w: &mut World, player: u8, at: (i32, i32)) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit: 0,
-            position: FxVec2::from_ints(at.0, at.1),
-            facing: NORTH,
-        },
-    }]);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, 0, at.0, at.1, NORTH)
 }
 
 fn send(w: &mut World, player: u8, command: Command) -> bool {
@@ -58,12 +45,6 @@ fn to(x: i32, y: i32) -> Step {
         pace: Fx::ZERO,
         hunt: false,
         brigade: 0,
-    }
-}
-
-fn run(w: &mut World, seconds: u32) {
-    for _ in 0..seconds * TICKS_PER_SECOND {
-        w.tick(&[]);
     }
 }
 
@@ -130,7 +111,7 @@ fn an_order_without_shift_drops_the_queue() {
     ));
     assert!(send(&mut w, 0, move_to(r, 40, 50)));
     assert_eq!(view(&w, r).queued, 0);
-    run(&mut w, 20);
+    seconds(&mut w, 20);
     assert_eq!(view(&w, r).position, FxVec2::from_ints(40, 50));
 }
 
@@ -183,9 +164,9 @@ fn a_queued_attack_follows_the_march() {
             step: Step::Attack { target: foe },
         }
     ));
-    run(&mut w, 3);
+    seconds(&mut w, 3);
     assert!(!view(&w, r).engaged);
-    run(&mut w, 15);
+    seconds(&mut w, 15);
     assert!(view(&w, r).engaged, "{:?}", view(&w, r));
 }
 
@@ -218,7 +199,7 @@ fn an_attack_move_fights_what_it_meets_then_marches_on() {
     if w.regiments.get(foe).is_some() {
         assert!(send(&mut w, 1, Command::RemoveRegiment { regiment: foe }));
     }
-    run(&mut w, 40);
+    seconds(&mut w, 40);
     let r = view(&w, r);
     assert!(
         (r.position - FxVec2::from_ints(50, 120)).length() < Fx::from_int(1),
@@ -304,7 +285,7 @@ fn a_fight_on_an_attack_move_keeps_every_queued_step() {
     if w.regiments.get(foe).is_some() {
         assert!(send(&mut w, 1, Command::RemoveRegiment { regiment: foe }));
     }
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     let r = view(&w, r);
     assert_eq!(
         (r.position, r.queued, r.hunting),

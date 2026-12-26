@@ -4,7 +4,6 @@
 
 mod common;
 
-use gc_fixed::FxVec2;
 use gc_sim::clearing::ClearStyle;
 use gc_sim::nav::{BLOCKED, CELLS_PER_TILE};
 use gc_sim::rivers::debris::{Kind, RAFT_GRUB};
@@ -16,6 +15,7 @@ use gc_sim::{
 };
 
 use common::conquest::grub;
+use common::seconds;
 
 const MAP: i32 = 64;
 const SECOND: u32 = gc_sim::TICKS_PER_SECOND;
@@ -149,18 +149,7 @@ fn order(w: &mut World, command: Command) -> bool {
 }
 
 fn worker(w: &mut World, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        Command::SpawnRegiment {
-            unit: 0,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, 0, 0, x, y, NORTH)
 }
 
 fn wood() -> (i16, i16) {
@@ -169,12 +158,6 @@ fn wood() -> (i16, i16) {
 
 fn size() -> (u8, u8) {
     (WOOD_X.len() as u8, WOOD_Y.len() as u8)
-}
-
-fn run(w: &mut World, seconds: u32) {
-    for _ in 0..seconds * SECOND {
-        w.tick(&[]);
-    }
 }
 
 #[test]
@@ -271,7 +254,7 @@ fn a_dumped_raft_costs_its_grub_and_rides_the_current() {
             tile: (20, 30)
         }
     ));
-    run(&mut w, 15);
+    seconds(&mut w, 15);
     let debris = w.flood().rivers().debris();
     let rafts: Vec<_> = debris
         .pieces(MAP)

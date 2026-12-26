@@ -129,19 +129,7 @@ fn world(gatehouse: bool) -> World {
 }
 
 fn spawn(w: &mut World, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        0,
-        Command::SpawnRegiment {
-            unit: FOOT,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, 0, FOOT, x, y, NORTH)
 }
 
 fn view(w: &World, h: RegimentHandle) -> RegimentView {

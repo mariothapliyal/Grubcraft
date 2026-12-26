@@ -143,19 +143,7 @@ fn world_over(ford: bool) -> World {
 }
 
 fn spawn(w: &mut World, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        0,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: Angle(0x4000),
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, 0, unit, x, y, Angle(0x4000))
 }
 
 fn draw(w: &mut World, worker: Option<RegimentHandle>, from: i32, to: (i32, i32)) -> bool {

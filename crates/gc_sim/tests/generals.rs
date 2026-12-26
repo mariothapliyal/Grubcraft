@@ -12,7 +12,7 @@ use gc_sim::{
     World,
 };
 
-use common::{run, spawn};
+use common::{hp, run, spawn};
 
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
@@ -180,12 +180,6 @@ fn with_undead() -> Vec<gc_sim::UnitStats> {
     units
 }
 const UNDEAD: u16 = 4;
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().map(|&h| u32::from(h)).sum())
-}
 
 /// What a block of undead deals a foe in eight seconds, with their general
 /// standing at `x`, `y`.

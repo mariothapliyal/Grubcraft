@@ -146,18 +146,7 @@ fn order(w: &mut World, command: Command) -> bool {
 }
 
 fn spawn(w: &mut World, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, 0, unit, x, y, NORTH)
 }
 
 fn clear(w: &mut World, r: RegimentHandle, tile: (i16, i16), size: (u8, u8)) -> bool {

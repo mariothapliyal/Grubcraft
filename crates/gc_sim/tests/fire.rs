@@ -62,21 +62,13 @@ fn setup<'a>(cover: &'a [u8], sky: Sky<'static>) -> MatchSetup<'a> {
 }
 
 fn spawn(w: &mut World, player: u8, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
+    common::spawn_at(
+        w,
         player,
-        command: Command::SpawnRegiment {
-            unit: SPEARS,
-            position: FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+        SPEARS,
+        FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
+        facing,
+    )
 }
 
 fn burn(w: &mut World, player: u8, regiment: RegimentHandle) -> bool {

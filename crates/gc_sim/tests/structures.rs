@@ -11,10 +11,10 @@ use gc_sim::structures::{Armour, Breaker, Role};
 use gc_sim::terrain::RUBBLE_TICKS;
 use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, MatchSetup, RegimentHandle,
-    StructureHandle, TICKS_PER_SECOND, World,
+    TICKS_PER_SECOND, World,
 };
 
-use common::{order, spawn};
+use common::{order, put_up, spawn};
 
 const SPEARS: u16 = 0;
 const ARCHERS: u16 = 2;
@@ -98,39 +98,8 @@ fn conquest(tiles: u32, breakers: &[Breaker]) -> World {
     w
 }
 
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    assert!(
-        order(
-            w,
-            player,
-            Command::SpawnStructure {
-                building,
-                tile: (x, y),
-                turn: 0,
-            }
-        ),
-        "building {building} at ({x}, {y}) refused"
-    );
-    let s = w.structures().unwrap();
-    s.iter()
-        .find(|v| v.tile == (i32::from(x), i32::from(y)))
-        .unwrap()
-        .handle
-}
-
 fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) {
-    assert!(order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        }
-    ));
+    assert!(order(w, player, common::move_to(regiment, x, y)));
 }
 
 fn inside(p: FxVec2, (x, y): (i32, i32), w: i32, d: i32) -> bool {

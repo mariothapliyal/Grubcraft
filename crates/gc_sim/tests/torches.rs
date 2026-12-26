@@ -6,9 +6,7 @@ mod common;
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::sky::at_hour;
-use gc_sim::{
-    Capacities, Command, Cover, Ground, MatchSetup, PlayerCommand, RegimentHandle, Sky, World,
-};
+use gc_sim::{Capacities, Command, Cover, Ground, MatchSetup, RegimentHandle, Sky, World};
 
 use common::{hp, order, run};
 
@@ -74,21 +72,13 @@ fn world_on(cover: &[u8], sky: Sky<'static>, nav: &[u8]) -> World {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
+    common::spawn_at(
+        w,
         player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+        unit,
+        FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
+        facing,
+    )
 }
 
 fn light(w: &mut World, player: u8, regiment: RegimentHandle) -> bool {

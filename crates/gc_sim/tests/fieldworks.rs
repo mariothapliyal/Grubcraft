@@ -128,19 +128,7 @@ fn world() -> World {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: u16) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing: Angle(facing),
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, unit, x, y, Angle(facing))
 }
 
 /// Put up finished tiles of `building` for side 0 along `ROW`, `xs`.
@@ -164,18 +152,7 @@ fn centre(x: i32) -> FxVec2 {
 }
 
 fn move_to(w: &mut World, player: u8, r: RegimentHandle, x: i32, y: i32) {
-    assert!(order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment: r,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        }
-    ));
+    assert!(order(w, player, common::move_to(r, x, y)));
 }
 
 #[test]

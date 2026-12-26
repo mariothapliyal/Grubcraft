@@ -427,7 +427,7 @@ macro_rules! regiment_fields {
                 let mut k = 0;
                 $(
                     if k == field {
-                        self.$name[i] = crate::state::other(self.$name[i]);
+                        self.$name[i] = crate::state::codec::other(self.$name[i]);
                     }
                     k += 1;
                 )*
@@ -3144,7 +3144,7 @@ mod tests {
 
     use super::*;
     use crate::scenario::{DRILL_UNITS, Drill, ribs_map};
-    use crate::state::written;
+    use crate::state::codec::{Codec, written};
     use crate::{Capacities, Ground, MatchSetup, World};
 
     /// A world mid-battle, blocks pushing in melee.

@@ -17,7 +17,7 @@ use gc_sim::{
 };
 
 use common::walls::{spawn, tile};
-use common::{order, spawn_structure};
+use common::{hp, order, spawn_structure};
 
 const FOOT: u16 = 1;
 const ARCHERS: u16 = 2;
@@ -137,13 +137,6 @@ fn wall_x(k: usize) -> i32 {
 fn wall_hp(w: &World, h: StructureHandle) -> u32 {
     let s = w.structures().unwrap();
     s.iter().find(|v| v.handle == h).map_or(0, |v| v.hp)
-}
-
-/// Hit points left in regiment `h`, every soldier together.
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().map(|&v| u32::from(v)).sum())
 }
 
 /// Side 1's `unit` regiment, east of the wall with twist `k`, sent to

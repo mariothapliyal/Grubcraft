@@ -4,7 +4,6 @@
 
 mod common;
 
-use gc_fixed::FxVec2;
 use gc_sim::events::Event;
 use gc_sim::gates::GateMode;
 use gc_sim::nav::CELLS_PER_TILE;
@@ -99,20 +98,7 @@ fn world() -> World {
 }
 
 fn put_up(w: &mut World, player: u8, building: u16, tile: (i16, i16)) -> StructureHandle {
-    assert!(order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile,
-            turn: 0,
-        }
-    ));
-    let tile = (i32::from(tile.0), i32::from(tile.1));
-    (w.structures().unwrap().iter())
-        .find(|v| v.tile == tile)
-        .unwrap()
-        .handle
+    common::put_up(w, player, building, tile.0, tile.1)
 }
 
 /// Player 0's ring round its hall, with a gate in its west side, all put
@@ -153,20 +139,7 @@ fn ring(w: &mut World) -> StructureHandle {
 }
 
 fn spawn(w: &mut World, player: u8, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit: 0,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    (w.regiments.iter())
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, 0, x, y, NORTH)
 }
 
 /// Play to just past the next survey, and the towns told of in it.

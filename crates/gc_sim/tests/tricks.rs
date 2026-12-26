@@ -66,21 +66,7 @@ fn order(w: &mut World, player: u8, command: Command) {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let position = FxVec2::from_ints(x, y);
-    order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position,
-            facing,
-        },
-    );
-    (w.regiments.iter())
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, unit, x, y, facing)
 }
 
 fn attack(w: &mut World, player: u8, regiment: RegimentHandle, target: RegimentHandle) {

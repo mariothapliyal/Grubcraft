@@ -17,7 +17,7 @@ use gc_sim::{
 };
 
 use common::walls::{man, move_to, spawn, tile};
-use common::{order, spawn_structure};
+use common::{order, seconds, spawn_structure};
 
 const WORKER: u16 = 0;
 const FOOT: u16 = 1;
@@ -220,12 +220,6 @@ fn wear_to(w: &mut World, at: (i32, i32), to: Wear) {
     panic!("never {to:?}: {:?}", wear(w, at));
 }
 
-fn run(w: &mut World, seconds: u32) {
-    for _ in 0..seconds * TICKS_PER_SECOND {
-        w.tick(&[]);
-    }
-}
-
 #[test]
 fn foot_squeeze_through_a_gap_that_the_heavy_cant() {
     let mut w = world();
@@ -241,7 +235,7 @@ fn foot_squeeze_through_a_gap_that_the_heavy_cant() {
     let heavy = spawn(&mut w, 1, HEAVY, 26, 32);
     assert!(move_to(&mut w, 1, foot, 10, 24));
     assert!(move_to(&mut w, 1, heavy, 10, 30));
-    run(&mut w, 40);
+    seconds(&mut w, 40);
     let x = |w: &World, r| view(w, r).unwrap().position.x;
     assert!(x(&w, foot) < Fx::from_int(WALL_X - 2), "{:?}", x(&w, foot));
     assert!(x(&w, heavy) > Fx::from_int(WALL_X), "{:?}", x(&w, heavy));
@@ -253,7 +247,7 @@ fn foot_squeeze_through_a_gap_that_the_heavy_cant() {
         Command::RemoveStructure { structure: last }
     ));
     assert!(move_to(&mut w, 1, heavy, 10, 30));
-    run(&mut w, 40);
+    seconds(&mut w, 40);
     assert!(x(&w, heavy) < Fx::from_int(WALL_X), "{:?}", x(&w, heavy));
 }
 
@@ -309,7 +303,7 @@ fn those_on_a_wall_draw_in_from_a_gap_and_a_bare_one_covers_them_less() {
     assert!(order(&mut w, 0, hold));
     let held = w.wall_tiles(ours).len();
     wear_to(&mut w, (WALL_X, 24), Wear::Gap);
-    run(&mut w, 1);
+    seconds(&mut w, 1);
     let v = view(&w, ours).unwrap();
     assert!(v.on_wall, "it stays up on the longer side");
     assert!(v.hold, "and goes on holding");

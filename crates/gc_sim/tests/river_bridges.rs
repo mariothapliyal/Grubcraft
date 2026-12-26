@@ -3,6 +3,8 @@
 //! bridge tile that falls floats on down as a wreck. Workers clear jams
 //! a piece at a time.
 
+mod common;
+
 use gc_fixed::{Fx, FxVec2};
 use gc_sim::StructureHandle;
 use gc_sim::clearing::ClearStyle;
@@ -18,6 +20,8 @@ use gc_sim::{
     BuildingStats, Capacities, Command, ConquestSetup, ConquestUnit, Cover, Flow, Ground, Growth,
     MatchSetup, PlayerCommand, RegimentHandle, UnitStats, World,
 };
+
+use common::seconds;
 
 const MAP: i32 = 64;
 const SECOND: u32 = gc_sim::TICKS_PER_SECOND;
@@ -163,24 +167,7 @@ fn order(w: &mut World, command: Command) -> bool {
 }
 
 fn worker(w: &mut World, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    assert!(order(
-        w,
-        Command::SpawnRegiment {
-            unit: 0,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn run(w: &mut World, seconds: u32) {
-    for _ in 0..seconds * SECOND {
-        w.tick(&[]);
-    }
+    common::spawn(w, 0, 0, x, y, NORTH)
 }
 
 /// Put up a finished bridge across the river at [`BRIDGE_X`], bank to bank.
@@ -244,7 +231,7 @@ fn rafts_reaching_a_bridge_strike_or_jam_on_its_piers() {
     );
     assert!(jammed, "some jammed on the piers");
     // In steady water a jam holds.
-    run(&mut w, 30);
+    seconds(&mut w, 30);
     assert!(jammed_pieces(&w) > 0, "jams hold in steady water");
 }
 
@@ -289,7 +276,7 @@ fn a_bridge_tile_that_falls_floats_on_as_a_wreck() {
     assert!(deck(&w, RIVER.start + 1).is_none(), "the tile fell");
     let at = wreck(&w).expect("its wreck went in").at;
     assert_eq!(at.x.floor_int(), BRIDGE_X);
-    run(&mut w, 5);
+    seconds(&mut w, 5);
     let on = wreck(&w).expect("it floats on").at;
     assert!(on.x > at.x, "down the river: {on:?} from {at:?}");
 }
@@ -300,7 +287,7 @@ fn a_tile_taken_away_leaves_no_wreck() {
     bridge(&mut w);
     let (gone, _) = deck(&w, RIVER.start + 1).unwrap();
     assert!(order(&mut w, Command::RemoveStructure { structure: gone }));
-    run(&mut w, 1);
+    seconds(&mut w, 1);
     assert!(w.flood().rivers().debris().is_empty());
 }
 
@@ -310,7 +297,7 @@ fn a_bank_tile_that_falls_leaves_no_wreck() {
     bridge(&mut w);
     let (gone, _) = deck(&w, RIVER.start - 1).unwrap();
     assert!(order(&mut w, Command::RemoveStructure { structure: gone }));
-    run(&mut w, 1);
+    seconds(&mut w, 1);
     assert!(w.flood().rivers().debris().is_empty());
 }
 
@@ -354,7 +341,7 @@ fn a_sound_bridge_stands_through_a_catastrophic_flood_with_nothing_in_the_water(
     let mut w = world_with(ClearStyle::STANDARD, seed, SQUALL, false);
     bridge(&mut w);
     let whole = bridge_hp(&w);
-    run(&mut w, 120);
+    seconds(&mut w, 120);
     assert_eq!(bridge_hp(&w), whole, "no debris, no harm to sound piers");
 }
 
@@ -364,7 +351,7 @@ fn a_catastrophic_flood_tears_logs_off_the_banks_that_batter_the_bridge_below() 
     let mut w = world_with(ClearStyle::STANDARD, seed, SQUALL, true);
     bridge(&mut w);
     let whole = bridge_hp(&w);
-    run(&mut w, 120);
+    seconds(&mut w, 120);
     assert!(bridge_hp(&w) < whole, "the flood's logs struck and jammed");
 }
 
@@ -376,7 +363,7 @@ fn rafts_harm(seed: u64, spells: &'static [Spell]) -> u32 {
     let whole = bridge_hp(&w);
     let hands = [worker(&mut w, 8, 28), worker(&mut w, 8, 35)];
     // Tipped in as the crest comes, a few at a time.
-    run(&mut w, 8);
+    seconds(&mut w, 8);
     for round in 0..3 {
         for (k, &h) in hands.iter().enumerate() {
             let row = if k == 0 { RIVER.start } else { RIVER.end - 1 };
@@ -388,9 +375,9 @@ fn rafts_harm(seed: u64, spells: &'static [Spell]) -> u32 {
                 }
             ));
         }
-        run(&mut w, 10);
+        seconds(&mut w, 10);
     }
-    run(&mut w, 60);
+    seconds(&mut w, 60);
     whole.saturating_sub(bridge_hp(&w))
 }
 
@@ -468,7 +455,7 @@ fn workers_clear_a_jam_a_piece_at_a_time_for_its_timber() {
             size: (1, RIVER.len() as u8),
         }
     ));
-    run(&mut w, 90);
+    seconds(&mut w, 90);
     assert_eq!(jammed_pieces(&w), 0, "the jam is cleared");
     assert_eq!(
         w.bank(0).unwrap().grub - before,
@@ -493,9 +480,9 @@ fn a_jam_set_alight_burns_away_and_the_deck_above_with_it() {
     assert_eq!(w.flood().rivers().jam_fires().count(), 1, "it burns");
     // Nothing more to light there.
     assert!(!order(&mut w, Command::Burn { regiment: burner }));
-    let seconds = mass * u32::from(BURN_SECONDS);
-    run(&mut w, seconds + 3);
-    assert_eq!(jammed_pieces(&w), 0, "the jam burnt away in {seconds} s");
+    let burns = mass * u32::from(BURN_SECONDS);
+    seconds(&mut w, burns + 3);
+    assert_eq!(jammed_pieces(&w), 0, "the jam burnt away in {burns} s");
     let lost = before - bridge_hp(&w);
     assert!(lost > 0, "the deck above burned");
     assert_eq!(
@@ -528,7 +515,7 @@ fn small_jams_wash_free_when_a_flood_falls_back() {
                 ));
             }
         }
-        run(&mut w, 1);
+        seconds(&mut w, 1);
         held = held.max(jammed_pieces(&w));
     }
     assert!(held > 0, "a raft jammed");

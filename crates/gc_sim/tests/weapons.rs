@@ -10,7 +10,7 @@ use gc_sim::{
     Capacities, Command, Formation, MatchSetup, MoraleState, RegimentHandle, UnitStats, World,
 };
 
-use common::{hp, order, run, spawn};
+use common::{hp, march, order, run, spawn};
 
 const SOUTH: Angle = Angle(0x4000);
 const WEST: Angle = Angle(0x8000);
@@ -63,22 +63,6 @@ fn form(w: &mut World, player: u8, regiment: RegimentHandle, formation: Formatio
         Command::SetFormation {
             regiment,
             formation,
-        },
-    )
-}
-
-/// March `regiment` to (`x`, `y`) at `pace` (zero for its own speed).
-fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32, pace: Fx) -> bool {
-    order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace,
-            brigade: 0,
         },
     )
 }

@@ -23,7 +23,7 @@ pub(crate) fn with_pack<T>(
     then(&gc_assets::Pack::parse(view).map_err(|e| e.to_string())?)
 }
 
-/// Hand `then` the game's packs of units and siege engines, one at a time,
+/// Hand `then` the game's packs of units, one at a time,
 /// from the art files `scripts/art-files.py fetch` puts in `assets/art`.
 pub(crate) fn each_of_units(
     root: &Path,
@@ -33,8 +33,7 @@ pub(crate) fn each_of_units(
     let text = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
     let files = gc_assets::shipped::parse(&text)
         .map_err(|line| format!("{}: line {line} is not an art file", list.display()))?;
-    let of_units = |name: &str| name.contains("units") || ["siege", "kept"].contains(&name);
-    for file in files.iter().filter(|f| of_units(&f.name)) {
+    for file in files.iter().filter(|f| f.name.contains("units")) {
         let path = root.join("assets/art").join(file.file_name());
         let named = |e: String| {
             let path = path.display();

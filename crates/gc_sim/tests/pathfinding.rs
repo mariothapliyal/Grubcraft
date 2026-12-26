@@ -9,7 +9,7 @@ use gc_sim::{
     Capacities, Command, MatchSetup, MoraleState, PlayerCommand, RegimentHandle, UnitStats, World,
 };
 
-use common::spawn;
+use common::{order, spawn};
 
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
@@ -44,18 +44,7 @@ fn world_on(tiles: u32, nav: &[u8], units: &[UnitStats]) -> World {
 }
 
 fn move_to(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) {
-    let stats = w.tick(&[PlayerCommand {
-        player,
-        command: Command::MoveTo {
-            regiment,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
+    assert!(order(w, player, common::move_to(regiment, x, y)));
 }
 
 /// Whether the cell under `p` is blocked on `nav` (a map `tiles` across).

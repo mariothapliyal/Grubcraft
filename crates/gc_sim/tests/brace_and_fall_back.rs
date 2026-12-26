@@ -8,7 +8,7 @@ use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::{Capacities, Command, MatchSetup, RegimentHandle, UnitStats, World};
 
-use common::{hp, order, run, spawn, view};
+use common::{hp, march, order, run, spawn, view};
 
 const SOUTH: Angle = Angle::QUARTER;
 const WEST: Angle = Angle::HALF;
@@ -54,22 +54,6 @@ fn brace(w: &mut World, player: u8, regiment: RegimentHandle, on: bool) -> bool 
 
 fn fall_back(w: &mut World, player: u8, regiment: RegimentHandle) -> bool {
     order(w, player, Command::FallBack { regiment })
-}
-
-/// March `regiment` to (`x`, `y`) at `pace` (zero for its own speed).
-fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32, pace: Fx) -> bool {
-    order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace,
-            brigade: 0,
-        },
-    )
 }
 
 /// Tick until `regiment` is in melee (at most 20 seconds).

@@ -14,7 +14,7 @@ use gc_sim::{
     StructureHandle, TICKS_PER_SECOND, Verdict, Victories, Win, World,
 };
 
-use common::{run, until};
+use common::{put_up, run, until};
 
 const HALL: u16 = 0;
 const HOUSE: u16 = 1;
@@ -93,38 +93,8 @@ fn order(w: &mut World, player: u8, command: Command) {
     assert_eq!(applied, 1, "{command:?}");
 }
 
-fn put_up(w: &mut World, player: u8, building: u16, x: i16, y: i16) -> StructureHandle {
-    order(
-        w,
-        player,
-        Command::SpawnStructure {
-            building,
-            tile: (x, y),
-            turn: 0,
-        },
-    );
-    let s = w.structures().unwrap();
-    s.iter()
-        .find(|v| v.tile == (i32::from(x), i32::from(y)))
-        .unwrap()
-        .handle
-}
-
 fn spawn(w: &mut World, player: u8, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit: 0,
-            position: FxVec2::from_ints(x, y),
-            facing: NORTH,
-        },
-    );
-    (w.regiments.iter())
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, 0, x, y, NORTH)
 }
 
 /// Two players, each with a hall and a regiment, far from each other and

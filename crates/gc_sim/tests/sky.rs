@@ -59,21 +59,7 @@ fn sky(start: u32, spells: &[Spell]) -> Sky<'_> {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
-        player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::new(tile(x), tile(y)),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn_at(w, player, unit, FxVec2::new(tile(x), tile(y)), facing)
 }
 
 /// What archers 20 tiles from a standing target take off it in ten

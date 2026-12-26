@@ -55,18 +55,7 @@ fn world(units: &[UnitStats]) -> World {
 }
 
 fn march(w: &mut World, player: u8, regiment: RegimentHandle, x: i32, y: i32) -> bool {
-    order(
-        w,
-        player,
-        Command::MoveTo {
-            regiment,
-            target: FxVec2::from_ints(x, y),
-            facing: None,
-            files: 0,
-            pace: Fx::ZERO,
-            brigade: 0,
-        },
-    )
+    order(w, player, common::move_to(regiment, x, y))
 }
 
 fn attack(w: &mut World, player: u8, regiment: RegimentHandle, target: RegimentHandle) -> bool {

@@ -4499,7 +4499,7 @@ const COARSE_MARK = 255u;
 // A far mesh's vertex, coloured as `fs_soldier_textured` colours the surface
 // it was averaged from: `vcolor` is the albedo outside the team parts and, in
 // alpha, the team parts' grey; `vuv` roughness with metal, and the emitted
-// light in 5, 6 and 5 bits (gc_artbake's coarse.rs).
+// light in 5, 6 and 5 bits (`COARSE_MARK` in gc_assets).
 fn far_paint(
     out: ptr<function, SoldierOut>,
     team_material: vec2<u32>,

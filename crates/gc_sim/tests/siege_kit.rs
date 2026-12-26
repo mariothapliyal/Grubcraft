@@ -17,7 +17,7 @@ use gc_sim::{
     MatchSetup, RegimentHandle, StructureHandle, TICKS_PER_SECOND, UnitStats, World, tricks,
 };
 
-use common::{order, position};
+use common::{order, position, seconds};
 
 const MAP: u32 = 96;
 const WALL_Y: i32 = 50;
@@ -262,24 +262,12 @@ fn world(make: Make) -> World {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
     let facing = if player == A {
         Angle(0x4000)
     } else {
         Angle(0xC000)
     };
-    assert!(order(
-        w,
-        player,
-        Command::SpawnRegiment {
-            unit,
-            position: FxVec2::from_ints(x, y),
-            facing,
-        }
-    ));
-    (w.regiments.iter().map(|r| r.handle))
-        .find(|h| !before.contains(h))
-        .unwrap()
+    common::spawn(w, player, unit, x, y, facing)
 }
 
 fn structure_at(w: &World, at: (i32, i32)) -> Option<StructureHandle> {
@@ -308,12 +296,6 @@ fn regiment_hp(w: &World, h: RegimentHandle) -> u32 {
 
 fn on_wall(w: &World, h: RegimentHandle) -> bool {
     w.regiments.iter().any(|r| r.handle == h && r.on_wall)
-}
-
-fn run(w: &mut World, seconds: u32) {
-    for _ in 0..seconds * TICKS_PER_SECOND {
-        w.tick(&[]);
-    }
 }
 
 fn attack(w: &mut World, r: RegimentHandle, at: (i32, i32)) {
@@ -348,7 +330,7 @@ fn engines_wound_no_regiment() {
     let breaker = spawn(&mut w, A, BREAKER, 30, 20);
     let foe = spawn(&mut w, D, FOOT, 30, 40);
     let whole = regiment_hp(&w, foe);
-    run(&mut w, 30);
+    seconds(&mut w, 30);
     assert_eq!(
         regiment_hp(&w, foe),
         whole,
@@ -363,7 +345,7 @@ fn engines_wound_no_regiment() {
             target: foe
         }
     ));
-    run(&mut w, 20);
+    seconds(&mut w, 20);
     assert_eq!(regiment_hp(&w, foe), whole, "a ram wounded a regiment");
     let _ = breaker;
 }
@@ -380,7 +362,7 @@ fn arrows_barely_scratch_a_siege_weapon_and_its_crew_never_runs() {
         let ram = spawn(&mut w, A, RAM, 30, 20);
         spawn(&mut w, D, ARCHERS, 30, 36);
         let whole = regiment_hp(&w, ram);
-        run(&mut w, 60);
+        seconds(&mut w, 60);
         whole - regiment_hp(&w, ram)
     };
     for siege in [true, false] {
@@ -424,7 +406,7 @@ fn two_rams_that_meet_fight_it_out_and_a_ram_wounds_no_foot() {
             target: foe,
         };
         assert!(order(&mut w, A, attack));
-        run(&mut w, 60);
+        seconds(&mut w, 60);
         let hurt = w.regiments.get(foe).is_none() || regiment_hp(&w, foe) < whole;
         assert_eq!(hurt, foe_unit == RAM);
     }
@@ -462,7 +444,7 @@ fn a_breach_leaves_rubble_round_it() {
     let ram = spawn(&mut w, A, RAM, 30, 47);
     attack(&mut w, ram, (30, WALL_Y));
     for _ in 0..120 {
-        run(&mut w, 1);
+        seconds(&mut w, 1);
         if structure_at(&w, (30, WALL_Y)).is_none() {
             break;
         }
@@ -516,7 +498,7 @@ fn a_wall_breaker_backs_off_to_shoot() {
     let breaker = spawn(&mut w, A, BREAKER, 30, 45);
     let whole = hp_at(&w, (30, WALL_Y));
     attack(&mut w, breaker, (30, WALL_Y));
-    run(&mut w, 30);
+    seconds(&mut w, 30);
     let gap = Fx::from_int(WALL_Y) - position(&w, breaker).y;
     assert!(
         gap >= Fx::from_int(BREAKER_MIN_TILES),
@@ -564,7 +546,7 @@ fn a_siege_tower_docks_and_two_regiments_go_over_it() {
         ));
     }
     // Over the tower they climb as up a stair, not the slow ladders.
-    run(&mut w, 12);
+    seconds(&mut w, 12);
     for &f in &foot {
         assert!(on_wall(&w, f), "a regiment didn't go over the tower");
     }
@@ -602,7 +584,7 @@ fn a_corpse_flinger_kills_on_the_wall_and_raises_the_dead() {
             structure: wall
         }
     ));
-    run(&mut w, 15);
+    seconds(&mut w, 15);
     assert!(
         on_wall(&w, defenders),
         "the defenders never manned the wall"

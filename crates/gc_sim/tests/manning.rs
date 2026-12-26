@@ -18,7 +18,7 @@ use gc_sim::{
 };
 
 use common::walls::{man, move_to, spawn, tile};
-use common::{order, spawn_structure};
+use common::{hp, order, spawn_structure};
 
 const WORKER: u16 = 0;
 const FOOT: u16 = 1;
@@ -157,13 +157,6 @@ fn world() -> World {
     }
     spawn_structure(&mut w, 0, PALISADE, (10, 50));
     w
-}
-
-/// Hit points left in regiment `h`, every soldier together.
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().map(|&v| u32::from(v)).sum())
 }
 
 fn view(w: &World, h: RegimentHandle) -> Option<RegimentView> {

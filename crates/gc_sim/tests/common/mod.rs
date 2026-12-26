@@ -10,7 +10,8 @@ pub mod walls;
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::DRILL_UNITS;
 use gc_sim::{
-    Command, PlayerCommand, RegimentHandle, RegimentView, StructureHandle, UnitStats, World,
+    Command, PlayerCommand, RegimentHandle, RegimentView, StructureHandle, TICKS_PER_SECOND,
+    UnitStats, World,
 };
 
 /// Player `player` gives `command`; whether it was carried out.
@@ -50,6 +51,11 @@ pub fn until(w: &mut World, most: u32, done: impl Fn(&World) -> bool) -> u32 {
     panic!("not done in {most} ticks");
 }
 
+/// Runs `w` for `s` seconds.
+pub fn seconds(w: &mut World, s: u32) {
+    run(w, s * TICKS_PER_SECOND);
+}
+
 /// Player `player` spawns a regiment of type `unit` at `(x, y)`.
 pub fn spawn(
     w: &mut World,
@@ -59,21 +65,54 @@ pub fn spawn(
     y: i32,
     facing: Angle,
 ) -> RegimentHandle {
+    spawn_at(w, player, unit, FxVec2::from_ints(x, y), facing)
+}
+
+/// Player `player` spawns a regiment of type `unit` at `position`.
+pub fn spawn_at(
+    w: &mut World,
+    player: u8,
+    unit: u16,
+    position: FxVec2,
+    facing: Angle,
+) -> RegimentHandle {
     let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
     assert!(order(
         w,
         player,
         Command::SpawnRegiment {
             unit,
-            position: FxVec2::from_ints(x, y),
+            position,
             facing,
         }
     ));
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
+    (w.regiments.iter().map(|r| r.handle))
         .find(|h| !before.contains(h))
         .unwrap()
+}
+
+/// Sends `regiment` to `(x, y)` at `pace` (zero for its own speed); whether
+/// the order was taken.
+pub fn march(
+    w: &mut World,
+    player: u8,
+    regiment: RegimentHandle,
+    x: i32,
+    y: i32,
+    pace: Fx,
+) -> bool {
+    order(
+        w,
+        player,
+        Command::MoveTo {
+            regiment,
+            target: FxVec2::from_ints(x, y),
+            facing: None,
+            files: 0,
+            pace,
+            brigade: 0,
+        },
+    )
 }
 
 /// Hit points a regiment has left.
