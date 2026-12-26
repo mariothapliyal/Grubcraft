@@ -3485,14 +3485,10 @@ fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
 
 // The skinning pass's own bindings, in the same group of its own pipeline.
 @group(1) @binding(8) var bones: texture_2d<f32>;
-@group(1) @binding(9) var<storage, read> set_vertices: array<SetVertex>;
 @group(1) @binding(10) var<storage, read> instances: array<u32>;
 @group(1) @binding(11) var<storage, read> jobs: Jobs;
 @group(1) @binding(12) var<storage, read_write> out_pos: array<f32>;
 @group(1) @binding(13) var<storage, read_write> out_shade: array<u32>;
-// The model vertices past `jobs.count.z`, when a GPU binds too few at once
-// (`split_wide` in soldiers.rs has more such, and its own `set_vertex`).
-@group(1) @binding(14) var<storage, read> set_vertices_hi: array<SetVertex>;
 // Every drawn soldier's final bone matrices (three rows of four floats a
 // bone), written by `cs_pose` and read by `cs_skin`.
 @group(1) @binding(15) var<storage, read_write> palette: array<vec4<f32>>;
@@ -3500,12 +3496,10 @@ fn fs_block(in: BlockOut) -> @location(0) vec4<f32> {
 // `AnimGpu` in soldiers.rs for the layout), as vectors of four floats.
 @group(1) @binding(16) var<storage, read> anim: array<vec4<u32>>;
 
-fn set_vertex(i: u32) -> SetVertex {
-    if i < jobs.count.z {
-        return set_vertices[i];
-    }
-    return set_vertices_hi[i - jobs.count.z];
-}
+// A family's vertices, and the threads of the pass that pose figures of it:
+// the first, and one past the last (`Turns` in families.rs).
+@group(2) @binding(4) var<storage, read> set_vertices: array<SetVertex>;
+@group(2) @binding(5) var<uniform> turn: vec2<u32>;
 
 // A model vertex as stored (`ModelVertex`), in words.
 struct SetVertex {
@@ -3535,8 +3529,7 @@ struct Job {
 };
 
 struct Jobs {
-    // x: jobs, y: skinning threads, z: model vertices in `set_vertices`
-    // (the rest are in `set_vertices_hi`), w: soldiers posed
+    // x: jobs, y: soldiers posed
     count: vec4<u32>,
     job: array<Job>,
 };
@@ -4133,7 +4126,7 @@ fn cs_pose(
 ) {
     let k = group.y * POSE_ROW + group.x;
     // The last row of workgroups runs past the soldiers.
-    let live = k < jobs.count.w;
+    let live = k < jobs.count.y;
     let job = jobs.job[find_job(k, true)];
     let nth = k - job.pose.w;
     let soldier = job.run.x + nth;
@@ -4279,8 +4272,8 @@ fn placed(posed: vec3<f32>, pos: vec2<f32>, facing: vec2<f32>, tip: vec3<f32>, f
 // Pose one vertex of one soldier and keep it for the passes that draw it.
 @compute @workgroup_size(128)
 fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
-    let n = id.x;
-    if n >= jobs.count.y {
+    let n = turn.x + id.x;
+    if n >= turn.y {
         return;
     }
     let job = find_job(n, false);
@@ -4288,7 +4281,7 @@ fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
     let run_pose = jobs.job[job].pose;
     let at = n - run.w;
     let soldier = run.x + at / run.z;
-    let sv = set_vertex(run.y + at % run.z);
+    let sv = set_vertices[run.y + at % run.z];
 
     // The instance (`SoldierInstance`).
     let i = soldier * INSTANCE_WORDS;
@@ -4338,14 +4331,14 @@ fn cs_skin(@builtin(global_invocation_id) id: vec3<u32>) {
 
 @compute @workgroup_size(128)
 fn cs_skin_still(@builtin(global_invocation_id) id: vec3<u32>) {
-    let n = id.x;
-    if n >= jobs.count.y {
+    let n = turn.x + id.x;
+    if n >= turn.y {
         return;
     }
     let job = find_job(n, false);
     let run = jobs.job[job].run;
     let at = n - run.w;
-    let sv = set_vertex(run.y + at);
+    let sv = set_vertices[run.y + at];
     let p = vertex_point(sv);
     let m = vertex_bones(jobs.job[job].pose.x, sv);
     let posed = vec3<f32>(dot(m[0], p), dot(m[1], p), dot(m[2], p));

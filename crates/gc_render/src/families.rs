@@ -64,6 +64,103 @@ pub(crate) struct Maps {
     pub bytes: u64,
 }
 
+/// A family's meshes: the vertices of each level of its models, as stored in
+/// the pack, then the indices. The skinning pass reads the vertices, and the
+/// world pass, for colour and texture coordinates. (Each family has a buffer
+/// of its own. In one buffer for all of them, every time it grew the GPU made
+/// a new one of hundreds of MB, clear, beside the old, and the frame waited.)
+pub(crate) struct Shape {
+    pub buffer: wgpu::Buffer,
+    /// The bytes of vertices.
+    vertices: u64,
+    /// Where the indices start.
+    indices: u64,
+    /// The vertices for the skinning passes, with the part of a pass that is
+    /// this family's (see [`Turns`]).
+    pub group: wgpu::BindGroup,
+}
+
+impl Shape {
+    /// The vertices from the level's first on, which its indices count from.
+    pub fn level(&self, level: Level) -> wgpu::BufferSlice<'_> {
+        (self.buffer).slice(u64::from(level.first) * VERTEX_BYTES..self.vertices)
+    }
+
+    /// All the family's indices.
+    pub fn indices(&self) -> wgpu::BufferSlice<'_> {
+        self.buffer.slice(self.indices..)
+    }
+}
+
+/// The skinning passes run once for each family there is something of to
+/// pose: which of the pass's threads those are (`turn` in world.wgsl), at a
+/// dynamic offset each.
+pub(crate) struct Turns {
+    pub buffer: wgpu::Buffer,
+    step: usize,
+    bytes: Vec<u8>,
+}
+
+/// Bytes of one turn.
+const TURN_BYTES: u64 = size_of::<[u32; 2]>() as u64;
+
+impl Turns {
+    /// For `most` of them a frame.
+    pub fn new(device: &wgpu::Device, most: usize) -> Turns {
+        let step = device.limits().min_uniform_buffer_offset_alignment.max(16) as usize;
+        Turns {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("skinning turns"),
+                size: (most.max(1) * step) as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            step,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// The frame's `turns`, the first and one past the last thread of each.
+    pub fn write(&mut self, queue: &wgpu::Queue, turns: impl Iterator<Item = [u32; 2]>) {
+        self.bytes.clear();
+        for turn in turns {
+            let at = self.bytes.len();
+            self.bytes.extend_from_slice(bytemuck::bytes_of(&turn));
+            self.bytes.resize(at + self.step, 0);
+        }
+        if !self.bytes.is_empty() {
+            queue.write_buffer(&self.buffer, 0, &self.bytes);
+        }
+    }
+
+    /// The offset of the frame's `n`th turn.
+    pub fn at(&self, n: usize) -> u32 {
+        (n * self.step) as u32
+    }
+}
+
+/// The skinning passes' third group: a family's vertices, and its turn.
+pub(crate) fn shape_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let entry = |binding, ty, has_dynamic_offset| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty: wgpu::BindingType::Buffer {
+            ty,
+            has_dynamic_offset,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let vertices = wgpu::BufferBindingType::Storage { read_only: true };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("a family's vertices"),
+        entries: &[
+            entry(4, vertices, false),
+            entry(5, wgpu::BufferBindingType::Uniform, true),
+        ],
+    })
+}
+
 /// One mip of one layer among the staged bytes.
 struct MipCopy {
     at: u64,
@@ -77,9 +174,11 @@ struct MipCopy {
 /// A family laid out for the GPU, its bytes in a buffer to copy from.
 pub(crate) struct Ready {
     staged: wgpu::Buffer,
-    /// Where its vertices and its indices start there, and how many.
-    vertices: (u64, u32),
-    indices: (u64, u32),
+    /// Its meshes, whose bytes start at `from` there and are in place up to
+    /// `done`.
+    pub shape: Shape,
+    from: u64,
+    done: u64,
     texture: Option<wgpu::Texture>,
     /// The mips still to be copied to it, the last first.
     mips: Vec<MipCopy>,
@@ -89,28 +188,34 @@ pub(crate) struct Ready {
 }
 
 impl Ready {
-    /// How many vertices and indices it has.
-    pub fn counts(&self) -> [u32; 2] {
-        [self.vertices.1, self.indices.1]
+    /// Whether all of it is copied.
+    pub fn copied(&self) -> bool {
+        self.mips.is_empty() && self.done == self.shape.buffer.size()
     }
 
-    /// Copy its vertices and indices into the shared buffers from `at` on.
-    pub fn copy(&self, encoder: &mut wgpu::CommandEncoder, to: [&wgpu::Buffer; 2], at: [u32; 2]) {
-        let parts = [(self.vertices, VERTEX_BYTES), (self.indices, INDEX_BYTES)];
-        for (((from, count), each), (to, at)) in parts.into_iter().zip(to.into_iter().zip(at)) {
-            let (at, bytes) = (u64::from(at) * each, u64::from(count) * each);
-            encoder.copy_buffer_to_buffer(&self.staged, from, to, at, bytes);
+    /// Copy it to where it is drawn from, a mip at a time and then the meshes
+    /// in pieces, while there are bytes `left`, which this takes from.
+    pub fn copy(&mut self, encoder: &mut wgpu::CommandEncoder, left: &mut u64) {
+        self.copy_maps(encoder, left);
+        let to = &self.shape.buffer;
+        let rest = to.size() - self.done;
+        let bytes = rest
+            .min(*left)
+            .next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        if bytes > 0 && self.mips.is_empty() {
+            encoder.copy_buffer_to_buffer(
+                &self.staged,
+                self.from + self.done,
+                to,
+                self.done,
+                bytes,
+            );
+            self.done += bytes;
+            *left = left.saturating_sub(bytes);
         }
     }
 
-    /// Whether its maps are all copied.
-    pub fn mapped(&self) -> bool {
-        self.mips.is_empty()
-    }
-
-    /// Copy its maps to their texture, a mip at a time while there are bytes
-    /// `left`, which this takes from.
-    pub fn copy_maps(&mut self, encoder: &mut wgpu::CommandEncoder, left: &mut u64) {
+    fn copy_maps(&mut self, encoder: &mut wgpu::CommandEncoder, left: &mut u64) {
         let Some(texture) = &self.texture else { return };
         while *left > 0 {
             let Some(c) = self.mips.pop() else { return };
@@ -144,13 +249,13 @@ impl Ready {
     }
 }
 
-/// Bytes of one index. A level has fewer than 65,536 vertices of its own.
-pub(crate) const INDEX_BYTES: u64 = size_of::<u16>() as u64;
-
 /// What it takes to make a [`Ready`], on any thread.
 pub(crate) struct Maker {
     device: wgpu::Device,
     layout: wgpu::BindGroupLayout,
+    /// Of a family's vertices, and the buffer of the turns beside them.
+    shapes: wgpu::BindGroupLayout,
+    turns: wgpu::Buffer,
     sampler: wgpu::Sampler,
     /// What `maps_are` of world.wgsl holds for a material without glass, and
     /// with.
@@ -204,6 +309,7 @@ impl Maker {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
+        turns: &Turns,
         source: Arc<dyn Families>,
         halved: u8,
     ) -> Maker {
@@ -220,6 +326,8 @@ impl Maker {
         Maker {
             device: device.clone(),
             layout: layout.clone(),
+            shapes: shape_layout(device),
+            turns: turns.buffer.clone(),
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("model maps"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -284,12 +392,58 @@ impl Maker {
         }
         Ok(Ready {
             staged: stage.finish(&self.device)?,
-            vertices: (vertices, laid.vertices.len() as u32),
-            indices: (indices, laid.indices.len() as u32),
+            shape: self.shape(
+                size_of_val(&laid.vertices[..]) as u64,
+                indices - vertices,
+                size_of_val(&laid.indices[..]) as u64,
+            )?,
+            from: vertices,
+            done: 0,
             texture,
             mips,
             maps,
             levels: laid.models,
+        })
+    }
+
+    /// Room for meshes with `vertices` bytes of those, and `len` of indices
+    /// from `indices` on.
+    fn shape(&self, vertices: u64, indices: u64, len: u64) -> Result<Shape, String> {
+        let (limits, size) = (self.device.limits(), indices + len);
+        if vertices > limits.max_storage_buffer_binding_size || size > limits.max_buffer_size {
+            return Err(format!("{} MB is more than this GPU binds", size >> 20));
+        }
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("model meshes"),
+            // (A binding may not be empty.)
+            size: size.max(VERTEX_BYTES),
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::INDEX
+                | wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let part = |binding, buffer, size| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer,
+                offset: 0,
+                size: wgpu::BufferSize::new(size),
+            }),
+        };
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("a family's vertices"),
+            layout: &self.shapes,
+            entries: &[
+                part(4, &buffer, vertices.max(VERTEX_BYTES)),
+                part(5, &self.turns, TURN_BYTES),
+            ],
+        });
+        Ok(Shape {
+            buffer,
+            vertices,
+            indices,
+            group,
         })
     }
 
@@ -427,12 +581,9 @@ impl<'a> Stage<'a> {
     }
 }
 
-/// A family on the GPU: its place in the shared buffers, and its maps.
+/// A family on the GPU.
 pub(crate) struct Held {
-    /// Its first vertex and index there, and how many it has.
-    pub at: [u32; 2],
-    pub counts: [u32; 2],
-    pub levels: Vec<[Level; LODS]>,
+    pub shape: Shape,
     pub maps: Option<Maps>,
 }
 

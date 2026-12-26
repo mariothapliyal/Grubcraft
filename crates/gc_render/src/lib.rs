@@ -1199,7 +1199,7 @@ fn check_adapter(adapter: &wgpu::Adapter) -> Result<(), InitError> {
     }
     if adapter.limits().max_storage_buffers_per_shader_stage < soldiers::POSE_STORAGE_BUFFERS {
         return Err(InitError::Unsupported(
-            "bind the eight storage buffers soldier posing needs",
+            "bind the seven storage buffers soldier posing needs",
         ));
     }
     Ok(())
@@ -1283,14 +1283,12 @@ impl Renderer {
                     // each: ask for all the GPU has (2,048 on every desktop
                     // GPU we target).
                     max_texture_array_layers: adapter.limits().max_texture_array_layers,
-                    // The skinning pass reads every model vertex, buildings
-                    // included: as much at once as the GPU binds (it splits
-                    // them where that is under the vertices' size).
+                    // All the models' skeletons and moves are read at once.
                     max_storage_buffer_binding_size: adapter
                         .limits()
                         .max_storage_buffer_binding_size,
                     max_buffer_size: adapter.limits().max_buffer_size,
-                    // Eight for posing and skinning soldiers (see
+                    // Seven for posing and skinning soldiers (see
                     // `POSE_STORAGE_BUFFERS`); every desktop GPU has them.
                     max_storage_buffers_per_shader_stage: adapter
                         .limits()
@@ -5988,7 +5986,6 @@ mod tests {
         sources.push(weather::sky_source());
         for high in [false, true] {
             let world = rock::world_source_for(high);
-            sources.push(soldiers::split_wide(&world, &[9, 14, 24, 25, 26, 27]));
             sources.push(world);
             sources.push(post(high));
             sources.push(scenery::shader_source_for(high));
