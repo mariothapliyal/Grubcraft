@@ -14,7 +14,7 @@
 
 use gc_fixed::FxVec2;
 use gc_sim::events::Event;
-use gc_sim::hamlets::{HamletKind, RUIN_SECS, SACK_SECS, burn_ring};
+use gc_sim::hamlets::{HamletKind, HamletView, RUIN_SECS, SACK_SECS, burn_ring};
 use gc_sim::relations::Stance;
 use gc_sim::{Command, PlayerCommand, TICKS_PER_SECOND, World};
 
@@ -38,6 +38,8 @@ const RAIDERS: usize = 3;
 const RAID_SECS: u32 = 420;
 /// Each march is followed this long.
 const MARCH_SECS: u32 = 90;
+/// How near a camp's creeps may be to passers-by without waking.
+const CAMP_TILES: f32 = 24.0;
 const SECOND: u32 = TICKS_PER_SECOND;
 /// Fire near a sacked hamlet: within this many tiles of its middle.
 const BURN_TILES: f32 = 10.0;
@@ -63,7 +65,17 @@ fn below(p: FxVec2, dy: i32) -> FxVec2 {
 /// a hamlet (a Town if the map has one), with no fight and no man lost.
 fn passing(real: &Real, report: &mut Report) {
     let mut world = world(real, MapSize::Medium.conquest_tiles());
-    let Some(k) = find(&world, HamletKind::Town, None).or(find(&world, HamletKind::Village, None))
+    // One whose road east, where the column starts, passes no creeps' camp.
+    let quiet = |h: &HamletView| {
+        (0..=5).all(|k| {
+            let road = h.at + FxVec2::from_ints(10 * k, 0);
+            world.camps().all(|c| tiles(c.at - road) >= CAMP_TILES)
+        })
+    };
+    let Some(k) = (world.hamlets().enumerate())
+        .filter(|(_, h)| quiet(h))
+        .min_by_key(|(_, h)| h.kind != HamletKind::Town)
+        .map(|(k, _)| k)
     else {
         report.check("the map has a hamlet to march through", false);
         return;

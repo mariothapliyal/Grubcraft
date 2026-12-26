@@ -56,7 +56,7 @@ use crate::def::{
     CoverKind, CoverOp, Kind, Land, MapDef, Mode, Object, Pos, SetPiece, SetPieceKind, Shape,
     SizeClass, Symmetry, TerrainOp,
 };
-use crate::generate::{START_PLATEAUS, plateaus};
+use crate::generate::plateaus;
 use crate::recipe::{BASE, WATER, start_objects};
 use crate::stamp::dist2;
 use crate::wilds::Wildness;
@@ -349,27 +349,18 @@ pub fn ring_for(players: usize, fairness: Fairness) -> u8 {
     }
 }
 
-/// How many of the starts are in play: a small Conquest map's four
-/// corners (of `count`), else all of them.
-fn starts_in_play(n: usize, heart: bool, count: usize) -> usize {
-    if heart && n < crate::def::BIG_MAP_TILES as usize {
-        4
-    } else {
-        count
-    }
-}
-
 impl Grown {
-    /// Where the starts are first put: round a ring for three or five
-    /// players on Measured land, else the six slots.
+    /// Where the starts are first put: a Conquest map's four corners, or
+    /// all six slots from [`crate::def::BIG_MAP_TILES`], going round the
+    /// map as its players do; a ring for three or five players on Measured
+    /// land; else the six slots.
     fn slots(&self, n: usize) -> Vec<Pos> {
-        // (A Conquest map's go round the map, as its players do.)
-        if self.heart && self.fairness == Fairness::Measured {
+        if self.heart {
             let [nw, ne, sw, se, north, south] = plateaus(n as u32);
-            return if starts_in_play(n, true, START_PLATEAUS) == START_PLATEAUS {
-                vec![nw, north, ne, se, south, sw]
-            } else {
+            return if n < crate::def::BIG_MAP_TILES as usize {
                 vec![nw, ne, se, sw]
+            } else {
+                vec![nw, north, ne, se, south, sw]
             };
         }
         match self.ring {
@@ -515,7 +506,9 @@ fn grow_fair(n: usize, what: Grown) -> Raster {
         let spread = spread.unwrap_or_else(|| true_unfairness(&r, &standable(&r)));
         (r, spread)
     };
-    if what.fairness != Fairness::Measured {
+    // (A Conquest map that isn't fair is made from another seed as a whole,
+    // [`describe_conquest_preset`], from these same seeds.)
+    if what.fairness != Fairness::Measured || what.heart {
         return grow_uncached(n, what).0;
     }
     let (mut best, mut spread) = grown(what);
@@ -699,9 +692,8 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
     let spread = (!mirrored)
         .then(|| refine_starts(&mut raster, &mut step, shape, &mut seeds))
         .flatten();
-    // The same room round every start in play.
-    let in_play = starts_in_play(n, what.heart, raster.starts.len());
-    room::even(&mut raster, &step, in_play, seeds.next());
+    // The same room round every start.
+    room::even(&mut raster, &step, seeds.next());
     (raster, spread)
 }
 
@@ -761,18 +753,19 @@ const SETTLE_ROUNDS: usize = 2;
 fn true_unfairness(r: &Raster, step: &[u8]) -> u32 {
     let n = r.height.n;
     let mut walk: starts::Walks = Default::default();
-    let from: Vec<usize> = r.starts.iter().map(|&s| tile_index(n, s)).collect();
-    for (j, d) in ways::walks(step, n, &from, &[]).iter().enumerate() {
+    // (The Heart's walk last, where there is one.)
+    let from: Vec<usize> = (r.starts.iter().chain(&r.lobby.heart))
+        .map(|&s| tile_index(n, s))
+        .collect();
+    let mut walks = ways::walks(step, n, &from, &[]);
+    let from_heart = r.lobby.heart.and_then(|_| walks.pop());
+    for (j, d) in walks.iter().enumerate() {
         for (row, &k) in walk.iter_mut().zip(&r.starts) {
-            row[j] = walk_to(d, n, k).map_or(u32::MAX, |(d, _)| d);
+            row[j] = walk_or_max(d, n, k);
         }
     }
-    let hearts: Vec<u32> = (r.lobby.heart.iter())
-        .flat_map(|&h| {
-            let d = ways::walk(step, n, tile_index(n, h), &[]);
-            let to = |&s: &Pos| walk_to(&d, n, s).map_or(u32::MAX, |(d, _)| d);
-            r.starts.iter().map(to).collect::<Vec<u32>>()
-        })
+    let hearts: Vec<u32> = (from_heart.iter())
+        .flat_map(|d| r.starts.iter().map(move |&s| walk_or_max(d, n, s)))
         .collect();
     starts::unfairness(&walk, &hearts, r.lobby)
 }
@@ -1015,12 +1008,12 @@ pub fn describe(
 /// The Conquest map a seed grows on Living Land (docs/41, step 1), `tiles`
 /// on a side (one of [`crate::conquest::WILDS_TILES`]), as wild as
 /// `wildness`: the Classic Conquest layout
-/// ([`crate::conquest::describe_wilds`]) on grown land. Four starts (the
-/// corners) under [`crate::def::BIG_MAP_TILES`] and six from it, players
-/// round the north starts west to east and their turned copies the rest;
-/// each north start's share is placed on the land at the same walk from
-/// it as every other start's (see [`shares`]), the Heart stands in a
-/// clearing in the middle, and each lair guards a rich field. A seed whose
+/// ([`crate::conquest::describe_wilds`]) on grown land, no side of it a
+/// copy of another. Four starts (the corners) under
+/// [`crate::def::BIG_MAP_TILES`] and six from it, going round the map from
+/// the north-west; every start's share is placed at the same walk from it
+/// as every other's ([`share`]), the Heart stands in a clearing about the
+/// middle, and each lair guards a rich field. A seed whose
 /// land has no room for a share (or no counter-route) grows another seed's
 /// land instead, and after [`CONQUEST_TRIES`] the Classic map of the seed
 /// is made; `None` only for a size the Conquest maps don't come in.
@@ -1096,6 +1089,11 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
     let n = tiles as usize;
     let measured = what.fairness == Fairness::Measured;
     let conquest = what.heart;
+    let sides = match (conquest, measured) {
+        (true, _) => Sides::Whole,
+        (false, true) => Sides::Partnered,
+        (false, false) => Sides::Turned,
+    };
     let starts: Vec<Pos> = if measured {
         grow(tiles as u32, what).starts.clone()
     } else {
@@ -1179,6 +1177,10 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
             walks: &walks,
         };
         heart = walked.heart(&fits)?;
+        // (Starts that stand unfairly are not worth a share.)
+        if !walked.well_placed(heart) {
+            return None;
+        }
         let from_heart = ways::walk(&cost, n, tile_index(n, heart), &[]);
         // What a share's thing likes about a place (docs/27, Settlers).
         let lands = |p: Pos, lands: &[Land]| {
@@ -1235,11 +1237,6 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
             }
         }
     }
-    let sides = match (conquest, measured) {
-        (true, _) => Sides::Whole,
-        (false, true) => Sides::Partnered,
-        (false, false) => Sides::Turned,
-    };
     def.set_pieces = set_pieces(&map, &ground, &standable, &starts, sides);
     let mut rng = gc_fixed::Pcg32::new(seed, 0x0073_6974);
     // The nearest spot to the turned copy of `at` that passes `fits`,
@@ -1288,7 +1285,7 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         });
         let Some(at) = spot else { break };
         let mut knolls = vec![at];
-        if measured && !conquest {
+        if sides == Sides::Partnered {
             let inside = |q: Pos| (8..tiles - 8).contains(&q.0) && (8..tiles - 8).contains(&q.1);
             let Some(other) = partner(at, partner_reach, &|q| {
                 inside(q) && far(q, &def) && room(q, 8)
@@ -1328,8 +1325,8 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         (k * tiles * tiles + 256 * 256) / (512 * 512)
     };
     let lairs = per_area(&mut rng, 1, 2);
-    // Medium Conquest maps and up (docs/47 stage 2) have Towns too, one
-    // turned pair for each four starts (at least one), and a Bazaar. They
+    // Medium Conquest maps and up (docs/47 stage 2) have Towns too, two
+    // for each four starts, and a Bazaar. They
     // come last so the other sites stand where they always stood.
     let towns = if conquest && tiles >= MEDIUM_TILES {
         (starts.len() as i32 / 4).max(1)
@@ -1543,7 +1540,8 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
     // The sites' open ground and the knolls change the land a little: the
     // shares must still be fair on the land as it ships.
     if conquest
-        && (pull.percent_apart() > PULL_SPREAD_PERCENT || !still_fair(&def, &starts, what.preset))
+        && (pull.percent_apart() > PULL_SPREAD_PERCENT
+            || !still_fair(&def, &starts, heart, what.preset))
     {
         return None;
     }
@@ -1577,7 +1575,7 @@ const LAIR_FIELD: u32 = 80;
 /// things as the map checker counts them as near, alike starts as far
 /// from the Heart and the enemy, and every start still with a
 /// counter-route.
-fn still_fair(def: &MapDef, starts: &[Pos], preset: Preset) -> bool {
+fn still_fair(def: &MapDef, starts: &[Pos], heart: Pos, preset: Preset) -> bool {
     let map = crate::Map::from_def_untrodden(def);
     let n = map.tiles as usize;
     // A launch map must also be playable on this land (trails don't change
@@ -1628,17 +1626,26 @@ fn still_fair(def: &MapDef, starts: &[Pos], preset: Preset) -> bool {
         && same(near(&[Kind::MarrowVein], false, 1))
         && same(near(&[Kind::Village, Kind::Town, Kind::Bazaar], false, 1))
         && same(near(&[Kind::GrubSeep, Kind::MarrowVein], true, 2))
-        // (Fewer Shrines than starts are shared round the middle.)
-        && (shrines < k || same(near(&[Kind::Shrine], false, 1)))
+        // (Fewer Shrines than starts, on Hollow Lung's rim, are held only
+        // to what alike starts are, as the map checker does.)
+        && if shrines < k {
+            alike_percent_apart(&near(&[Kind::Shrine], false, 1)) <= PLACE_SPREAD_PERCENT
+        } else {
+            same(near(&[Kind::Shrine], false, 1))
+        }
         && walked.even_income(&def.objects)
-        && alike_percent_apart(&near(&[Kind::Heart], false, 1)) <= PLACE_SPREAD_PERCENT
-        && alike_percent_apart(&walked.rushes()) <= PLACE_SPREAD_PERCENT
+        && walked.well_placed(heart)
         && counter_routes(n, &cost, starts, &walks)
 }
 
 /// The tile `p` as an index, row by row, on an `n`-tile map.
 fn tile_index(n: usize, p: Pos) -> usize {
     p.1 as usize * n + p.0 as usize
+}
+
+/// [`walk_to`]'s walk alone, `u32::MAX` where there is none.
+fn walk_or_max(dist: &[u32], n: usize, p: Pos) -> u32 {
+    walk_to(dist, n, p).map_or(u32::MAX, |(d, _)| d)
 }
 
 /// The walk (as [`ways::walk`] gives them) to a thing on tile `p`: to the
@@ -1672,8 +1679,7 @@ fn counter_routes(n: usize, cost: &[u8], starts: &[Pos], walks: &[Vec<u32>]) -> 
     let ok = |q: Pos| {
         (0..tiles).contains(&q.0) && (0..tiles).contains(&q.1) && cost[tile_index(n, q)] != 0
     };
-    let mut walled = cost.to_vec();
-    starts.iter().zip(walks).all(|(&s, dist)| {
+    let has_one = |s: Pos, dist: &[u32]| {
         let Some((rush, foe, end)) = starts
             .iter()
             .filter(|&&f| f != s)
@@ -1703,18 +1709,14 @@ fn counter_routes(n: usize, cost: &[u8], starts: &[Pos], walks: &[Vec<u32>]) -> 
             way.push(q);
             at = q;
         }
-        let mut shut = Vec::new();
+        let mut walled = cost.to_vec();
         for &t in &way {
             if dist2(t, s) <= 16 * 16 || dist2(t, foe) <= 16 * 16 {
                 continue;
             }
             for y in (t.1 - BLOCK).max(0)..=(t.1 + BLOCK).min(tiles - 1) {
                 for x in (t.0 - BLOCK).max(0)..=(t.0 + BLOCK).min(tiles - 1) {
-                    let i = tile_index(n, (x, y));
-                    if walled[i] != 0 {
-                        walled[i] = 0;
-                        shut.push(i);
-                    }
+                    walled[tile_index(n, (x, y))] = 0;
                 }
             }
         }
@@ -1725,10 +1727,17 @@ fn counter_routes(n: usize, cost: &[u8], starts: &[Pos], walks: &[Vec<u32>]) -> 
             .map(|q| tile_index(n, q))
             .collect();
         let round = ways::walk(&walled, n, tile_index(n, s), &by_foe);
-        for i in shut {
-            walled[i] = cost[i];
-        }
         walk_to(&round, n, foe).is_some_and(|(d, _)| d <= rush * 2)
+    };
+    // (Each start's walk round is a whole walk of the map, so together.)
+    std::thread::scope(|scope| {
+        let has_one = &has_one;
+        let going: Vec<_> = (starts.iter().zip(walks))
+            .map(|(&s, dist)| scope.spawn(move || has_one(s, dist)))
+            .collect();
+        going
+            .into_iter()
+            .all(|g| g.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
     })
 }
 

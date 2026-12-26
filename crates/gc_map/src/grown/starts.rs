@@ -19,6 +19,7 @@ use super::field::{Grid, ONE};
 use super::scaled;
 use crate::def::Pos;
 use crate::generate::{START_PLATEAUS, plateaus};
+use crate::stamp::dist2;
 
 /// Ground rising faster than this between two tiles is too steep to march
 /// up for the search (a little under the nav rules' steep).
@@ -324,9 +325,15 @@ pub(super) fn unfairness(walk: &Walks, hearts: &[u32], lobby: Lobby) -> u32 {
 /// in `slots` (the six [`crate::plateaus`], or a [`ring`]).
 pub(super) fn place(h: &Grid, slots: &[Pos], lobby: Lobby) -> Vec<Pos> {
     let n = h.n;
+    // (The Heart's clearing is flattened once the starts are placed.)
+    let clearing = super::clear_radius(n);
     let steep: Vec<bool> = (0..n * n)
         .map(|i| {
             let (x, y) = (i % n, i / n);
+            let here = (x as i32, y as i32);
+            if (lobby.heart).is_some_and(|h| dist2(here, h) <= clearing * clearing) {
+                return false;
+            }
             let d = |j: usize| (h.v[j] - h.v[i]).abs() > STEEP;
             (x + 1 < n && d(i + 1)) || (y + 1 < n && d(i + n))
         })
@@ -480,7 +487,7 @@ pub(super) fn settle(
     let mut fields = super::ways::walks(standable, n, &tiles, &[]);
     // The walk to a start from a tile next to it, as starts stand on
     // their clearing's middle.
-    let to = |f: &[u32], p: Pos| super::walk_to(f, n, p).map_or(u32::MAX, |(d, _)| d);
+    let to = |f: &[u32], p: Pos| super::walk_or_max(f, n, p);
     let matrix = |at: &[Pos], fields: &[Vec<u32>]| {
         let mut walk: Walks = [[0; START_PLATEAUS]; START_PLATEAUS];
         for k in 0..count {
@@ -530,15 +537,11 @@ pub(super) fn settle(
                             trial[j][k] = d;
                         }
                     }
-                    let s = if let Some(f) = &from_heart {
-                        let was = std::mem::replace(&mut to_heart[k], to(f, p));
-                        let s = unfairness(&trial, &to_heart, lobby);
-                        to_heart[k] = was;
-                        s
-                    } else {
-                        unfairness(&trial, &[], lobby)
-                    } + rest
-                        + moved(p, k);
+                    let mut trial_hearts = to_heart.clone();
+                    if let Some(f) = &from_heart {
+                        trial_hearts[k] = to(f, p);
+                    }
+                    let s = unfairness(&trial, &trial_hearts, lobby) + rest + moved(p, k);
                     // Whether a clearing fits costs the most, so last.
                     if best.is_none_or(|(b, _)| s < b) && fits(p) {
                         best = Some((s, p));

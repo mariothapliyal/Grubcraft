@@ -39,7 +39,7 @@ pub(super) const SCENARIO: Scenario = Scenario {
 const SECOND: u32 = TICKS_PER_SECOND;
 const SEED: u64 = 0xc0b1;
 /// The usual start's map: its Brood hires early and spends all it has.
-const USUAL_SEED: u64 = SEED + 1;
+const USUAL_SEED: u64 = SEED + 2;
 /// How long the computer players play, seconds.
 const AI_SECS: u32 = 10 * 60;
 /// Grub and Marrow in hand that make a computer player want a company.

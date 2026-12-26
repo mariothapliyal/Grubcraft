@@ -10,8 +10,9 @@
 use gc_fixed::Pcg32;
 
 use super::preset::Preset;
-use super::{APART, heart_tile, nearest, scaled, tile_index, walk_to};
+use super::{APART, heart_tile, nearest, scaled, tile_index, walk_or_max};
 use crate::def::{BASE_AREA, EXPANSION_AREA, Kind, Object, Pos};
+use crate::recipe::start_objects;
 use crate::stamp::dist2;
 
 /// Which starts are alike by where they stand, as a group for start `k` of
@@ -71,7 +72,7 @@ pub(super) struct Walked<'a> {
 impl Walked<'_> {
     /// Start `k`'s walk to `p` (`u32::MAX` if there is none).
     pub(super) fn to(&self, k: usize, p: Pos) -> u32 {
-        walk_to(&self.walks[k], self.n, p).map_or(u32::MAX, |(d, _)| d)
+        walk_or_max(&self.walks[k], self.n, p)
     }
 
     /// Each start's walk to `p`.
@@ -90,6 +91,15 @@ impl Walked<'_> {
                     .unwrap_or(u32::MAX)
             })
             .collect()
+    }
+
+    /// Whether alike starts stand about as far from the Heart on `heart`,
+    /// and from their nearest enemy, as each other
+    /// ([`PLACE_SPREAD_PERCENT`]).
+    pub(super) fn well_placed(&self, heart: Pos) -> bool {
+        [self.all_to(heart), self.rushes()]
+            .iter()
+            .all(|walks| alike_percent_apart(walks) <= PLACE_SPREAD_PERCENT)
     }
 
     /// Where the Heart stands: in its clearing, where alike starts have
@@ -135,15 +145,7 @@ impl Walked<'_> {
             inside(p) && out.iter().all(|o| cheb(o.at, p) >= APART) && fits(p)
         };
         let rush = self.rushes();
-        let mut out: Vec<Object> = (self.starts.iter().zip(0u8..))
-            .map(|(&at, player)| Object {
-                kind: Kind::Start,
-                at,
-                owner: Some(player),
-                label: String::new(),
-                once: false,
-            })
-            .collect();
+        let mut out = start_objects(self.starts);
         // Each start's own things so far, but for the creeps.
         let mut own: Vec<Vec<Pos>> = vec![Vec::new(); self.starts.len()];
         // The last thing that wasn't a camp: its kind, its place on open
@@ -186,7 +188,12 @@ impl Walked<'_> {
                         let (dx, dy) = (field.0 - s.0, field.1 - s.1);
                         let long = dx.abs().max(dy.abs()).max(1);
                         let want = (field.0 + dx * 5 / long, field.1 + dy * 5 / long);
-                        nearest(want, 8, &|p| free(p, &out))?
+                        let quiet = |p: Pos| {
+                            (out.iter())
+                                .filter(|o| matches!(o.kind, Kind::Village | Kind::Shrine))
+                                .all(|o| cheb(o.at, p) >= CAMP_CLEAR)
+                        };
+                        nearest(want, 8, &|p| free(p, &out) && quiet(p))?
                     } else {
                         // (Closer together where the land is short of room.)
                         let gap = if base {
@@ -357,6 +364,9 @@ const PAIR_REACH: i32 = 14;
 /// Things out past the base stand further from the start than this, tiles
 /// (clear of `BASE_AREA` in whole tiles, as the map checker has it).
 const OUT_OF_BASE: i32 = BASE_AREA + 1;
+/// How far from a hamlet or a Shrine a share's creeps camp, tiles: whoever
+/// goes there doesn't wake them.
+const CAMP_CLEAR: i32 = 16;
 /// How far apart a base's own nodes stand, tiles.
 const BASE_GAP: i32 = 11;
 
@@ -401,7 +411,7 @@ impl Pull {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{describe_conquest, grow, starts_in_play};
+    use super::super::{describe_conquest, grow};
     use super::*;
     use crate::wilds::Wildness;
 
@@ -415,7 +425,6 @@ mod tests {
             let land = def.grown.expect("grown land, not the Classic map");
             let r = grow(tiles as u32, land);
             let n = tiles as usize;
-            assert_eq!(starts_in_play(n, true, r.starts.len()), players);
             assert_eq!(r.starts.len(), players);
             let last = n * n - 1;
             let alike = (0..=last / 2).filter(|&i| r.land[i] == r.land[last - i]);

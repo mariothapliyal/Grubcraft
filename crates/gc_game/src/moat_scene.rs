@@ -21,6 +21,8 @@ use crate::conquest::{self, tile_centre};
 use crate::conquest_golden::Kit;
 use crate::headless::{Headless, Real};
 
+// (The seed's river and the tiles below were picked on the land of map maker
+// 2. Before recording it again, pick a river with `river_ai`'s probes.)
 const SEED: u64 = 11;
 const GROWN: usize = gc_map::SHIPPED.len() + 1 + gc_map::wilds::Wildness::ALL.len();
 const GATE: (i32, i32) = (55, 113);

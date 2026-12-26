@@ -69,14 +69,14 @@ fn count(r: &Raster, standable: &[u8], starts: &[Pos]) -> Vec<u32> {
         .collect()
 }
 
-/// Even out the open room round the first `in_play` starts, toward the
-/// middle of them (see the module notes). On land that is its own turned
+/// Even out the open room round the starts, toward the middle of them
+/// (see the module notes). On land that is its own turned
 /// copy, each change is made to a tile and its turned copy alike, and
 /// only one start of each twin pair is worked on (its twin follows).
-pub(crate) fn even(r: &mut Raster, standable: &[u8], in_play: usize, seed: u32) {
+pub(crate) fn even(r: &mut Raster, standable: &[u8], seed: u32) {
     let n = r.height.n;
     let last = n * n - 1;
-    let starts: Vec<Pos> = r.starts[..in_play].to_vec();
+    let starts: Vec<Pos> = r.starts.clone();
     // A ragged edge: the order tiles are cleared or grown in wanders by
     // up to a quarter of the reach.
     let wobble: Grid = fbm(n, seed, scaled(n, 12).max(4) * ONE, 3);
@@ -202,7 +202,7 @@ const GROWS: [u8; 8] = [
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Fairness, Grown, Preset, grow, standable, starts_in_play};
+    use super::super::{Fairness, Grown, Preset, grow, standable};
     use super::*;
     use crate::wilds::Wildness;
 
@@ -214,8 +214,7 @@ mod tests {
     fn rooms(tiles: u32, what: Grown) -> Vec<u32> {
         let r = grow(tiles, what);
         let step = standable(&r);
-        let in_play = starts_in_play(tiles as usize, what.heart, r.starts.len());
-        count(&r, &step, &r.starts[..in_play])
+        count(&r, &step, &r.starts)
     }
 
     /// How unequal the starts' open room is: (most - least) / middle, in
