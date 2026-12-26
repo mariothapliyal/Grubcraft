@@ -911,6 +911,7 @@ dependencies = [
  "blake3",
  "chacha20poly1305",
  "gc_fixed",
+ "gc_platform",
  "gc_replay",
  "gc_sim",
  "gc_ui",

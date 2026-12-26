@@ -3,8 +3,8 @@
 /// While this is held the system doesn't count the game as idle, seen or
 /// not. A Mac slows a program whose window is covered or minimised, or whose
 /// screen is locked ("App Nap"), and in a match over the network everyone
-/// would feel that. The Mac still sleeps when it would have. Other systems
-/// don't slow the game, so there it does nothing.
+/// would feel that. The Mac still sleeps when it would have. On other systems
+/// it does nothing.
 #[derive(Debug)]
 pub struct Awake {
     #[cfg(target_os = "macos")]
@@ -32,6 +32,10 @@ mod imp {
     #[derive(Debug)]
     pub struct Activity(Retained<ProtocolObject<dyn NSObjectProtocol>>);
 
+    // SAFETY: the token is only kept and handed back, its count is atomic, and
+    // `NSProcessInfo` may be asked from any thread.
+    unsafe impl Send for Activity {}
+
     impl Activity {
         pub fn begin(why: &str) -> Activity {
             Activity(
@@ -58,9 +62,9 @@ mod tests {
 
     #[test]
     fn two_can_be_held_at_once() {
-        let first = Awake::hold("a match");
-        let second = Awake::hold("another match");
-        drop(first);
-        drop(second);
+        let _first = Awake::hold("a match");
+        for _ in 0..2 {
+            let _second = Awake::hold("another match");
+        }
     }
 }
