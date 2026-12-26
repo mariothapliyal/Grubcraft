@@ -4,7 +4,7 @@ How to cut a release and what to test before telling friends.
 
 ## Cutting a release
 
-1. Make sure `main` is green in CI (the Latest run on the commit you will tag). A release no longer waits for Mac tests, so this is where a Mac fault shows. To rehearse without publishing, run the Release workflow by hand from the Actions tab (Run workflow on `main`): it does everything except create the release.
+1. Make sure `main` is green in CI (the Latest run on the commit you will tag). Neither that run nor a release waits for the Mac tests, so look at the last `Mac tests` run too: that is where a Mac fault shows. A red one is fixed first; one still waiting for a Mac holds nothing up. To rehearse without publishing, run the Release workflow by hand from the Actions tab (Run workflow on `main`): it does everything except create the release.
 2. Set `version` under `[workspace.package]` in the root `Cargo.toml`, write what is new in plain words in `docs/releases/v0.2.0.md` (the tag's name), and commit both. The game shows this version and the commit (from `crates/gc_game/build.rs`).
 3. Tag the commit and push the tag, which must be `v` plus that version:
    `git tag v0.2.0` then `git push origin v0.2.0`. The workflow refuses a tag that does not match the version or has no notes.

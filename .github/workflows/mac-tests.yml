@@ -1,0 +1,54 @@
+name: Mac tests
+
+# The tests on a Mac, after merges to main and in a run of their own, so
+# neither the "latest" download (latest.yml) nor a release waits for them:
+# GitHub's Macs are few, and a run can wait an hour for one, or be cancelled
+# without ever getting it. A failure here is still fixed straight away. A run
+# cancelled for want of a Mac is run again.
+# For a change to Mac-only code, run it on the branch first (Actions, Mac
+# tests, Run workflow).
+on:
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+# After merges, one run at a time, and only the newest of those waiting. A run
+# by hand, or a release rehearsal, is in nobody's way.
+concurrency:
+  group: mac-tests-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# As in ci.yml.
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  test:
+    # The debug and release tests of ci.yml's `test` job: keep the two in
+    # step. Macs are quick, so one runs both.
+    name: Test (macOS arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust
+        with:
+          cache-key: macOS arm64
+      - uses: ./.github/actions/art
+      - run: cargo test --workspace
+      - name: Determinism in release mode
+        run: cargo test --release -p gc_sim --test determinism
+      - name: Golden replays in release mode
+        run: cargo run --release -p gc_replay -- verify replays
+      - name: Maps are valid and fair
+        run: cargo run --release -p gc_mapcheck -- check
+      # Shared Macs are too noisy to hold to tick times: they only warn.
+      - name: Simulation benchmark and budgets
+        run: bash scripts/bench-retry.sh --warn-on-time
+      - name: Big-map benchmark and budgets (six-player Conquest, 768 tiles)
+        run: bash scripts/bench-retry.sh --scenario conquest-6p --warn-on-time

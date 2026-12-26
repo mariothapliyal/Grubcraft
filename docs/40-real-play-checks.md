@@ -141,13 +141,15 @@ See the project instructions.
 What runs where (2026-11-01, updated 2026-12-26). Run
 `scripts/pre-pr-check.sh --quick` before opening a pull request and before
 each push to one (with `STRESS=name` for a new scenario); CI runs the rest of
-the per-PR checks below. The Mac test and app jobs are not per PR: they run on
-main after merges (the newest commit when several land together).
+the per-PR checks below. The Mac tests and the Mac app are not per PR: they run on
+main after merges (the newest commit when several land together), the tests in
+a run of their own that nothing waits for.
 
 | Runs | Checks |
 |---|---|
 | Every pull request (`ci.yml`) | formatting, clippy, rules numbers, `cargo test --workspace` (with the clearance check), golden replays, map check, the stress scenarios and the Conquest soak (seconds in release), one Warlord determinism test, Conquest AI-only games, benchmarks and instruction counts, pack manifests, the Linux smoke run (and the Windows app build with its Direct3D one when drawing changed; Windows' own debug tests when its code or the build changed), the oldest Rust |
-| Main after merges (`latest.yml`) | all of the above again, plus the Mac tests and the Mac app build and smoke run |
+| Main after merges (`latest.yml`) | all of the above again, plus the Mac app build and smoke run; then the "latest" build is published |
+| Main after merges, on its own (`mac-tests.yml`) | the Mac tests, which hold no build back |
 | A release tag (`release.yml`) | both zips built; the Linux and Windows checks only if the commit had not passed them; no Mac tests |
 | Once per batch of merges (`batch.yml`: every six hours when main has moved, or by hand from the Actions tab) | the balance runs: the 72-battle Warlord contest, the Field Battle and full-roster tables and Conquest balance (`balance-report`); the full map sweeps (`SWEEP=1 cargo test -p gc_mapcheck --test recipes`: every grown map at four seeds and every lobby map at every big size, where a PR checks a quarter); screenshots of a real battle against a General (`match-screenshots`) |
 
