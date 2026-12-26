@@ -3812,6 +3812,7 @@ impl Running {
         if outcome == gc_render::FrameOutcome::Skipped {
             self.resume_at = Some(Instant::now() + SKIPPED_FRAME_PAUSE);
         } else {
+            self.updater.drew();
             self.choose_resolution();
             self.tell_graphics_status();
         }

@@ -609,11 +609,7 @@ impl ApplicationHandler for App {
                 match r.stats.frames {
                     1 => r.memory_timeline.mark("frame 1"),
                     2 => r.memory_timeline.mark("frame 2"),
-                    10 => {
-                        r.memory_timeline.mark("frame 10");
-                        // This copy draws: the one it replaced can go.
-                        crate::updater::clean_up_after_update();
-                    }
+                    10 => r.memory_timeline.mark("frame 10"),
                     120 => r.memory_timeline.mark("frame 120"),
                     _ => {}
                 }
