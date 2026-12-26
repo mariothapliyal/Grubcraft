@@ -489,6 +489,7 @@ impl Stage {
             wall_scene: _,
             bridge_scene: _,
             art: _,
+            art_ahead: _,
             buildings: _,
             data: _,
             army_shapes: _,

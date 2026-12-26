@@ -24,8 +24,10 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | File | What it is for |
 |---|---|
 | `lib.rs` | `Renderer` (owner of everything), `Globals` uniform, `Cull`, `RenderOptions`, `RenderStats`, terrain chunks and their levels, render targets, the kept shadow map, the order of the passes |
-| `soldiers.rs` | `SoldiersGpu` and `ModelGpu`: model upload (`level_vertices`), the per-frame plan (`prepare`), jobs, the pose and skin dispatches, soldier pipelines, contact patches, vertex and bone budgets |
-| `soldiers_ultra.rs` | Ultra's 512 px detail classes, per-unit class maps, its own textured pipeline |
+| `soldiers.rs` | `SoldiersGpu` and `ModelGpu`: what each model draws (`level_vertices`), the per-frame plan (`prepare`), jobs, the pose and skin dispatches, soldier pipelines, contact patches, vertex and bone budgets |
+| `soldiers_ultra.rs` | Ultra's 512 px detail classes and its own textured pipeline |
+| `families.rs`, `plant_maps.rs` | The models a match shows and no others: each family read by threads when it is first wanted, its maps and its own vertex buffer, copied a few MB a frame; and the maps of the scenery, all at once (docs/52, "How it works") |
+| `shader.rs` | Makes every shader module, without wgpu's counters in the loops: a loop in the shaders must end by itself |
 | `scenery.rs` | Instanced trees, rocks and grass. `Part` picks which batches a pass draws |
 | `scenery_ultra.rs` | Ultra bark, leaf and stone kits, spliced into `scenery.wgsl` |
 | `ground_ultra.rs` | Ultra ground and cliff texture arrays, spliced over `ground_material` |
@@ -34,6 +36,7 @@ Buildings, walls, siege engines, birds and corpses are all "soldiers" to this cr
 | `settle.rs` | `Settle` and `Use {None, Keep, Kept}`: when something may be kept between frames |
 | `covered.rs` | What the interface's opaque parts hide: the mask of the world pass, the composite's rectangles |
 | `kept_ground.rs` | The ground's material per pixel, kept while the camera is still |
+| `calm.rs` | Where fog, marks and habitat are the same for tiles around, so that the shaders leave the noise out |
 | `contact.rs` | 512 x 512 field of what stands near the ground, for soft darkening (High, Ultra) |
 | `trample.rs` | Lasting marks on the ground: a wrap-around 128-tile map, stamps, slow fading, a CPU ledger |
 | `ecology.rs`, `water_data.rs` | One texel a tile, worked out on the CPU at `set_terrain` |
@@ -133,9 +136,8 @@ of them.
 - `level_vertices` lays each model's vertices out so that those of a level's mesh and of its shadow
   mesh (never finer than level 2), and no others, lie together: a level poses only its own. Levels
   share vertices (`share`); one is copied out only where it would not lie together, 2% of them.
-- The skinning pass binds the vertices in two parts, or in six on a GPU that binds under 1 GB at
-  once and has the storage buffers to spare (`vertex_bindings`): lavapipe binds 128 MB, and four
-  factions have about 600 MB.
+- Each family's vertices are a buffer of their own (`families.rs`), so the skinning pass binds one
+  family at a time and no GPU has to bind all four factions' 600 MB.
 
 ## What stands still
 
@@ -196,7 +198,7 @@ until the camera moves.
   `POSE_ROW`, `POSE_GROUP`, workgroup sizes, `INSTANCE_WORDS`.
 - Batches must not share instances (`prepare` asserts it): each instance has one origin.
 - At most `MAX_JOBS` (16,383) runs a frame, twenty-four a model for some 650 models; past it runs are left out, the last first.
-- The posing passes already bind 8 storage buffers, the portable limit. New per-soldier data has
+- The posing passes already bind 7 storage buffers of the 8 that are portable. New per-soldier data has
   to go in an existing buffer.
 - Shadow squares slide by whole texels and never turn, so shadow edges do not crawl. The sun only
   steps 12 times a game hour for the same reason.

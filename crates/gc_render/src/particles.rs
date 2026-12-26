@@ -600,10 +600,7 @@ fn pipeline(
     hdr: crate::Hdr,
     high: bool,
 ) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("particles.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(shader_source_for(high).into()),
-    });
+    let shader = crate::shader::module(device, "particles.wgsl", shader_source_for(high));
     let instance_layout = wgpu::VertexBufferLayout {
         array_stride: size_of::<ParticleInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
@@ -869,13 +866,13 @@ impl ParticlesGpu {
         self.battle.clear();
     }
 
-    /// Take the battle effects' picture sheets, for High and Ultra.
+    /// How to read the battle effects' picture sheets, for High and Ultra.
     pub fn set_sheets(
         &mut self,
         device: &wgpu::Device,
-        pack: gc_assets::effects::Effects<'static>,
+        read: battle_fx::ReadSheets,
     ) -> Result<(), String> {
-        self.battle.set_pack(device, &self.world_layout, pack)
+        self.battle.set_pack(device, &self.world_layout, read)
     }
 
     pub fn sheets_ready(&self) -> bool {

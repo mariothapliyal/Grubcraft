@@ -292,12 +292,7 @@ pub(crate) fn make(
     // Two texts of the one file (`variant.rs`): Standard's is what it always
     // was, and High and Ultra's has the filmic curve, the grade table and the
     // weather veils. Neither pays for the other's code.
-    let module = |label, high| {
-        device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(label),
-            source: wgpu::ShaderSource::Wgsl(source(high).into()),
-        })
-    };
+    let module = |label, high| crate::shader::module(device, label, source(high));
     let shader = module("post.wgsl", false);
     let shader_high = module("post.wgsl, High and Ultra", true);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {

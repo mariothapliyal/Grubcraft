@@ -16,6 +16,7 @@ mod baked;
 mod beyond;
 mod bridge_bend;
 mod budget;
+mod calm;
 mod contact;
 mod covered;
 mod debug_font;
@@ -23,6 +24,7 @@ mod detail;
 mod ecology;
 mod effects;
 mod faction_ground;
+mod families;
 mod grade_lut;
 mod grass;
 mod ground_cut;
@@ -35,6 +37,7 @@ mod motion;
 mod overlay;
 mod particle_atlas;
 mod particles;
+mod plant_maps;
 mod plants;
 mod post;
 mod quality;
@@ -45,6 +48,7 @@ mod scenery_ultra;
 mod screen;
 mod scroll;
 mod settle;
+mod shader;
 mod shadow_ultra;
 mod shadows;
 mod soldiers;
@@ -109,12 +113,13 @@ pub use beyond::{Image, images};
 pub use bridge_bend::Bend;
 pub use contact::{Occluder, TILES as CONTACT_TILES};
 pub use effects::{DUST, Effects, Flash, GHOST, Glow, Heat, HitStyle, ICHOR};
-pub use faction_ground::set_faction_ground;
+pub use families::{Families, drawable};
 pub use ground_cut::GroundCut;
 pub use lights::{BASE_LIGHTS, MAX_LIGHTS, PointLight};
 use look::rgba;
 pub use look::{KNOBS, Knob, LandAir, Look, LookPreset, Weather};
 pub use overlay::{MAX_OVERLAY_CHARS, UiQuad};
+pub use particles::battle_fx::ReadSheets;
 pub use particles::spells::{Band, Mark, Ribbon, Rim, Sigil};
 pub use particles::{MAX_PARTICLES, Particle, Shape, flags as particle_flags};
 pub use post::{Cinema, Distortion, MAX_DISTORTIONS};
@@ -724,9 +729,11 @@ struct TerrainGpu {
     /// The map's own water line, which `water_level` is raised from by a
     /// flood (the difference is the silt's cue, `Globals.ext.x`).
     map_water_level: f32,
-    /// One texel per tile: how much of the ground is in view (see
-    /// [`Renderer::set_fog`]).
+    /// Two bytes per tile: how much of the ground is in view (see
+    /// [`Renderer::set_fog`]), and what is calm there ([`calm`]).
     fog_map: wgpu::Texture,
+    /// What the fog map holds.
+    calm: calm::Calm,
     /// Whether the fog map holds anything but all-clear.
     fogged: bool,
     /// One RGBA texel per tile: where a faction's land has spread over the
@@ -754,6 +761,12 @@ struct TerrainGpu {
 }
 
 impl TerrainGpu {
+    /// The fog map as `calm` has it.
+    fn write_fog(&self, queue: &wgpu::Queue) {
+        let texels = bytemuck::cast_slice(&self.calm.texels);
+        Renderer::write_tile_map(queue, &self.fog_map, self.tiles, 2, texels);
+    }
+
     /// The ground's height at `xz` tiles, from the nearest height sample.
     fn ground_height(&self, xz: glam::Vec2) -> f32 {
         let h = self.heights.get(self.sample(xz)).copied().unwrap_or(0);
@@ -957,6 +970,7 @@ pub struct Renderer {
     /// The picture's shake and letterbox bars (see [`Cinema`]).
     cinema: Cinema,
     last_frame_time: Option<f32>,
+    waited: std::time::Duration,
     /// Menu and lobby screens, drawn under the dev overlay.
     ui: ui_text::UiPass,
     /// Skip every frame as a hidden window does (see
@@ -1192,7 +1206,7 @@ fn check_adapter(adapter: &wgpu::Adapter) -> Result<(), InitError> {
     }
     if adapter.limits().max_storage_buffers_per_shader_stage < soldiers::POSE_STORAGE_BUFFERS {
         return Err(InitError::Unsupported(
-            "bind the eight storage buffers soldier posing needs",
+            "bind the seven storage buffers soldier posing needs",
         ));
     }
     Ok(())
@@ -1276,14 +1290,12 @@ impl Renderer {
                     // each: ask for all the GPU has (2,048 on every desktop
                     // GPU we target).
                     max_texture_array_layers: adapter.limits().max_texture_array_layers,
-                    // The skinning pass reads every model vertex, buildings
-                    // included: as much at once as the GPU binds (it splits
-                    // them where that is under the vertices' size).
+                    // All the models' skeletons and moves are read at once.
                     max_storage_buffer_binding_size: adapter
                         .limits()
                         .max_storage_buffer_binding_size,
                     max_buffer_size: adapter.limits().max_buffer_size,
-                    // Eight for posing and skinning soldiers (see
+                    // Seven for posing and skinning soldiers (see
                     // `POSE_STORAGE_BUFFERS`); every desktop GPU has them.
                     max_storage_buffers_per_shader_stage: adapter
                         .limits()
@@ -1668,10 +1680,8 @@ impl Renderer {
             immediate_size: 0,
         });
         let first_high = options.first_tier != Tier::Standard;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("world.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(rock::world_source_for(first_high).into()),
-        });
+        let shader =
+            crate::shader::module(&device, "world.wgsl", rock::world_source_for(first_high));
 
         // (Frames gathered over time smooth the edges instead of the
         // multisampling below, where they are. The gathering reads the marks
@@ -1953,6 +1963,7 @@ impl Renderer {
             fx_speed: 1.0,
             cinema: Cinema::default(),
             last_frame_time: None,
+            waited: std::time::Duration::ZERO,
             ui,
             hidden: false,
             image_frame: None,
@@ -2045,7 +2056,7 @@ impl Renderer {
         self.refresh_sun_maps();
         self.particles
             .prepare(&self.device, &self.queue, quality.tier);
-        self.refresh_ultra();
+        self.refresh_ultra(None);
         self.refresh_near();
         self.refresh_trample();
         self.refresh_other();
@@ -2171,8 +2182,7 @@ impl Renderer {
     }
 
     /// The Ultra surface detail (`assets/detail-ultra.pak`: the fifteen
-    /// classes at 512 px and the soldier materials' class maps), embedded by
-    /// the game. Nothing is uploaded until the tier is Ultra; it is layered
+    /// classes at 512 px), embedded by the game. Nothing is uploaded until the tier is Ultra; it is layered
     /// over buildings and units in place of the Standard 256 px pack.
     pub fn set_detail(&mut self, pack: Option<gc_assets::detail::Detail<'static>>) {
         self.detail_pack = pack;
@@ -2214,7 +2224,8 @@ impl Renderer {
             match soldiers_ultra::UltraSoldiers::new(
                 &mut up,
                 &pack,
-                &self.bind_group_layout,
+                &self.soldiers.textured_layout,
+                &self.soldiers.models_layout,
                 self.hdr_target,
             ) {
                 Ok(u) => {
@@ -2235,12 +2246,16 @@ impl Renderer {
     /// The Ultra ground textures (`assets/terrain-ultra.pak`) and the Ultra rock
     /// and bark kits (`assets/scenery-ultra.pak`), embedded by the game, as one
     /// pair that is used together. Nothing is uploaded until the tier is Ultra.
+    /// `factions`, the ground of each faction's land, goes behind them in the
+    /// realistic look. That look uploads all three here and keeps them, so
+    /// `factions` is not held after this returns.
     pub fn set_ground_pack(
         &mut self,
         pack: Option<(
             gc_assets::ground::Ground<'static>,
             gc_assets::ground::Ground<'static>,
         )>,
+        factions: Option<&gc_assets::ground::Ground<'_>>,
     ) {
         self.ground_pack = pack;
         self.ultra_failed = false;
@@ -2250,7 +2265,7 @@ impl Renderer {
             self.rebind_world();
         }
         if self.wants_ultra_ground() {
-            self.refresh_ultra();
+            self.refresh_ultra(factions);
         }
         self.refresh_near();
     }
@@ -2337,8 +2352,8 @@ impl Renderer {
 
     /// Make or drop the Ultra ground to match the tier, with that tier's
     /// pipelines, and bind the arrays that are in use to the map's world bind
-    /// groups.
-    fn refresh_ultra(&mut self) {
+    /// groups. `factions` is for the arrays' making.
+    fn refresh_ultra(&mut self, factions: Option<&gc_assets::ground::Ground<'_>>) {
         let want = self.wants_ultra_ground() && self.ground_pack.is_some();
         if !want {
             if let Some(u) = self.ultra.take() {
@@ -2369,8 +2384,7 @@ impl Renderer {
         let mut up = upload::Uploader::new(&self.device, &self.queue);
         match ground_ultra::UltraGround::new(
             &mut up,
-            &pack,
-            &extra,
+            (&pack, &extra, factions),
             &layouts,
             self.hdr_target,
             tier,
@@ -2613,6 +2627,30 @@ impl Renderer {
         self.shadow_range = tiles.unwrap_or(shadows::SHADOW_RANGE);
     }
 
+    /// What the graphics driver holds for the renderer, by label, biggest
+    /// first (where wgpu keeps count: not through Metal).
+    pub fn print_allocations(&self) {
+        let Some(report) = self.device.generate_allocator_report() else {
+            return;
+        };
+        let mut by_name = std::collections::BTreeMap::<&str, (u64, u32)>::new();
+        for a in &report.allocations {
+            let sum = by_name.entry(&a.name).or_default();
+            *sum = (sum.0 + a.size, sum.1 + 1);
+        }
+        let mut all: Vec<_> = by_name.into_iter().collect();
+        all.sort_unstable_by_key(|&(name, (bytes, _))| (std::cmp::Reverse(bytes), name));
+        let mb = |bytes: u64| bytes as f64 / f64::from(1 << 20);
+        eprintln!(
+            "graphics memory by label (MB): {:.1} in use, {:.1} reserved",
+            mb(report.total_allocated_bytes),
+            mb(report.total_reserved_bytes)
+        );
+        for (name, (bytes, n)) in all.into_iter().take(40) {
+            eprintln!("  {:>8.1}  {n:>4}  {name}", mb(bytes));
+        }
+    }
+
     /// GPU memory allocated by the renderer itself, in bytes: the sizes of the
     /// buffers and textures it creates, added up by hand (there is no
     /// allocation wrapper), so a figure to read, not to enforce.
@@ -2641,11 +2679,14 @@ impl Renderer {
                 .map_or(0, soldiers::ModelGpu::gpu_bytes)
     }
 
-    /// Upload the soldier models and their bone animation texture.
-    /// `detail` is the shared surface detail layered over their textures.
+    /// Upload what the soldier models share, their bone animation texture and
+    /// skeletons, and take their meshes and maps from `source` as they are
+    /// wanted ([`Renderer::want_models`]). `detail` is the shared surface
+    /// detail layered over their textures.
     pub fn set_models(
         &mut self,
         models: &gc_assets::model::Models<'_>,
+        source: std::sync::Arc<dyn Families>,
         detail: Option<&gc_assets::detail::Detail<'_>>,
     ) -> Result<(), String> {
         let limit = self.device.limits().max_texture_dimension_2d;
@@ -2660,6 +2701,7 @@ impl Renderer {
             &self.queue,
             &self.soldiers,
             models,
+            source,
             detail,
             self.options.halve_maps,
         )?);
@@ -2674,18 +2716,31 @@ impl Renderer {
         Ok(())
     }
 
-    /// Upload the maps of `pack`, one of those the models given to
-    /// [`Renderer::set_models`] were joined from without their maps
-    /// ([`gc_assets::model::ModelTables::without_maps`]). `first_material` is
-    /// the number its first material has among theirs. Call it once for each
-    /// such pack before the first frame, so that only one need be in memory.
-    pub fn set_maps(
-        &mut self,
-        first_material: usize,
-        pack: &gc_assets::model::Models<'_>,
-    ) -> Result<(), String> {
-        let models = self.soldiers.models.as_ref().ok_or("no models yet")?;
-        models.set_maps(&self.device, &self.queue, first_material, pack)
+    /// Read the art of `models` (their numbers) ahead of when they are drawn:
+    /// a frame that draws a model whose art is not here waits for it.
+    pub fn want_models(&mut self, models: impl Iterator<Item = usize>) {
+        if let Some(m) = &mut self.soldiers.models {
+            m.want(models);
+        }
+    }
+
+    /// Let go of the art of every model but `models`, and those that come
+    /// with them.
+    pub fn hold_models(&mut self, models: impl Iterator<Item = usize>) {
+        if let Some(m) = &mut self.soldiers.models {
+            m.hold_only(models);
+        }
+    }
+
+    /// Whether the art of a model that was wanted could not be read, so that
+    /// nothing draws it till the next [`Renderer::hold_models`].
+    pub fn models_lost(&self) -> bool {
+        self.soldiers.models.as_ref().is_some_and(|m| m.lost() > 0)
+    }
+
+    /// Bytes of models' art the last frame copied to the GPU.
+    pub fn model_bytes_copied(&self) -> u64 {
+        self.soldiers.models.as_ref().map_or(0, |m| m.copied)
     }
 
     /// Upload the scenery models (trees, bushes, grass, rocks) once.
@@ -2988,13 +3043,14 @@ impl Renderer {
         let cliff_view = mask("cliff mask", &t.cliff);
         let occlusion_view = mask("ground occlusion", &t.occlusion);
         // All clear until `set_fog` says otherwise.
-        let fog_map = self.tile_map("fog of war", wgpu::TextureFormat::R8Unorm, tiles);
+        let fog_map = self.tile_map("fog of war", wgpu::TextureFormat::Rg8Unorm, tiles);
+        let calm = calm::Calm::new(tiles, &t.look.texels);
         Self::write_tile_map(
             &self.queue,
             &fog_map,
             tiles,
-            1,
-            &vec![255; (tiles * tiles) as usize],
+            2,
+            bytemuck::cast_slice(&calm.texels),
         );
         let fog_view = fog_map.create_view(&wgpu::TextureViewDescriptor::default());
         // Bare ground (all zero, as a new texture is) until `set_land`.
@@ -3120,6 +3176,7 @@ impl Renderer {
             water_level: t.water_level,
             map_water_level: t.water_level,
             fog_map,
+            calm,
             fogged: false,
             land_map,
             landed: false,
@@ -3433,14 +3490,12 @@ impl Renderer {
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
         match values {
-            Some(v) if v.len() == n => {
-                Self::write_tile_map(&self.queue, &terrain.fog_map, tiles, 1, v);
-            }
-            None if terrain.fogged => {
-                Self::write_tile_map(&self.queue, &terrain.fog_map, tiles, 1, &vec![255; n]);
-            }
+            Some(v) if v.len() == n => {}
+            None if terrain.fogged => {}
             _ => return,
         }
+        terrain.calm.set_fog(values);
+        terrain.write_fog(&self.queue);
         terrain.fogged = values.is_some();
     }
 
@@ -3499,6 +3554,9 @@ impl Renderer {
             }
             _ => return,
         }
+        let marks: &[[u8; 4]] = values.map_or(&[], bytemuck::cast_slice);
+        terrain.calm.set(calm::MARKS, marks);
+        terrain.write_fog(&self.queue);
         terrain.scarred = values.is_some();
         if let Some(k) = &mut self.kept_ground {
             k.marks
@@ -3598,6 +3656,12 @@ impl Renderer {
         self.timing = on;
     }
 
+    /// How long the last [`Renderer::render`] waited for the screen or the
+    /// GPU, rather than work.
+    pub fn waited(&self) -> std::time::Duration {
+        self.waited
+    }
+
     /// Frames timed since timing was turned on or `reset_gpu_times`; 0
     /// where the GPU cannot time passes.
     pub fn gpu_frames(&self) -> u32 {
@@ -3643,6 +3707,8 @@ impl Renderer {
             return self.skip();
         };
         let mut reconfigure = false;
+        let asked = std::time::Instant::now();
+        self.waited = std::time::Duration::ZERO;
         let surface_texture = match &mut self.surface {
             screen::Screen::Image(t) => screen::Drawn::Image(t.clone()),
             screen::Screen::Window(surface) => match surface.get_current_texture() {
@@ -3662,6 +3728,7 @@ impl Renderer {
                 | wgpu::CurrentSurfaceTexture::Validation => return self.skip(),
             },
         };
+        self.waited = asked.elapsed();
 
         let look = self.look;
         let sun = look.sun_dir();
@@ -4582,9 +4649,11 @@ impl Renderer {
                 submission_index: Some(before),
                 timeout: Some(std::time::Duration::from_secs(60)),
             };
+            let asked = std::time::Instant::now();
             if let Err(e) = self.device.poll(wait) {
                 gc_platform::logln!("waiting for the GPU: {e}");
             }
+            self.waited += asked.elapsed();
         }
         if let Some(picture) = photo {
             self.photo_wanted = false;
@@ -4592,7 +4661,9 @@ impl Renderer {
         }
         screen::shoot(&self.device, &self.queue, surface_texture.texture());
         if let screen::Drawn::Window(t) = surface_texture {
+            let asked = std::time::Instant::now();
             self.queue.present(t);
+            self.waited += asked.elapsed();
         }
         if let Some(mut t) = timer {
             t.after_submit(&self.device);
@@ -4981,10 +5052,8 @@ fn make_overlay(
         bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("overlay.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shaders/overlay.wgsl").into()),
-    });
+    let shader =
+        crate::shader::module(device, "overlay.wgsl", include_str!("shaders/overlay.wgsl"));
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("overlay"),
         layout: Some(&pipeline_layout),
@@ -5905,7 +5974,6 @@ mod tests {
         sources.push(weather::sky_source());
         for high in [false, true] {
             let world = rock::world_source_for(high);
-            sources.push(soldiers::split_wide(&world, &[9, 14, 24, 25, 26, 27]));
             sources.push(world);
             sources.push(post(high));
             sources.push(scenery::shader_source_for(high));
