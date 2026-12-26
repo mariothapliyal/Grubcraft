@@ -110,12 +110,17 @@ queued), `Failed`.
 
 Entry points: `set_built_all`, `set_flooded_all`, `set_exposed_all`, `set_bridged_all`,
 `set_frozen`, `set_going`, `set_door`. All go through `on_every_grid`, which repeats the change on
-each side's grid, keeps each sector linked meanwhile (`Search::linked`) so equal sectors are linked
-once, and then shares equal cell runs again.
+each side's grid and then shares equal cell runs again. What the grids can tell each other meanwhile
+is in `Search::shared`: each sector linked (`linked`, by its ground), so equal sectors are linked once,
+and what the change did to the first grid (`First`). A grid whose cells round the change
+were the first's takes them from there (`follows`, `follow`) and only makes its own portals and links.
 
-`Grid::changed` does the work, in order: clearance in a window 33 cells round the change, areas
-(`renumber_near`, else `renumber_far` which races floods, else the whole map), portals on the edges
-near by, then `relink` (searches the dirty sectors, copies all other links). Last,
+`Grid::change_all` does the work: it puts boxes near each other in groups, and for each group writes
+the cells and calls `ground_changed` (clearance in a window 33 cells round the change, by rows; areas,
+`renumber_near`, else `renumber_far` which races floods, else the whole map). Then, once for all the
+groups, `link_changed`: portals on the edges near by, a search of the sectors that can feel the
+change, and their links, written in place where every node kept its number, else into lists made
+again with all other links copied (`relink`). Last,
 `Nav::reroute_near` sends regiments whose way passes near to search again.
 
 The rule all of it must keep: **a changed grid equals the grid built afresh**, but for area numbers.

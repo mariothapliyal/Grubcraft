@@ -14,7 +14,7 @@
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::ops::{Index, IndexMut};
+use core::ops::{Index, IndexMut, Range};
 
 /// Cells to a run, as a power of two: 4,096 cells (two to five rows of
 /// the maps played).
@@ -86,6 +86,65 @@ impl<T: Copy + PartialEq> Cells<T> {
         }
     }
 
+    /// The cells from `i` on, into `out`: a stretch at a time, for the busy
+    /// loops over a box of cells.
+    pub(super) fn read(&self, i: usize, out: &mut [T]) {
+        let mut done = 0;
+        for (k, r) in parts(i, out.len()) {
+            let n = r.len();
+            out[done..done + n].copy_from_slice(&self.runs[k][r]);
+            done += n;
+        }
+    }
+
+    /// Set the cells from `i` on to `cells`, leaving alone (and shared, if
+    /// they are) the runs where they are already that.
+    pub(super) fn write(&mut self, i: usize, cells: &[T]) {
+        let mut done = 0;
+        for (k, r) in parts(i, cells.len()) {
+            let here = &cells[done..done + r.len()];
+            done += r.len();
+            if self.runs[k][r.clone()] != *here {
+                self.written[k / 64] |= 1 << (k % 64);
+                Arc::make_mut(&mut self.runs[k])[r].copy_from_slice(here);
+            }
+        }
+    }
+
+    /// Whether the `n` cells from `i` on are the same as `other`'s (a layer
+    /// not made yet counts as one of plain cells).
+    pub(super) fn same(&self, other: &Cells<T>, i: usize, n: usize) -> bool
+    where
+        T: Default,
+    {
+        let plain = |cells: &[T]| cells.iter().all(|&c| c == T::default());
+        parts(i, n).all(|(k, r)| match (self.runs.get(k), other.runs.get(k)) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a[r.clone()] == b[r],
+            (Some(a), None) | (None, Some(a)) => plain(&a[r]),
+            (None, None) => true,
+        })
+    }
+
+    /// Share with `now` every run a change made of `was`'s, where these
+    /// cells shared `was`'s.
+    pub(super) fn follow(&mut self, was: &Cells<T>, now: &Cells<T>) {
+        for (k, run) in self.runs.iter_mut().enumerate() {
+            if Arc::ptr_eq(run, &was.runs[k]) && !Arc::ptr_eq(run, &now.runs[k]) {
+                *run = now.runs[k].clone();
+                self.written[k / 64] |= 1 << (k % 64);
+            }
+        }
+    }
+
+    /// Set the `n` cells from `i` on to `other`'s.
+    pub(super) fn take(&mut self, other: &Cells<T>, i: usize, n: usize) {
+        for (k, r) in parts(i, n) {
+            if !Arc::ptr_eq(&self.runs[k], &other.runs[k]) {
+                self.write(k * RUN + r.start, &other.runs[k][r]);
+            }
+        }
+    }
+
     /// Every cell, in order.
     pub(super) fn iter(&self) -> impl Iterator<Item = &T> + '_ {
         self.runs.iter().flat_map(|r| r.iter()).take(self.len)
@@ -140,6 +199,14 @@ impl<T: Copy + PartialEq> Cells<T> {
             .filter(|(a, b)| !Arc::ptr_eq(a, b))
             .count()
     }
+}
+
+/// The `n` cells from `i` on, as the runs they are in and their places there.
+fn parts(i: usize, n: usize) -> impl Iterator<Item = (usize, Range<usize>)> {
+    (i >> SHIFT..(i + n).div_ceil(RUN)).map(move |k| {
+        let first = k * RUN;
+        (k, i.max(first) - first..(i + n).min(first + RUN) - first)
+    })
 }
 
 /// The runs marked in either of `a` and `b` (one bit a run).

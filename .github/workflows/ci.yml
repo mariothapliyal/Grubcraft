@@ -39,6 +39,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Line numbers in backtraces, without the rest of the debug information:
+  # less to compile and link in the debug test jobs.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   lint:
@@ -109,8 +112,11 @@ jobs:
     # The determinism tests must produce identical hashes on every platform:
     # this is what lets Mac and Windows players share a lockstep match.
     # Linux and Windows run the debug tests and the release checks side by
-    # side, which saves the slowest systems 6 to 13 minutes. Mac machines are
-    # few and quick, so one runs both (test-mac below, not on pull requests).
+    # side, which saves the slowest systems 6 to 13 minutes. On Linux the
+    # whole battles (Conquest AI games and stress scenarios, about 13 minutes)
+    # have a job of their own beside the other release checks. Mac machines
+    # are few and quick, so one runs the debug and release tests (test-mac
+    # below, not on pull requests).
     name: Test (${{ matrix.name }})
     if: ${{ !inputs.skip-tests }}
     strategy:
@@ -121,6 +127,7 @@ jobs:
           - { name: Windows x64 release, os: windows-latest, release: true }
           - { name: Linux x64, os: ubuntu-latest, debug: true }
           - { name: Linux x64 release, os: ubuntu-latest, release: true }
+          - { name: Linux x64 battles, os: ubuntu-latest, battles: true }
     runs-on: ${{ matrix.os }}
     steps: &test-steps
       - uses: actions/checkout@v4
@@ -152,12 +159,12 @@ jobs:
       # One Warlord battle played twice must match. The 72-battle Warlord
       # against General contest is a balance run and runs in batch.yml.
       - name: Warlord determinism in release mode
-        if: matrix.release && runner.os == 'Linux'
+        if: matrix.battles
         run: cargo test --release -p gc_ai --test versus a_warlord_battle_plays_out_the_same_every_time
       # Whole AI-only Conquest games, which take minutes in a debug build:
       # the "AI uses it" checks (docs/40-real-play-checks.md).
       - name: Conquest AI games in release mode
-        if: matrix.release && runner.os == 'Linux'
+        if: matrix.battles
         run: cargo test --release -p gc_game ai_only -- --ignored
       # The real-play stress scenarios (docs/40-real-play-checks.md): a
       # gate, a bridge under fire, a retreat through woods and a computer
@@ -166,10 +173,10 @@ jobs:
       # real-match screenshots, which take an hour or more, run once per
       # batch of merges in batch.yml.
       - name: Stress scenarios in release mode
-        if: matrix.release && runner.os == 'Linux'
+        if: matrix.battles
         run: cargo test --release -p gc_game stress_suite -- --ignored --nocapture
       - uses: actions/upload-artifact@v4
-        if: matrix.release && runner.os == 'Linux' && !cancelled()
+        if: matrix.battles && !cancelled()
         with:
           name: stress-report
           path: target/stress/report.txt
@@ -194,7 +201,7 @@ jobs:
       # 6 GB budget and the simulation's big-map heap budget (seconds in
       # release).
       - name: Conquest soak
-        if: matrix.release && runner.os == 'Linux'
+        if: matrix.battles
         run: cargo test --release -p gc_game conquest_soak -- --ignored --nocapture
       # Counts instructions under valgrind, which a busy runner cannot skew,
       # and compares them with tools/gc_bench/baseline.json.
@@ -317,6 +324,24 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      # The smoke and update runs below take about 13 minutes. A pull request
+      # runs them only when it touches what they check: drawing, the art, the
+      # window, updating or the build itself. They always run on main, before
+      # "latest" is published, and the Linux smoke run is on every PR. When
+      # the list of files cannot be read, they run.
+      - name: Does this pull request touch drawing?
+        id: drawing
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          paths='^(crates/gc_(render|platform|art|assets|type)/|crates/gc_game/(build\.rs|src/(main|startup|art|art_ahead|models|options|resolution|updater)\.rs)|assets/|rust-toolchain|scripts/(bundle-windows|smoke-run|art-files)|\.github/)|(^|/)Cargo\.|\.wgsl$'
+          if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, .previous_filename // empty') && [ -n "$files" ] && ! grep -qE "$paths" <<<"$files"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Nothing drawn differently: the smoke runs wait for main."
+          fi
       - uses: ./.github/actions/rust
       - uses: ./.github/actions/art
       - run: ./scripts/bundle-windows.ps1
@@ -339,7 +364,7 @@ jobs:
       # takes 148 s with the art of the new look, 115 of them waiting for
       # WARP to copy the models. (An M4 Mac starts a match in 6 s.)
       - name: Smoke run of the zip (Direct3D 12, WARP)
-        if: ${{ !inputs.skip-tests }}
+        if: ${{ !inputs.skip-tests && steps.drawing.outputs.skip != 'true' }}
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Direct3D 12 (DXC)
@@ -351,7 +376,7 @@ jobs:
       # renames itself and its DLLs aside and moves the zip's files in. The
       # Vulkan run below then starts the swapped-in folder.
       - name: Update the folder from the zip
-        if: ${{ !inputs.skip-tests }}
+        if: ${{ !inputs.skip-tests && steps.drawing.outputs.skip != 'true' }}
         shell: pwsh
         run: |
           $zip = (Resolve-Path target/Grubcraft-Windows.zip).Path
@@ -375,7 +400,7 @@ jobs:
       # the game takes Vulkan first on Windows. Mesa's lavapipe stands in for
       # the GPU. (On Linux its first frame came after 33 s here.)
       - name: Vulkan runtime and lavapipe
-        if: ${{ !inputs.skip-tests }}
+        if: ${{ !inputs.skip-tests && steps.drawing.outputs.skip != 'true' }}
         uses: jakoch/install-vulkan-sdk-action@v1
         with:
           install_runtime_only: true
@@ -383,7 +408,7 @@ jobs:
           cache: true
           github_token: ${{ github.token }}
       - name: Smoke run of the zip (Vulkan, lavapipe, main menu)
-        if: ${{ !inputs.skip-tests }}
+        if: ${{ !inputs.skip-tests && steps.drawing.outputs.skip != 'true' }}
         shell: pwsh
         env:
           SMOKE_LOG_SAYS: using Vulkan

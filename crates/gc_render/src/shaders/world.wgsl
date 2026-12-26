@@ -162,7 +162,7 @@ fn finer() -> f32 {
 // The grass colour by the land it grows in (sRGB, alpha 1 where the map has
 // lands), a texel per few tiles over the whole map; one clear texel if not.
 @group(0) @binding(6) var ground_tint: texture_2d<f32>;
-// Rock035, mipmapped (rock_textures in lib.rs): rgb albedo (sRGB, decoded on
+// Rock035, mipmapped (rock.rs): rgb albedo (sRGB, decoded on
 // read) with the roughness in alpha, and the OpenGL tangent-space normal.
 @group(0) @binding(7) var rock_color: texture_2d<f32>;
 @group(0) @binding(8) var rock_normal: texture_2d<f32>;
@@ -201,7 +201,7 @@ fn finer() -> f32 {
 // stood in a compute pass).
 @group(0) @binding(19) var river_map: texture_2d<f32>;
 // The ground's slope at each height sample: the height a sample before less
-// the one after, across and down, in tiles (`ground_slopes` in lib.rs).
+// the one after, across and down, in tiles (`ground_slopes` in map_data.rs).
 // Filtered, it gives the smooth ground's normal from one sample.
 @group(0) @binding(20) var ground_slope: texture_2d<f32>;
 // What the water's looks need from the map, a texel a tile (water_data.rs):

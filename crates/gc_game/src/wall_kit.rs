@@ -90,7 +90,7 @@ pub struct Tile<'a> {
 }
 
 /// How much of a run's length a piece may come short by before it takes
-/// another run (as `buildings::SPOT_SLACK`).
+/// another run (as `buildings::looks::SPOT_SLACK`).
 pub(crate) const SLACK: f32 = 0.15;
 
 /// How much a tile's runs may come short by before a half run fills it out.

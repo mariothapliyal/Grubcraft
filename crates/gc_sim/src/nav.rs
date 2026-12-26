@@ -173,7 +173,9 @@ const SMOOTH_REACH: i32 = 48;
 const FILL_PORTALS: usize = 16;
 /// Most cells a search inside one sector may have waiting (eight for each
 /// cell of the sector, and a few): what comes beyond that is left out.
-const SECTOR_HEAP: usize = (SECTOR * SECTOR) as usize * 8 + 8;
+const SECTOR_HEAP: usize = SECTOR_CELLS * 8 + 8;
+/// Cells in a sector.
+const SECTOR_CELLS: usize = (SECTOR * SECTOR) as usize;
 /// Upper bound on cells in one route before smoothing.
 const CHAIN_CAPACITY: usize = 32_768;
 const NONE: u32 = u32::MAX;
@@ -272,6 +274,14 @@ struct Grid {
     /// The most the portal search's heap may hold over this graph (see
     /// [`Grid::node_room`]), so every world searching it searches alike.
     node_room: usize,
+}
+
+/// What crossing a cell costs that costs `cost` itself and lies `clear`
+/// from blocked ground (see [`Grid::weight`]).
+fn weigh(cost: u8, clear: u8, berth: u8) -> u32 {
+    let berth = berth.min(MAX_BERTH);
+    let short = berth.saturating_sub(clear);
+    u32::from(cost) + u32::from(WALL_PENALTY[usize::from(berth)][usize::from(short)])
 }
 
 impl Grid {
@@ -386,10 +396,7 @@ impl Grid {
     /// ground's cost, plus up to [`WALL_COST`] the closer it is to
     /// blocked ground than the berth.
     fn weight(&self, c: u32, berth: u8) -> u32 {
-        let berth = berth.min(MAX_BERTH);
-        let short = berth.saturating_sub(self.clear[c as usize]);
-        u32::from(self.cost[c as usize])
-            + u32::from(WALL_PENALTY[usize::from(berth)][usize::from(short)])
+        weigh(self.cost[c as usize], self.clear[c as usize], berth)
     }
 
     fn sector_of(&self, c: u32) -> u32 {
@@ -726,21 +733,39 @@ struct Search {
     /// Cells of the route being built, before smoothing.
     chain: Room<u32>,
     work: u32,
-    /// Sectors linked during a change made on several grids, kept while
-    /// it lasts (see [`Search::linked`]); `None` at any other time.
-    linked: Option<Vec<Linked>>,
+    /// What a change made on several grids has found so far, kept while it
+    /// lasts; `None` at any other time.
+    shared: Option<Shared>,
     /// Room for [`Grid::sector_costs`].
     within: SectorSearch,
 }
 
+/// What a change made on several grids found on those it was made on
+/// already, to spare the rest finding it again.
+#[derive(Clone, Default)]
+struct Shared {
+    /// The sectors linked (see [`Search::linked`]).
+    linked: Vec<Linked>,
+    /// The first grid's change (see [`Grid::follow`]).
+    first: Option<reblock::First>,
+}
+
 /// A sector's links within it as [`Grid::sector_costs`] found them, and
-/// all they were found from: the sector's weights and its nodes' cells.
+/// all they were found from: the sector's ground and its nodes' cells.
 #[derive(Clone)]
 struct Linked {
     sec: u32,
-    weights: Vec<u32>,
+    ground: SectorGround,
     cells: Vec<u32>,
     costs: Vec<u32>,
+}
+
+/// All that links in a sector read of its cells, row by row: what each
+/// costs, and its clearance up to [`GRAPH_BERTH`] (0 past the map's edge).
+#[derive(Clone, PartialEq)]
+struct SectorGround {
+    cost: [u8; SECTOR_CELLS],
+    clear: [u8; SECTOR_CELLS],
 }
 
 impl Search {
@@ -773,7 +798,7 @@ impl Search {
     }
 
     /// Make room for searches over `grid`'s portal graph (a new one, or
-    /// one that changed, see `Grid::changed`), keeping what is already
+    /// one that changed, see `Grid::link_changed`), keeping what is already
     /// reserved: one search serves every side's grid (see [`Nav`]).
     fn fit(&mut self, grid: &Grid) {
         let (nodes, _, most) = Search::room(grid);
@@ -792,7 +817,7 @@ impl Search {
     /// Room for searches inside a sector; [`Search::fit`] makes room for a
     /// grid's portal graph.
     fn new() -> Search {
-        let cells = (SECTOR * SECTOR) as usize;
+        let cells = SECTOR_CELLS;
         Search {
             g: vec![0; cells],
             parent: vec![NONE; cells],
@@ -809,31 +834,30 @@ impl Search {
             coarse: Vec::with_capacity(2),
             chain: Room::of(CHAIN_CAPACITY),
             work: 0,
-            linked: None,
+            shared: None,
             within: SectorSearch::new(),
         }
     }
 
     /// The links of sector `sec`, with nodes at `cells`, found earlier in
-    /// this change on a grid whose sector weighed the same as the one
-    /// `within` just weighed: a sector's links depend on nothing
-    /// else. (Which of its nodes share an area only spares searches for
-    /// nodes that can't be reached.) A gate swinging changes the same
-    /// sectors alike on every grid that sees it shut, so each is searched
-    /// once, not once a side.
-    fn linked(&self, sec: u32, cells: &[u32]) -> Option<&[u32]> {
-        (self.linked.as_ref()?.iter())
-            .find(|l| l.sec == sec && l.cells == cells && l.weights == self.within.weights())
+    /// this change on a grid whose sector's ground is the same: a sector's
+    /// links depend on nothing else. (Which of its nodes share an area only
+    /// spares searches for nodes that can't be reached.) A gate swinging
+    /// changes the same sectors alike on every grid that sees it shut, so
+    /// each is searched once, not once a side.
+    fn linked(&self, sec: u32, cells: &[u32], ground: &SectorGround) -> Option<&[u32]> {
+        (self.shared.as_ref()?.linked.iter())
+            .find(|l| l.sec == sec && l.cells == cells && l.ground == *ground)
             .map(|l| l.costs.as_slice())
     }
 
     /// Keep sector `sec`'s links for [`Search::linked`], while a change on
     /// several grids lasts.
-    fn remember(&mut self, sec: u32, cells: Vec<u32>, costs: &[u32]) {
-        if let Some(linked) = &mut self.linked {
-            linked.push(Linked {
+    fn remember(&mut self, sec: u32, cells: Vec<u32>, ground: SectorGround, costs: &[u32]) {
+        if let Some(shared) = &mut self.shared {
+            shared.linked.push(Linked {
                 sec,
-                weights: self.within.weights().to_vec(),
+                ground,
                 cells,
                 costs: costs.to_vec(),
             });
@@ -2679,10 +2703,10 @@ impl Grid {
                 }
             }
         }
-        grid.measure_clearance_in(0, 0, side, side);
+        grid.measure_clearance_in([0, 0, side, side]);
         grid.number_areas();
-        let partner = grid.place_portals(None);
-        grid.link_portals(&partner, &mut Search::new());
+        grid.place_portals(None);
+        grid.link_portals(&mut Search::new());
         grid.node_room = grid.node_room();
         grid
     }
@@ -2703,96 +2727,84 @@ impl Grid {
         (c.iter().all(|&v| on(v)) && c[0] < c[2] && c[1] < c[3]).then_some(c)
     }
 
-    /// Put portals where open cells face each other across sector edges:
-    /// in each stretch of edge, on the pair of cells furthest from blocked
-    /// ground (the middlemost of those), so routes cross where there is
-    /// most room. Returns each node's partner across its edge. With `old`,
-    /// the graph before a change and a box of cells holding every cell
-    /// whose clearance may have changed, edges clear of the box keep their
-    /// old portals (where they would be put again anyway).
-    fn place_portals(&mut self, old: Option<(&reblock::OldGraph, [i32; 4])>) -> Vec<u32> {
+    /// The portals on a sector's east edge (or its south one), onto the end
+    /// of `pairs`, as (cell on this side, cell on the other): in each
+    /// stretch where open cells face each other across it, on the pair of
+    /// cells furthest from blocked ground (the middlemost of those), so
+    /// routes cross where there is most room.
+    fn edge_portals(&self, s: u32, east: bool, pairs: &mut Vec<(u32, u32)>) {
+        let (x0, y0, x1, y1) = self.sector_bounds(s);
+        let (span, outer) = if east { (y0..y1, x1) } else { (x0..x1, y1) };
+        if outer >= self.side {
+            return; // the map's edge
+        }
+        let cells = |t: i32| {
+            if east {
+                (self.idx(outer - 1, t), self.idx(outer, t))
+            } else {
+                (self.idx(t, outer - 1), self.idx(t, outer))
+            }
+        };
+        let clear = &self.clear;
+        let add_run = |pairs: &mut Vec<(u32, u32)>, a: i32, b: i32| {
+            let len = b - a;
+            let pieces = (len + PORTAL_SPAN - 1) / PORTAL_SPAN;
+            for j in 0..pieces {
+                let (pa, pb) = (a + j * len / pieces, a + (j + 1) * len / pieces);
+                let middle = (pa + pb - 1) / 2;
+                let room = |t: i32| {
+                    let (u, v) = cells(t);
+                    clear[u as usize].min(clear[v as usize])
+                };
+                let best = (pa..pb)
+                    .max_by_key(|&t| (room(t), -(t - middle).abs(), -t))
+                    .unwrap_or(middle);
+                pairs.push(cells(best));
+            }
+        };
+        let mut run = None;
+        for t in span.start..=span.end {
+            let both = t < span.end && {
+                let (a, b) = cells(t);
+                self.open_cell(a) && self.open_cell(b)
+            };
+            match (both, run) {
+                (true, None) => run = Some(t),
+                (false, Some(a)) => {
+                    add_run(pairs, a, t);
+                    run = None;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Put portals on every sector's edges (see [`Grid::edge_portals`]).
+    /// With `old`, the graph before a change and the portals now on the
+    /// edges it may have moved any on, every other edge keeps its old ones.
+    fn place_portals(&mut self, old: Option<(&reblock::OldGraph, &reblock::Moving)>) {
         // (cell on one side, cell on the other) for each portal.
         let mut pairs: Vec<(u32, u32)> = Vec::new();
-        let mut pair_first = Vec::with_capacity(2 * (self.sectors * self.sectors) as usize + 1);
+        let edges = 2 * (self.sectors * self.sectors) as usize;
+        let mut pair_first = Vec::with_capacity(edges + 1);
         pair_first.push(0);
-        let clear = &self.clear;
-        let add_run =
-            |pairs: &mut Vec<(u32, u32)>, a: i32, b: i32, cells: &dyn Fn(i32) -> (u32, u32)| {
-                let len = b - a;
-                let pieces = (len + PORTAL_SPAN - 1) / PORTAL_SPAN;
-                for j in 0..pieces {
-                    let (pa, pb) = (a + j * len / pieces, a + (j + 1) * len / pieces);
-                    let middle = (pa + pb - 1) / 2;
-                    let room = |t: i32| {
-                        let (u, v) = cells(t);
-                        clear[u as usize].min(clear[v as usize])
-                    };
-                    let best = (pa..pb)
-                        .max_by_key(|&t| (room(t), -(t - middle).abs(), -t))
-                        .unwrap_or(middle);
-                    pairs.push(cells(best));
-                }
-            };
-        for s in 0..self.sectors * self.sectors {
-            let (x0, y0, x1, y1) = self.sector_bounds(s as u32);
-            // The edge to the east neighbour, then the one to the south.
-            for east in [true, false] {
-                let (span, inner, outer) = if east {
-                    (y0..y1, x1 - 1, x1)
-                } else {
-                    (x0..x1, y1 - 1, y1)
-                };
-                let e = pair_first.len() - 1;
-                if outer < self.side {
-                    // Whether the cells either side of the edge are clear of the box.
-                    let clear_of = |[bx0, by0, bx1, by1]: [i32; 4]| {
-                        if east {
-                            outer < bx0 || inner >= bx1 || y1 <= by0 || y0 >= by1
-                        } else {
-                            outer < by0 || inner >= by1 || x1 <= bx0 || x0 >= bx1
-                        }
-                    };
-                    if let Some((old, _)) = old.filter(|&(_, b)| clear_of(b)) {
+        for e in 0..edges {
+            match old {
+                Some((old, moving)) => match moving.on(e) {
+                    Some(now) => pairs.extend_from_slice(now),
+                    None => {
                         for k in old.pair_first[e]..old.pair_first[e + 1] {
                             let k = 2 * k as usize;
                             pairs.push((old.node_cell[k], old.node_cell[k + 1]));
                         }
-                    } else {
-                        let cells = |t: i32| {
-                            if east {
-                                (self.idx(inner, t), self.idx(outer, t))
-                            } else {
-                                (self.idx(t, inner), self.idx(t, outer))
-                            }
-                        };
-                        let mut run = None;
-                        for t in span.start..=span.end {
-                            let both = t < span.end && {
-                                let (a, b) = cells(t);
-                                self.open_cell(a) && self.open_cell(b)
-                            };
-                            match (both, run) {
-                                (true, None) => run = Some(t),
-                                (false, Some(a)) => {
-                                    add_run(&mut pairs, a, t, &cells);
-                                    run = None;
-                                }
-                                _ => {}
-                            }
-                        }
                     }
-                }
-                pair_first.push(pairs.len() as u32);
+                },
+                None => self.edge_portals(e as u32 / 2, e % 2 == 0, &mut pairs),
             }
+            pair_first.push(pairs.len() as u32);
         }
         self.pair_first = pair_first;
-        let mut partner = Vec::with_capacity(pairs.len() * 2);
-        for (k, &(a, b)) in pairs.iter().enumerate() {
-            self.node_cell.push(a);
-            self.node_cell.push(b);
-            partner.push(2 * k as u32 + 1);
-            partner.push(2 * k as u32);
-        }
+        self.node_cell = pairs.into_iter().flat_map(|(a, b)| [a, b]).collect();
         // Group the nodes by sector.
         let sectors = (self.sectors * self.sectors) as usize;
         self.sector_first = vec![0; sectors + 1];
@@ -2810,26 +2822,22 @@ impl Grid {
             self.sector_nodes[fill[s] as usize] = n as u32;
             fill[s] += 1;
         }
-        partner
     }
 
     /// Link each portal node to its partner across the edge and to every
     /// node it can reach inside its own sector, with the walking cost.
-    fn link_portals(&mut self, partner: &[u32], search: &mut Search) {
+    fn link_portals(&mut self, search: &mut Search) {
+        let nodes = self.node_cell.len();
         let costs: Vec<Vec<u32>> = (0..self.sector_first.len() - 1)
             .map(|sec| self.sector_costs(search, sec))
             .collect();
-        let place = reblock::places(&self.sector_first, &self.sector_nodes, partner.len());
-        let (mut first, mut to, mut cost) = (
-            Vec::with_capacity(partner.len() + 1),
-            Vec::new(),
-            Vec::new(),
-        );
+        let place = reblock::places(&self.sector_first, &self.sector_nodes, nodes);
+        let (mut first, mut to, mut cost) = (Vec::with_capacity(nodes + 1), Vec::new(), Vec::new());
         first.push(0);
-        for (u, &p) in partner.iter().enumerate() {
-            self.link_across(u, p, &mut to, &mut cost);
+        for (u, &at) in place.iter().enumerate() {
+            self.link_across(u, reblock::partner(u), &mut to, &mut cost);
             let sec = self.sector_of(self.node_cell[u]) as usize;
-            self.link_within(u, place[u], &costs[sec], &mut to, &mut cost);
+            self.link_within(u, at, &costs[sec], &mut to, &mut cost);
             first.push(to.len() as u32);
         }
         self.edge_first = first;
@@ -2881,18 +2889,19 @@ impl Grid {
             return costs;
         }
         let (x0, y0, x1, y1) = self.sector_bounds(sec as u32);
+        let ground = self.sector_ground(sec);
+        let cells: Vec<u32> = nodes.iter().map(|&u| self.node_cell[u as usize]).collect();
+        if let Some(found) = search.linked(sec as u32, &cells, &ground) {
+            return found.to_vec();
+        }
         search.within.weigh(x1 - x0, y1 - y0, |x, y| {
-            let c = self.idx(x0 + x, y0 + y);
-            if self.open_cell(c) {
-                self.weight(c, GRAPH_BERTH)
+            let c = (y * SECTOR + x) as usize;
+            if ground.clear[c] >= CLEARANCE {
+                weigh(ground.cost[c], ground.clear[c], GRAPH_BERTH)
             } else {
                 0
             }
         });
-        let cells: Vec<u32> = nodes.iter().map(|&u| self.node_cell[u as usize]).collect();
-        if let Some(found) = search.linked(sec as u32, &cells) {
-            return found.to_vec();
-        }
         let place = |c: u32| {
             let (x, y) = self.xy(c);
             (x - x0, y - y0)
@@ -2910,8 +2919,27 @@ impl Grid {
                 costs[b * n + a] = cost;
             }
         }
-        search.remember(sec as u32, cells, &costs);
+        search.remember(sec as u32, cells, ground, &costs);
         costs
+    }
+
+    /// What sector `sec`'s links read of its cells.
+    fn sector_ground(&self, sec: usize) -> SectorGround {
+        let (x0, y0, x1, y1) = self.sector_bounds(sec as u32);
+        let mut ground = SectorGround {
+            cost: [0; SECTOR_CELLS],
+            clear: [0; SECTOR_CELLS],
+        };
+        for y in y0..y1 {
+            let at = self.idx(x0, y) as usize;
+            let row = ((y - y0) * SECTOR) as usize..((y - y0) * SECTOR + x1 - x0) as usize;
+            self.cost.read(at, &mut ground.cost[row.clone()]);
+            self.clear.read(at, &mut ground.clear[row]);
+        }
+        for clear in &mut ground.clear {
+            *clear = (*clear).min(GRAPH_BERTH);
+        }
+        ground
     }
 
     /// The portal nodes of sector `s`, in order.
