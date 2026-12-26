@@ -369,7 +369,7 @@ Mario (27 Dec 2026): the random maps disrespected the spirit he had asked for. C
 
 **`gc_mapcheck`** knows such land (`unmirrored_conquest`): it holds the Heart and the nearest enemy (and the Shrines, where Large Hollow Lung has four for six starts) to 10% between alike starts and everything else to 3% between all of them.
 
-**The numbers.** 76 maps (every wildness and both launch maps, 320, 448 and 640 tiles) all grew and passed the checker; the wildnesses nearly always on their first land, the launch maps often on their second or third. A map builds in about 1 to 2 seconds at 448 tiles and 3 to 5 at 640, three at once on a four-core machine. `MAP_MAKER` 3 and a new `PROTOCOL`: the same map code now makes other Conquest land, so two builds must not play together. Replays keep the ground they were played on; an unfinished match from an older build can't be carried on, as after any change to how land grows.
+**The numbers.** 76 maps (every wildness and both launch maps, 320, 448 and 640 tiles) all grew and passed the checker; the wildnesses nearly always on their first land, the launch maps often on their second or third. A map builds in about 1 to 2 seconds at 448 tiles and 3 to 5 at 640, three at once on a four-core machine. `MAP_MAKER` 3 and `PROTOCOL` 76: the same map code now makes other Conquest land, so two builds must not play together. Replays keep the ground they were played on; an unfinished match from an older build can't be carried on, as after any change to how land grows.
 
 **Real use.**
 
