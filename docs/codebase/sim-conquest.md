@@ -199,7 +199,7 @@ Replay tags are never reused, because old replays must load.
 | No floats, no allocation | `tests/no_floats.rs`; `tests/no_alloc_in_tick.rs` (Field Battle drill only) |
 | Rosters against docs/17 and docs/21, bake limits | `tools/gc_bake/tests/rosters.rs`, `conquest_tables.rs` |
 | Guide text complete, no unknown names | `guide_data` tests in gc_game |
-| Real matches in small, with checks | `crates/gc_game/src/stress/*.rs` (`STRESS=name scripts/pre-pr-check.sh`) |
+| Real matches in small, with checks | `crates/gc_game/src/stress/*.rs` (`STRESS=name scripts/pre-pr-check.sh --quick`) |
 | Tick budget | `tools/gc_bench` (`conquest-6p` has three plain building types and no workers, so it guards the battle and pathing side of Conquest, not the systems here) |
 | An hour of six scripted sides | `gc_game/src/conquest_soak.rs` |
 | Balance | `.github/workflows/batch.yml`, not per PR |

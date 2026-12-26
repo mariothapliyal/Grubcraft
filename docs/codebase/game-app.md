@@ -196,7 +196,7 @@ A jump inside a replay (`Running::wind_replay`, from the post-game screen's Watc
 | Add a per-match field | the field, `App::start` (`startup.rs`), **and** its line in `Running::forget_match` (`match_setup.rs`), which names every field and does not compile until the new one is named |
 | Add a setting | `gc_ui::settings`, the settings screen, then read `self.menu.settings()` where it is used. Most settings are read each frame. Volumes are pushed on `MenuAction::SettingsChanged` in `run_menu` |
 | Change what a match starts with | `Running::brief` (`match_setup.rs`) for what it is made from, `making::make` and `Setting` (`making.rs`) for how it is made, then `gc_replay` setup if it changes the world |
-| Add a stress scenario | `stress/<name>.rs` and `stress/mod.rs`; run with `STRESS=<name> scripts/pre-pr-check.sh` |
+| Add a stress scenario | `stress/<name>.rs` and `stress/mod.rs`; run with `STRESS=<name> scripts/pre-pr-check.sh --quick` |
 | Add a dev scene | the `--flag` in `options.rs`, and a `stage_*` function in `scenes.rs` called from the top of `Running::frame` |
 
 ## Gotchas

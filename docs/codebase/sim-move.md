@@ -260,7 +260,7 @@ player has used all of them a Shift order is refused and an attack-move marches 
 | `tests/fork.rs` | a cloned world plays on exactly like the original; scratch worlds |
 | `gc_map/tests/marches.rs` | a report, not a gate: march times over 42 marches (`--ignored --nocapture`) |
 | `gc_map/tests/ford_crossing.rs` | ten regiments over a ford, nobody on deep water |
-| stress `gated-towns`, `brigade-*`, `rally-point`, `make-way` | real roster and buildings; run with `STRESS=name scripts/pre-pr-check.sh` |
+| stress `gated-towns`, `brigade-*`, `rally-point`, `make-way` | real roster and buildings; run with `STRESS=name scripts/pre-pr-check.sh --quick` |
 | `gc_bench` `pathing-storm`, `big-storm`, `conquest-6p` | route latency, tick p99, allocations |
 
 No test chases a quarry that keeps moving round an obstacle, and none sends a body that cannot
