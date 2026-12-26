@@ -54,7 +54,7 @@
             // Ember Clans roster art: made in Blender on the Farmer body and
             // rig like the Yari Ashigaru; the katana rides the right wrist.
             source: "shared:grubcraft/ember/katana-samurai/katana-samurai.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Ember finishers", "Ember reactions", "Library deaths", "Ember katana 3", "Ember spear 3"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Ember finishers", "Ember reactions", "Library deaths", "Ember katana 3", "Ember spear 3", "Ember unhorse"],
             height: 1.6,
             clips: {
                 "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash",
@@ -285,7 +285,7 @@
             // tall eboshi and a gohei wand. Casting clips come from
             // Quaternius's Wizard; a 63rd bone turns the talisman wheel.
             source: "shared:grubcraft/ember/onmyoji/onmyoji.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Onmyoji kill"],
             height: 1.25,
             clips: {
                 "Idle": "Idle_Staff", "Walk": "Walk_Staff", "Run": "Run_Staff", "Attack": "Staff_Strike",
@@ -316,7 +316,7 @@
             // Two reels from a blow, made for its rig (docs/33, stage 5).
             moves_from: Some("shared:grubcraft/fight-library/staggers/mounted-samurai-staggers.glb"),
             moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
-            move_sets: ["Rider cut"],
+            move_sets: ["Rider cut", "Samurai rider kills", "Samurai rider deaths"],
             lod_triangles: (14000, 5000, 1700, 550),
             textures: Some((
                 albedo: "shared:grubcraft/ember/mounted-samurai/albedo.png",
@@ -332,6 +332,7 @@
             // Ranger bow clips mirrored onto the rider; a 59th bone draws the
             // string. Ayaigasa hat, ebira quiver and a chestnut horse.
             source: "shared:grubcraft/ember/yabusame/yabusame.glb",
+            move_sets: ["Yabusame kills", "Yabusame deaths"],
             height: 1.58,
             clips: {
                 "Idle": "Ride_Idle", "Walk": "Ride_Walk", "Run": "Ride_Run", "Attack": "Ride_Bash",
@@ -365,7 +366,7 @@
             // Two reels from a blow, made for its rig (docs/33, stage 5).
             moves_from: Some("shared:grubcraft/fight-library/staggers/mounted-samurai-staggers.glb"),
             moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
-            move_sets: ["Rider cut"],
+            move_sets: ["Rider cut", "Samurai rider kills", "Samurai rider deaths"],
             lod_triangles: (14000, 5000, 1700, 550),
             textures: Some((
                 albedo: "shared:grubcraft/ember/daimyo/albedo.png",
@@ -381,7 +382,7 @@
             // clips come from Quaternius's Ranger, mirrored onto this rig;
             // a 63rd bone draws the string and shows the nocked arrow.
             source: "shared:grubcraft/ember/yumi-ashigaru/yumi-ashigaru.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
             height: 1.09,
             clips: {
                 "Idle": "Idle_Bow", "Walk": "Walk_Bow", "Run": "Run_Bow", "Attack": "Bash",
@@ -401,7 +402,7 @@
             name: "Tuner",
             // Choir roster art (worker: a slight crystal builder with a tuning hammer and a floating resonator crystal).
             source: "shared:grubcraft/choir/tuner/tuner.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
             height: 1.27,
             clips: {
                 "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
@@ -419,7 +420,7 @@
             name: "Shardlings",
             // Choir roster art (line infantry: a crystal blade grown from the right forearm, a faceted buckler).
             source: "shared:grubcraft/choir/shardlings/shardlings.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
             // Its own kill of an Ember man (docs/33, stage 5), made in Blender on this rig.
             moves_from: Some("shared:grubcraft/fight-library/foes/shardlings-kills.glb"),
             moves: [
@@ -442,7 +443,7 @@
             name: "Prism Lancers",
             // Choir roster art (violet prism head and a beam lance with a fork-held emitter).
             source: "shared:grubcraft/choir/prism-lancers/prism-lancers.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
             height: 1.282,
             clips: {
                 "Idle": "Idle_Gun", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave", "Shoot": "Gun_Shoot",
@@ -490,7 +491,7 @@
             // Two reels from a blow, made for its rig (docs/33, stage 5).
             moves_from: Some("shared:grubcraft/fight-library/staggers/glass-striders-staggers.glb"),
             moves: [(anim: "S_Stagger_A", act: "Hit"), (anim: "S_Stagger_B", act: "Hit")],
-            move_sets: ["Rider lance"],
+            move_sets: ["Rider lance", "Glass rider kills", "Glass rider deaths"],
             lod_triangles: (14000, 5000, 1700, 550),
             textures: Some((
                 albedo: "shared:grubcraft/choir/glass-striders/albedo.png",
@@ -521,7 +522,7 @@
             name: "Conductor",
             // Choir roster art (tall crystal priest with a tuning-fork staff, a robe of hanging shards and a ring of circling crystals).
             source: "shared:grubcraft/choir/conductor/conductor.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
             height: 1.342,
             clips: {
                 "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
@@ -557,7 +558,7 @@
             name: "The Maestro",
             // Choir roster art (hero: violet tailcoat of shards, a turning crown of tuning forks, a crystal baton).
             source: "shared:grubcraft/choir/the-maestro/the-maestro.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Maestro kill"],
             height: 1.303,
             clips: {
                 "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
@@ -575,7 +576,7 @@
             name: "The Refractor",
             // Choir roster art (hero: prism head, three floating lens discs and a heavy prism lance).
             source: "shared:grubcraft/choir/the-refractor/the-refractor.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Refractor kill"],
             height: 1.294,
             clips: {
                 "Idle": "Idle_Gun", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave", "Shoot": "Gun_Shoot",
@@ -593,7 +594,7 @@
             name: "The Hollow Bell",
             // Choir roster art (hero: a great hollow glass bell for a lower body, floating on motes, with a clapper mace).
             source: "shared:grubcraft/choir/the-hollow-bell/the-hollow-bell.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Hollow Bell kill"],
             height: 1.318,
             clips: {
                 "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
@@ -611,7 +612,7 @@
         (
             name: "Ledger Clerk",
             source: "shared:grubcraft/concord/ledger-clerk/ledger-clerk.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
             held_by: {"Weapon": "Wrist.R"},
             height: 1.294,
             clips: {
@@ -645,7 +646,7 @@
         (
             name: "Bone Pikes",
             source: "shared:grubcraft/concord/bone-pikes/bone-pikes.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library deaths", "Bone Pikes pike 1"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library deaths", "Bone Pikes pike 1", "Pike unhorse"],
             // Its own kill of an Ember man (docs/33, stage 5), made in Blender on this rig.
             moves_from: Some("shared:grubcraft/fight-library/foes/bone-pikes-kills.glb"),
             moves: [
@@ -669,7 +670,7 @@
         (
             name: "Crossbow Auditors",
             source: "shared:grubcraft/concord/crossbow-auditors/crossbow-auditors.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
             held_by: {"Weapon": "Wrist.R"},
             height: 1.243,
             clips: {
@@ -687,7 +688,7 @@
         (
             name: "Gravewardens",
             source: "shared:grubcraft/concord/gravewardens/gravewardens.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library deaths", "Concord shield 1"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library deaths", "Concord shield 1"],
             // Its own kill of an Ember man (docs/33, stage 5), made in Blender on this rig.
             moves_from: Some("shared:grubcraft/fight-library/foes/gravewardens-kills.glb"),
             moves: [
@@ -727,12 +728,12 @@
                 orm: Some("shared:grubcraft/concord/debt-collectors/orm.png"),
                 emissive: Some("shared:grubcraft/concord/debt-collectors/emissive.png"),
             )),
-            move_sets: ["Debt collect"],
+            move_sets: ["Debt collect", "Debt rider kills", "Debt rider deaths"],
         ),
         (
             name: "Lantern Wraiths",
             source: "shared:grubcraft/concord/lantern-wraiths/lantern-wraiths.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6"],
             held_by: {"Weapon": "Wrist.R"},
             height: 1.192,
             clips: {
@@ -766,7 +767,7 @@
         (
             name: "The Insolvent",
             source: "shared:grubcraft/concord/the-insolvent/the-insolvent.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
             height: 1.232,
             clips: {
                 "Idle": "Insolvent_Idle", "Walk": "Insolvent_Walk", "Run": "Insolvent_Run", "Attack": "Insolvent_Attack", "Attack2": "Insolvent_Attack2", "Hit": "Insolvent_Hit", "Die": "Insolvent_Die", "Cheer": "Insolvent_Cheer",
@@ -783,7 +784,7 @@
         (
             name: "Bound Dead",
             source: "shared:grubcraft/concord/bound-dead/bound-dead.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths"],
             height: 1.1,
             clips: {
                 "Idle": "Idle_Sword", "Walk": "Walk", "Run": "Run", "Attack": "Sword_Slash", "Attack2": "Punch_Right", "Hit": "HitRecieve", "Die": "Death", "Cheer": "Wave",
@@ -800,7 +801,7 @@
         (
             name: "Grubfolk Militia",
             source: "shared:grubcraft/concord/grubfolk-militia/grubfolk-militia.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Militia unhorse"],
             // Its own kill of an Ember man (docs/33, stage 5), made in Blender on this rig.
             moves_from: Some("shared:grubcraft/fight-library/foes/grubfolk-militia-kills.glb"),
             moves: [
@@ -823,7 +824,7 @@
         (
             name: "The Magnate",
             source: "shared:grubcraft/concord/the-magnate/the-magnate.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Magnate kill"],
             held_by: {"Weapon": "Wrist.R"},
             height: 1.199,
             clips: {
@@ -841,7 +842,7 @@
         (
             name: "The Undertaker",
             source: "shared:grubcraft/concord/the-undertaker/the-undertaker.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Undertaker kill"],
             held_by: {"Weapon": "Wrist.R"},
             height: 1.273,
             clips: {
@@ -859,7 +860,7 @@
         (
             name: "The Usurer",
             source: "shared:grubcraft/concord/the-usurer/the-usurer.glb",
-            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Library hits", "Library deaths"],
+            move_sets: ["Kill victims", "Kill victims 2", "Kill victims 3", "Kanabo victims", "Katana victims 3", "Spear victims 3", "Shield victims 1", "Pike victims 1", "Kill victims 4", "Kill victims 5", "Kill victims 6", "Library hits", "Library deaths", "Usurer kill"],
             held_by: {"Weapon": "Wrist.R", "Shield": "Wrist.L"},
             height: 1.275,
             clips: {
@@ -942,6 +943,7 @@
         (
             name: "The Devourer",
             source: "shared:grubcraft/brood/devourer/devourer.glb",
+            move_sets: ["Devourer kill"],
             height: 1.163,
             clips: {
                 "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
@@ -962,6 +964,7 @@
         (
             name: "The Whisperer",
             source: "shared:grubcraft/brood/whisperer/whisperer.glb",
+            move_sets: ["Whisperer kill"],
             height: 2.231,
             clips: {
                 "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
@@ -1164,6 +1167,7 @@
         (
             name: "The Queen-in-Waiting",
             source: "shared:grubcraft/brood/queen/queen.glb",
+            move_sets: ["Queen-in-Waiting kill"],
             height: 1.758,
             clips: {
                 "Idle": "Idle", "Walk": "Walk", "Run": "Run", "Attack": "Attack", "Attack2": "Attack2", "Hit": "Hit", "Die": "Die", "Cheer": "Cheer",
@@ -1285,6 +1289,172 @@
             moves: [
                 (anim: "K_Maw_Toss_Killed", act: "Killed", contact: Some(0.5), pair: Some("Maw_Toss")),
                 (anim: "K_Bulk_Crush_Killed", act: "Killed", contact: Some(0.5), pair: Some("Bulk_Crush")),
+            ],
+        ),
+        // The victims' halves of the riders' and the heroes' own kills (docs/33,
+        // "Riders and heroes"; assets-src/kills makes both halves).
+        "Kill victims 6": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-victims-6.glb",
+            moves: [
+                (anim: "K_Bell_Toll_Killed", act: "Killed", contact: Some(0.733), pair: Some("Bell_Toll")),
+                (anim: "K_Debt_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Debt_Gaff")),
+                (anim: "K_Devourer_Shake_Killed", act: "Killed", contact: Some(0.433), pair: Some("Devourer_Shake")),
+                (anim: "K_Maestro_Finale_Killed", act: "Killed", contact: Some(0.433), pair: Some("Maestro_Finale")),
+                (anim: "K_Magnate_Cane_Killed", act: "Killed", contact: Some(0.433), pair: Some("Magnate_Cane")),
+                (anim: "K_Onmyoji_Lift_Killed", act: "Killed", contact: Some(1.067), pair: Some("Onmyoji_Lift")),
+                (anim: "K_Queen_Embrace_Killed", act: "Killed", contact: Some(0.467), pair: Some("Queen_Embrace")),
+                (anim: "K_Refractor_Sweep_Killed", act: "Killed", contact: Some(0.5), pair: Some("Refractor_Sweep")),
+                (anim: "K_Rider_Gaff_Killed", act: "Killed", contact: Some(0.533), pair: Some("Rider_Gaff")),
+                (anim: "K_Rider_Side_Cut_Killed", act: "Killed", contact: Some(0.6), pair: Some("Rider_Side_Cut")),
+                (anim: "K_Rider_Trample_Killed", act: "Killed", contact: Some(0.667), pair: Some("Rider_Trample")),
+                (anim: "K_Undertaker_Dig_Killed", act: "Killed", contact: Some(0.467), pair: Some("Undertaker_Dig")),
+                (anim: "K_Usurer_Lunge_Killed", act: "Killed", contact: Some(0.467), pair: Some("Usurer_Lunge")),
+                (anim: "K_Whisper_Mind_Killed", act: "Killed", contact: Some(0.533), pair: Some("Whisper_Mind")),
+                (anim: "K_Yabusame_Shot_Killed", act: "Killed", contact: Some(0.9), pair: Some("Yabusame_Shot")),
+            ],
+        ),
+        "Onmyoji kill": (
+            from: "shared:grubcraft/fight-library/foes/onmyoji-kills.glb",
+            moves: [
+                (anim: "K_Onmyoji_Lift_Kill", act: "Kill", contact: Some(1.067), pair: Some("Onmyoji_Lift"), reach: Some(2.2)),
+            ],
+        ),
+        "Maestro kill": (
+            from: "shared:grubcraft/fight-library/foes/the-maestro-kills.glb",
+            moves: [
+                (anim: "K_Maestro_Finale_Kill", act: "Kill", contact: Some(0.433), pair: Some("Maestro_Finale"), reach: Some(1.5)),
+            ],
+        ),
+        "Refractor kill": (
+            from: "shared:grubcraft/fight-library/foes/the-refractor-kills.glb",
+            moves: [
+                (anim: "K_Refractor_Sweep_Kill", act: "Kill", contact: Some(0.5), pair: Some("Refractor_Sweep"), reach: Some(1.95)),
+            ],
+        ),
+        "Hollow Bell kill": (
+            from: "shared:grubcraft/fight-library/foes/the-hollow-bell-kills.glb",
+            moves: [
+                (anim: "K_Bell_Toll_Kill", act: "Kill", contact: Some(0.733), pair: Some("Bell_Toll"), reach: Some(1.7)),
+            ],
+        ),
+        "Magnate kill": (
+            from: "shared:grubcraft/fight-library/foes/the-magnate-kills.glb",
+            moves: [
+                (anim: "K_Magnate_Cane_Kill", act: "Kill", contact: Some(0.433), pair: Some("Magnate_Cane"), reach: Some(1.5)),
+            ],
+        ),
+        "Undertaker kill": (
+            from: "shared:grubcraft/fight-library/foes/the-undertaker-kills.glb",
+            moves: [
+                (anim: "K_Undertaker_Dig_Kill", act: "Kill", contact: Some(0.467), pair: Some("Undertaker_Dig"), reach: Some(1.6)),
+            ],
+        ),
+        "Usurer kill": (
+            from: "shared:grubcraft/fight-library/foes/the-usurer-kills.glb",
+            moves: [
+                (anim: "K_Usurer_Lunge_Kill", act: "Kill", contact: Some(0.467), pair: Some("Usurer_Lunge"), reach: Some(1.9)),
+            ],
+        ),
+        "Queen-in-Waiting kill": (
+            from: "shared:grubcraft/fight-library/foes/queen-kills.glb",
+            moves: [
+                (anim: "K_Queen_Embrace_Kill", act: "Kill", contact: Some(0.467), pair: Some("Queen_Embrace"), reach: Some(1.45), victim_size: Some(0.6668)),
+            ],
+        ),
+        "Devourer kill": (
+            from: "shared:grubcraft/fight-library/foes/devourer-kills.glb",
+            moves: [
+                (anim: "K_Devourer_Shake_Kill", act: "Kill", contact: Some(0.433), pair: Some("Devourer_Shake"), reach: Some(1.75), victim_size: Some(0.6668)),
+            ],
+        ),
+        "Whisperer kill": (
+            from: "shared:grubcraft/fight-library/foes/whisperer-kills.glb",
+            moves: [
+                (anim: "K_Whisper_Mind_Kill", act: "Kill", contact: Some(0.533), pair: Some("Whisper_Mind"), reach: Some(1.62), victim_size: Some(0.6668)),
+            ],
+        ),
+        "Samurai rider kills": (
+            from: "shared:grubcraft/fight-library/foes/mounted-samurai-kills-2.glb",
+            moves: [
+                (anim: "K_Rider_Trample_Kill", act: "Kill", contact: Some(0.667), pair: Some("Rider_Trample"), reach: Some(2.2)),
+                (anim: "K_Rider_Side_Cut_Kill", act: "Kill", contact: Some(0.6), pair: Some("Rider_Side_Cut"), reach: Some(2.15)),
+                (anim: "K_Joust_Kill", act: "Kill", contact: Some(0.667), pair: Some("Joust"), reach: Some(2.6)),
+            ],
+        ),
+        // Riders cut, speared or knocked out of the saddle, each on its own rig.
+        "Samurai rider deaths": (
+            from: "shared:grubcraft/fight-library/foes/mounted-samurai-deaths-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Killed", act: "Killed", contact: Some(0.533), pair: Some("Unhorse_Thrust")),
+                (anim: "K_Unhorse_Cut_Killed", act: "Killed", contact: Some(0.667), pair: Some("Unhorse_Cut")),
+                (anim: "K_Joust_Killed", act: "Killed", contact: Some(0.667), pair: Some("Joust")),
+            ],
+        ),
+        "Yabusame kills": (
+            from: "shared:grubcraft/fight-library/foes/yabusame-kills-2.glb",
+            moves: [
+                (anim: "K_Rider_Trample_Kill", act: "Kill", contact: Some(0.667), pair: Some("Rider_Trample"), reach: Some(2.2)),
+                (anim: "K_Yabusame_Shot_Kill", act: "Kill", contact: Some(0.9), pair: Some("Yabusame_Shot"), reach: Some(2.7)),
+                (anim: "K_Joust_Kill", act: "Kill", contact: Some(0.667), pair: Some("Joust"), reach: Some(2.9)),
+            ],
+        ),
+        "Yabusame deaths": (
+            from: "shared:grubcraft/fight-library/foes/yabusame-deaths-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Killed", act: "Killed", contact: Some(0.533), pair: Some("Unhorse_Thrust")),
+                (anim: "K_Unhorse_Cut_Killed", act: "Killed", contact: Some(0.667), pair: Some("Unhorse_Cut")),
+                (anim: "K_Joust_Killed", act: "Killed", contact: Some(0.667), pair: Some("Joust")),
+            ],
+        ),
+        "Glass rider kills": (
+            from: "shared:grubcraft/fight-library/foes/glass-striders-kills-2.glb",
+            moves: [
+                (anim: "K_Rider_Trample_Kill", act: "Kill", contact: Some(0.667), pair: Some("Rider_Trample"), reach: Some(2.2)),
+                (anim: "K_Rider_Gaff_Kill", act: "Kill", contact: Some(0.533), pair: Some("Rider_Gaff"), reach: Some(2.5)),
+                (anim: "K_Joust_Kill", act: "Kill", contact: Some(0.667), pair: Some("Joust"), reach: Some(2.9)),
+            ],
+        ),
+        "Glass rider deaths": (
+            from: "shared:grubcraft/fight-library/foes/glass-striders-deaths-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Killed", act: "Killed", contact: Some(0.533), pair: Some("Unhorse_Thrust")),
+                (anim: "K_Unhorse_Cut_Killed", act: "Killed", contact: Some(0.667), pair: Some("Unhorse_Cut")),
+                (anim: "K_Joust_Killed", act: "Killed", contact: Some(0.667), pair: Some("Joust")),
+            ],
+        ),
+        "Debt rider kills": (
+            from: "shared:grubcraft/fight-library/foes/debt-collectors-kills-2.glb",
+            moves: [
+                (anim: "K_Rider_Trample_Kill", act: "Kill", contact: Some(0.667), pair: Some("Rider_Trample"), reach: Some(2.2)),
+                (anim: "K_Debt_Gaff_Kill", act: "Kill", contact: Some(0.533), pair: Some("Debt_Gaff"), reach: Some(2.7)),
+                (anim: "K_Joust_Kill", act: "Kill", contact: Some(0.667), pair: Some("Joust"), reach: Some(2.9)),
+            ],
+        ),
+        "Debt rider deaths": (
+            from: "shared:grubcraft/fight-library/foes/debt-collectors-deaths-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Killed", act: "Killed", contact: Some(0.533), pair: Some("Unhorse_Thrust")),
+                (anim: "K_Unhorse_Cut_Killed", act: "Killed", contact: Some(0.667), pair: Some("Unhorse_Cut")),
+                (anim: "K_Joust_Killed", act: "Killed", contact: Some(0.667), pair: Some("Joust")),
+            ],
+        ),
+        "Ember unhorse": (
+            from: "shared:grubcraft/fight-library/ember-men/ember-men-unhorse-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Cut_Kill", act: "Kill", weapon: "TwoHanded", contact: Some(0.667), pair: Some("Unhorse_Cut"), reach: Some(2.7)),
+                (anim: "K_Unhorse_Thrust_Kill", act: "Kill", weapon: "Spear", contact: Some(0.533), pair: Some("Unhorse_Thrust"), reach: Some(3.75)),
+            ],
+        ),
+        "Pike unhorse": (
+            from: "shared:grubcraft/fight-library/foes/bone-pikes-unhorse-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Kill", act: "Kill", weapon: "Polearm", contact: Some(0.533), pair: Some("Unhorse_Thrust"), reach: Some(4.3)),
+            ],
+        ),
+        "Militia unhorse": (
+            from: "shared:grubcraft/fight-library/foes/grubfolk-militia-unhorse-1.glb",
+            moves: [
+                (anim: "K_Unhorse_Thrust_Kill", act: "Kill", contact: Some(0.533), pair: Some("Unhorse_Thrust"), reach: Some(2.95)),
             ],
         ),
         // The Ember men's library hits, for the men on foot whose rigs share

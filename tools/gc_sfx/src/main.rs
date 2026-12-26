@@ -24,13 +24,18 @@
 //! file and its manifest. Bump [`BAKER_VERSION`] when a change to the tool,
 //! not to a recipe, changes the bytes.
 //!
-//! Real recorded sounds can replace any other sound too: the bank only cares
-//! about the clip, not where it came from (`voices.rs` reads WAV and layers
-//! and pitches takes).
+//! Most of these sounds are now only heard where there is no recording: the
+//! game lays a second bank over this one, `recorded.gcsnd`, packed from a
+//! folder of finished recordings (`recorded.rs`):
+//!
+//! ```text
+//! cargo run --release -p gc_sfx -- --recorded DIR
+//! ```
 
 mod cries;
 mod det;
 mod lines;
+mod recorded;
 mod synth;
 mod voices;
 
@@ -53,8 +58,15 @@ fn main() {
         match (flag.as_str(), args.next()) {
             ("--out", Some(v)) => out = v.into(),
             ("--wav", Some(v)) => wav_dir = Some(v.into()),
+            ("--recorded", Some(v)) => {
+                if let Err(e) = recorded::pack(Path::new(&v)) {
+                    eprintln!("gc_sfx: {e}");
+                    std::process::exit(1);
+                }
+                return;
+            }
             _ => {
-                eprintln!("usage: gc_sfx [--out FILE] [--wav DIR] | --check");
+                eprintln!("usage: gc_sfx [--out FILE] [--wav DIR] | --recorded DIR | --check");
                 std::process::exit(2);
             }
         }
@@ -68,16 +80,21 @@ fn main() {
             rate: c.rate,
             looped: c.looped,
             pcm: &c.pcm,
+            right: None,
         })
         .collect();
     let blob = write_bank(&sources);
     let manifest = manifest(&blob, clips.len());
     if check {
-        if let Err(e) = check_bank(&out, &blob, &manifest) {
+        if let Err(e) = check_bank(&out, &blob, &manifest).and_then(|()| recorded::check()) {
             eprintln!("gc_sfx: {e}");
             std::process::exit(1);
         }
-        println!("{} matches its recipes and manifest", out.display());
+        println!(
+            "{} matches its recipes and manifest, and {} its manifest",
+            out.display(),
+            recorded::PATH
+        );
         return;
     }
     if let Some(dir) = out.parent() {

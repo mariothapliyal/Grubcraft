@@ -26,6 +26,7 @@ use gc_ui::Settings;
 use gc_ui::lobby::{
     COLORS, FogSetting, GameMode, LobbySettings, MatchStart, Slot, SlotKind, Tempo, Victory,
 };
+use gc_ui::omens::Omen;
 use glam::Vec2;
 
 use crate::buildings::{self, Table};
@@ -140,6 +141,21 @@ pub fn choice_of(file: &str) -> Option<usize> {
         .iter()
         .position(|&(name, _)| name == file)
         .or_else(|| crate::by_name(&all, |i| gc_ui::lobby::CONQUEST_MAPS[i], file))
+}
+
+/// What a study's record is to the simulation.
+pub fn study_of(r: &gc_data::ResearchRecord) -> gc_sim::ResearchStats {
+    gc_sim::ResearchStats {
+        building: r.building,
+        line: r.line,
+        level: r.level,
+        tier: r.tier,
+        cost_grub: r.cost_grub,
+        cost_marrow: r.cost_marrow,
+        ticks: r.ticks,
+        // Loading checked it.
+        effect: gc_sim::research::Effect::from_u8(r.effect).unwrap_or_default(),
+    }
 }
 
 /// What a faction power record is to the simulation.
@@ -311,28 +327,38 @@ pub fn units_of(data: &GameData) -> Vec<ConquestUnit> {
                     })
                     .map(|b| b.trap_unit);
             }
-            // The unit type a hero's ability summons, by its name.
+            // What a hero's ability or a troop's own raises, by its name in
+            // the same roster.
+            let named = |name: &str| {
+                (data.conquest_units.iter())
+                    .position(|s| s.faction() == u.faction() && s.name() == name)
+                    .map(|s| s as UnitId)
+            };
+            if let Some(name) = gc_sim::tricks::raises(u.stats.tricks()) {
+                c.raises = named(name);
+                debug_assert!(c.raises.is_some(), "no {name} for {}", u.name());
+            }
             if let Some(k) = &mut c.kit {
-                k.summons = k.kit.summons().and_then(|name| {
-                    (data.conquest_units.iter())
-                        .position(|s| s.faction() == u.faction() && s.name() == name)
-                        .map(|s| s as UnitId)
-                });
+                k.summons = k.kit.summons().and_then(named);
             }
             c
         })
         .collect()
 }
 
-/// The battle stats of every Conquest unit type, by unit type, then the
-/// creep camps' Titan-spawn (see [`crate::creeps`]): the unit table a
-/// Conquest world is made with.
+/// Every Conquest unit type by id: the roster's, then the creep camps'
+/// Titan-spawn (see [`crate::creeps`]), which no army buys.
+pub(crate) fn unit_records<'a>(
+    data: &GameData<'a>,
+) -> impl Iterator<Item = &'a gc_data::UnitRecord> + use<'a> {
+    (data.conquest_units.iter().map(|u| &u.stats)).chain(data.creeps)
+}
+
+/// The battle stats of every Conquest unit type, by unit type: the unit
+/// table a Conquest world is made with.
 #[cfg(test)]
 pub(crate) fn unit_stats(data: &GameData) -> Vec<gc_sim::UnitStats> {
-    (data.conquest_units.iter().map(|u| &u.stats))
-        .chain(data.creeps)
-        .map(gc_match::stats_of)
-        .collect()
+    unit_records(data).map(gc_match::stats_of).collect()
 }
 
 /// Grub and Marrow each faction starts with (docs/04-economy.md,
@@ -360,8 +386,18 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
         mode: GameMode::Conquest,
         map: choice,
         map_seed,
+        // `GC_GUT_FOG=1`, a dev knob: heavy Gut Fog.
+        gut_fog: if std::env::var_os("GC_GUT_FOG").is_some() {
+            FogSetting::Heavy
+        } else {
+            FogSetting::Off
+        },
         ..LobbySettings::default()
     };
+    // `GC_FOES=same`, a dev knob: everyone plays your faction.
+    let alike = std::env::var("GC_FOES").is_ok_and(|v| v == "same");
+    // `GC_LEVEL=0..3`, another: the computer players' level.
+    let level = std::env::var("GC_LEVEL").ok().and_then(|v| v.parse().ok());
     // A made map's size caps its players, as in the lobby.
     let players = lobby.max_players().max(2);
     let slots = (0..players)
@@ -372,12 +408,17 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
             } else {
                 SlotKind::Ai
             };
+            slot.ai_level = level.unwrap_or(slot.ai_level);
             slot.name = if i == 0 {
                 settings.player_name.clone()
             } else {
                 format!("AI {}", i + 1)
             };
-            slot.faction = Faction::ALL[(settings.faction.index() + i) % Faction::ALL.len()];
+            slot.faction = if alike {
+                settings.faction
+            } else {
+                Faction::ALL[(settings.faction.index() + i) % Faction::ALL.len()]
+            };
             slot.color = (settings.player_color + i as u8) % COLORS;
             slot.team = i as u8;
             slot
@@ -388,7 +429,26 @@ pub fn quick_conquest(choice: usize, settings: &Settings, map_seed: u64) -> Matc
         players: slots,
         local_player: 0,
         seed: None,
+        id: 0,
     }
+}
+
+/// A Siege on map `choice` of its lobby list against one computer player,
+/// this machine's player attacking unless `defend`.
+pub fn quick_siege(choice: usize, defend: bool, settings: &Settings, map_seed: u64) -> MatchStart {
+    use gc_ui::lobby::{ATTACKING_TEAM, SIEGE_MAPS};
+    let mut start = quick_conquest(0, settings, map_seed);
+    start.settings.mode = GameMode::Siege;
+    start.settings.map = choice.min(SIEGE_MAPS.len() - 1);
+    start.players.truncate(2);
+    for (i, slot) in start.players.iter_mut().enumerate() {
+        slot.team = if (i == 0) != defend {
+            ATTACKING_TEAM
+        } else {
+            ATTACKING_TEAM + 1
+        };
+    }
+    start
 }
 
 /// What a Conquest world is made with beyond its battle setup, made alike
@@ -424,6 +484,7 @@ pub struct LandOptions {
     /// The Titan Events happen.
     pub titan: bool,
     pub gut_fog: GutFogLevel,
+    pub omen: Option<Omen>,
 }
 
 /// None of it (the lobby's defaults are [`LandOptions::of`] its
@@ -433,6 +494,7 @@ impl Default for LandOptions {
         LandOptions {
             titan: false,
             gut_fog: GutFogLevel::Off,
+            omen: None,
         }
     }
 }
@@ -443,12 +505,13 @@ impl LandOptions {
     pub const TITAN: LandOptions = LandOptions {
         titan: true,
         gut_fog: GutFogLevel::Off,
+        omen: None,
     };
 }
 
 impl LandOptions {
-    /// The lobby's settings.
-    pub fn of(settings: &LobbySettings) -> LandOptions {
+    /// The lobby's settings, under `omen`.
+    pub fn of(settings: &LobbySettings, omen: Option<Omen>) -> LandOptions {
         LandOptions {
             titan: settings.titan_events,
             gut_fog: match settings.gut_fog {
@@ -456,6 +519,7 @@ impl LandOptions {
                 FogSetting::Light => GutFogLevel::Light,
                 FogSetting::Heavy => GutFogLevel::Heavy,
             },
+            omen,
         }
     }
 }
@@ -470,8 +534,9 @@ pub fn plan_with(
     tempo: Tempo,
     victories: Victories,
     seed: u64,
-    land: LandOptions,
+    mut land: LandOptions,
 ) -> ConquestRecord {
+    crate::omens::settle(&mut land);
     let mut start = [(0, 0); MAX_PARTIES];
     let mut meters = [Meter::NotBuilt; MAX_PARTIES];
     for ((s, m), &f) in start.iter_mut().zip(&mut meters).zip(factions) {
@@ -486,7 +551,7 @@ pub fn plan_with(
     } else {
         Vec::new()
     };
-    ConquestRecord {
+    let mut plan = ConquestRecord {
         buildings: table.stats.clone(),
         units: units_of(data),
         structures: ConquestSetup::default().structures,
@@ -500,8 +565,9 @@ pub fn plan_with(
             .objects_of(Kind::Heart)
             .next()
             .map(|o| tile_centre(o.at)),
-        powers: data.powers.iter().map(power_of).collect(),
+        powers: (data.powers.iter()).map(power_of).collect(),
         meters,
+        research: data.research.iter().map(study_of).collect(),
         camps,
         hamlets: crate::creeps::hamlets_of(data, map),
         hires: crate::creeps::hires_of(data),
@@ -521,8 +587,11 @@ pub fn plan_with(
         } else {
             crate::titan_plan::low_ground_of(map, seed)
         },
+        omen: Default::default(),
         siege: None,
-    }
+    };
+    crate::omens::change(&mut plan, land.omen);
+    plan
 }
 
 /// What the simulation plays a lobby's Victory setting for.
@@ -1015,7 +1084,7 @@ mod tests {
         }
         assert!(up(&world), "it never got onto the Stone Wall");
         let structures = world.structures().unwrap();
-        let mut sides = WallSides::new(&world, &table);
+        let mut sides = WallSides::new(&world, &table, std::iter::empty());
         let hall_y = hall_tile.1 as f32;
 
         for &t in world.wall_tiles(regiment) {
@@ -1397,6 +1466,23 @@ mod tests {
         let now: Vec<_> = world.idle_workers(0).collect();
         assert_eq!(now.len(), workers - 1);
         assert!(!now.contains(&idle[0]));
+
+        // Each says what it is at; the one with nothing to do says so.
+        use crate::hud::order_shown;
+        use gc_sim::Doing;
+        use gc_ui::orders::Order;
+        for doing in [Doing::Holding, Doing::Marching] {
+            assert_eq!(order_shown(&world, idle[0], doing), Order::GatheringGrub);
+        }
+        assert_eq!(order_shown(&world, idle[1], Doing::Holding), Order::Idle);
+        assert_eq!(
+            order_shown(&world, idle[0], Doing::Fighting),
+            Order::Fighting
+        );
+        assert_eq!(
+            order_shown(&world, idle[1], Doing::Marching),
+            Order::Marching
+        );
     }
 
     /// The map's Villages, Towns and Bazaar are the trade posts, at their
@@ -1534,7 +1620,7 @@ mod tests {
         let team = |p: PlayerId| if p == 0 { [200, 50, 50] } else { [50, 50, 200] };
         let draw = |world: &World| {
             let mut out = Vec::new();
-            buildings::push_veins(world, 0, false, team, &mut out);
+            buildings::push_veins(world, 0, false, true, team, &mut out);
             out
         };
         // Boxes lying within `r` tiles of `at`.
@@ -1627,6 +1713,107 @@ mod tests {
         assert!(all.len() > plain.len() || seen(1));
     }
 
+    /// An enemy's building stays as the viewer last saw it, and so does the
+    /// land round it: while it goes on being built up, and once it has
+    /// fallen, till the viewer sees the spot again.
+    #[test]
+    fn a_building_out_of_sight_stays_as_last_seen_even_once_it_falls() {
+        use gc_sim::{Command, gates::GateMode};
+        let data = data();
+        let map = make_map(0, 0, 0);
+        let factions = [Faction::EmberClans, Faction::EmberClans];
+        let fog = Victories {
+            annihilation: true,
+            heart: false,
+        };
+        let (mut world, _, table) = world_for(&map, &factions, Tempo::Standard, fog);
+        world.tick(&opening(&data, &table, &map, &world, &factions));
+        let is_main = |s: &gc_sim::StructureView| {
+            s.owner == 1
+                && table.stats[usize::from(s.building)].role == gc_sim::structures::Role::Main
+        };
+        let hall = world.structures().unwrap().iter().find(is_main).unwrap();
+        let order = |world: &mut World, player, command| {
+            let done = world.tick(&[PlayerCommand { player, command }]);
+            assert_eq!(done.commands_applied, 1, "{command:?}");
+        };
+        let run = |world: &mut World, ticks| (0..ticks).for_each(|_| _ = world.tick(&[]));
+        let gate = (0..table.len() as gc_sim::BuildingId).find(|&b| table.is_gate(b));
+        let tile = (hall.tile.0 as i16 - 8, hall.tile.1 as i16);
+        let put = Command::SpawnStructure {
+            building: gate.unwrap(),
+            tile,
+            turn: 0,
+        };
+        order(&mut world, 1, put);
+        let gate = (world.structures().unwrap().iter())
+            .find(|s| s.gate.is_some())
+            .unwrap()
+            .handle;
+        let known = std::cell::RefCell::new(crate::known::Known::default());
+        let mut land = crate::land::LandView::default();
+        let mut look = |world: &World| {
+            let mut known = known.borrow_mut();
+            known.look(world, &table, 0, false);
+            let spread = land.remembered(world, &known, &table);
+            assert_eq!(
+                known.covers(buildings::centre_of(hall.tile, 1, 1)),
+                known.get(hall.handle).is_some()
+            );
+            assert_eq!(
+                spread.iter().any(|s| s.of == hall.handle),
+                known.get(hall.handle).is_some(),
+                "the land goes with the building"
+            );
+            known.get(hall.handle)
+        };
+        assert_eq!(look(&world), None, "not seen yet");
+        let at = gc_fixed::FxVec2::from_ints(hall.tile.0 - 6, hall.tile.1 - 6);
+        let come = Command::SpawnRegiment {
+            unit: 0,
+            position: at,
+            facing: gc_fixed::Angle::ZERO,
+        };
+        order(&mut world, 0, come);
+        run(&mut world, 8);
+        look(&world).unwrap();
+        let scout = (world.regiments.iter())
+            .filter(|r| r.owner == 0)
+            .max_by_key(|r| r.handle.index)
+            .unwrap()
+            .handle;
+        order(&mut world, 0, Command::RemoveRegiment { regiment: scout });
+        // Its gate is thrown open out of sight.
+        let handle = hall.handle;
+        let mode = GateMode::Open;
+        order(
+            &mut world,
+            1,
+            Command::SetGate {
+                structure: gate,
+                mode,
+            },
+        );
+        run(&mut world, 40);
+        let set = |s: gc_sim::StructureView| s.gate.unwrap();
+        let now = world.structures().unwrap().get(gate).unwrap();
+        assert_eq!(set(now), mode);
+        look(&world).unwrap();
+        assert_ne!(set(known.borrow().get(gate).unwrap()), mode, "as last seen");
+        // It falls out of sight.
+        order(
+            &mut world,
+            1,
+            Command::RemoveStructure { structure: handle },
+        );
+        run(&mut world, 40);
+        assert_eq!(look(&world).unwrap().hp, hall.hp);
+        // Someone comes and sees.
+        order(&mut world, 0, come);
+        run(&mut world, 8);
+        assert_eq!(look(&world), None);
+    }
+
     /// Every faction's opening spreads land of its own kind: the Brood from
     /// its veins, the Choir from its fields of power, the Clans and the
     /// Concord from their finished buildings.
@@ -1650,8 +1837,8 @@ mod tests {
         }
     }
 
-    /// A Choir opening tunes the nearest seep with its starting
-    /// Resonator, and a beam is drawn to it from the Resonator, for the
+    /// A Choir opening tunes the two nearest seeps with its starting
+    /// Resonators, and a beam is drawn to each from its Resonator, for the
     /// buildings a side is shown (all with `reveal_all`).
     #[test]
     fn tuning_beams_are_drawn_for_the_resonators_a_side_is_shown() {
@@ -1688,7 +1875,7 @@ mod tests {
             .collect();
         for p in 0..2 {
             let mine = tuned.iter().filter(|t| t.1 == p).count();
-            assert_eq!(mine, 1, "player {p}'s Resonator tunes one seep");
+            assert_eq!(mine, 2, "player {p}'s Resonators tune a seep each");
         }
 
         // A beam ends on each node you tune; the enemy's only with
@@ -2119,7 +2306,8 @@ mod tests {
         let power = overclock.expect("the Choir's Overclock") as u8;
         let ring = |world: &World, shown: bool| {
             let mut out = Vec::new();
-            buildings::push_haste(world, |_| shown, 200, &mut out);
+            let all = world.structures().unwrap().iter().filter(|_| shown);
+            buildings::push_haste(world, all, 200, &mut out);
             out
         };
         assert!(ring(&world, true).is_empty(), "nothing hasted yet");

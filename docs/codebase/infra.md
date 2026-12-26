@@ -45,8 +45,8 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
 1. `Running::frame` (gc_game) calls `online_turns`, which calls `Lan::pump`: read every waiting packet,
    check silence, send what is due.
 2. `Lan::submit` queues this machine's orders: into the host's `inbox`, or into the joiner's `outbox`.
-3. `Lan::next_turn` hands out a turn when it is due. On the host, `host_turn` paces from `go_at` on the
-   wall clock and `close_turn` freezes each turn's orders into `history` and sends a `Msg::Bundle` to
+3. `Lan::next_turn` hands out a turn once it has come due. On the host, `run_clock` (called by every pump)
+   paces from `go_at` on the wall clock and `close_turn` freezes each turn's orders into `history` and sends a `Msg::Bundle` to
    every link. On a joiner, `client_turn` plays from its buffer and keeps one spare turn.
 4. The game plays that turn's commands (`online_turn` in gc_game `turns.rs`): on the match's own thread when it
    has one, which plays the tick and takes it to the front a little later, otherwise in the frame with `step`.
@@ -54,7 +54,9 @@ Design docs: `docs/11-networking.md`, `docs/07-world-and-maps.md`, `docs/27-livi
    `Msg::Desync` when a player's world differs.
 5. The host's computer players think on the match's thread, and their orders go through `submit` like a person's.
 
-Nothing in this chain runs on its own thread or timer: if no frame is drawn, no turn closes.
+The game holds its `Lan` by `gc_net::Shared`, whose thread also calls `Lan::pump` every 4 ms during a match,
+so turns close and packets are answered when no frame is drawn. Up to `MAX_HOST_LAG` (20) turns come due
+ahead of the host's own game, or `SLOW_HOST_LAG` (8) once it has been behind for `HITCH_LONGEST` (2 s).
 
 ### Dropping, covering and rejoining
 - A silent joiner is `lost`; with **Wait** the host holds the match up to 90 s, then `peer_gone`.
@@ -69,7 +71,7 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
   `Command::is_player_order` (spawning, tuning and removing are for the host and the sandbox).
 - A message over `MAX_MESSAGE` must never reach `Link::send`. Release builds do not check it, and the stream is
   in order, so one that cannot fit a packet blocks everything behind it.
-- Any change to what travels bumps `PROTOCOL` (64 now). `Msg` tags 0 to 23 and command tags 0 to 73 are used.
+- Any change to what travels bumps `PROTOCOL` (75 now). `Msg` tags 0 to 23 and command tags 0 to 73 are used.
 - Decoders return `None` for anything malformed and never panic (`garbage_never_panics` in `proto.rs` and `wire.rs`).
 
 ## gc_match
@@ -111,7 +113,7 @@ Nothing in this chain runs on its own thread or timer: if no frame is drawn, no 
   Warlords, thinking included, runs in about 16 s.
 
 ### Goldens
-`replays/*.gcr` (31 files) must play back to the same hashes on every machine. `tests/goldens.rs` checks them
+`replays/*.gcr` (32 files) must play back to the same hashes on every machine. `tests/goldens.rs` checks them
 (each played by a chain of copies of its world, so a copied world is checked too),
 checks that together they use every kind of command, and pins them to `SIM_VERSION`. An intended rules change
 runs `scripts/rules-bump.py`, which merges main, takes the next numbers, blesses, pins and tests.
@@ -130,25 +132,25 @@ Never bless to hide a Mac and Windows difference.
   `sim_nav_costs` gives the simulation its route grid (2 cells a tile); `view.rs` holds the only float code.
 
 ### How grown land is made (`grown/mod.rs::grow_uncached`)
-1. `shape.rs`: broad land, hills and mountain country from warped noise; strata benches; crags.
+1. `shape.rs`: the map's own character (`Nature`), then broad land, hills and mountain country from warped noise; strata benches; crags.
 2. `erode.rs`: droplets (70,000 for each 512x512 tiles), then thermal settling.
 3. `starts.rs`: starts at the fixed plateaus (Mirrored) or placed near them by search (Measured).
-4. `water.rs`: drainage, rivers, lakes, fords, waterfalls. `levels.rs` settles each body's own level.
+4. `water.rs`: drainage, rivers, lakes, fords, waterfalls. `course.rs` makes a river's line wander. `levels.rs` settles each body's own level.
 5. `biome.rs`: five biomes split into habitats, then trees, tall grass and thicket.
-6. `ways.rs`: ramps into cut-off pockets, passes where the walk is too long. Up to 4 rounds, 8 under Measured.
+6. `ways.rs`: ramps into cut-off pockets, passes where the walk is too long. Up to 8 rounds, settled together with the starts' walks.
 7. `refine_starts` (Measured only): move starts until the real walks agree, cut the ways again.
 8. `room.rs`: the same building room round each start. `trails.rs` wears paths.
 
 `lay` then places sites, and in Conquest the shares (`conquest::SHARE`, 15 pieces round each north start,
 turned for the south) by walking distance. `grow` keeps the last two rasters. `Dials` are the steering numbers:
-three sets by `Wildness`, two more by `Preset` (Hollow Lung, Marrowfen).
+three sets by `Wildness`, two more by `Preset` (Hollow Lung, Marrowfen), each moved by the seed (`Dials::varied`).
 
 ### Rules that must hold
 - Whole numbers only outside `view.rs`. A lint and `crates/gc_sim/tests/no_floats.rs` check it.
 - The same choice, size and seed must make the same land on every machine. Fingerprints are pinned in the tests of
-  `gc_map/src/lib.rs`. A change that alters land bumps `MAP_MAKER` (1 now) and `PROTOCOL`, never `SIM_VERSION`.
+  `gc_map/src/lib.rs`. A change that alters land bumps `MAP_MAKER` (2 now) and `PROTOCOL`, never `SIM_VERSION`.
 - Replays store the map itself, so goldens survive any change here.
-- `stamp.rs::roll` is the only threaded step. Threads are safe where each row or start is worked out alone.
+- `stamp.rs::roll` and `field.rs::fbm_laid` are the only threaded steps. Threads are safe where each row or start is worked out alone.
 - `tools/gc_mapcheck` is the judge of a good map: joined starts, equal walks, counter-routes, room to build, formation width.
 
 ### Where the game makes a map
@@ -177,7 +179,7 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 
 - `lib.rs`: `Pack::parse` checks a header and a sorted table of contents. Assets are found by a hash of their path.
 - `table.rs`: `read_table` casts bytes to a slice of plain records with a schema number. Nothing is copied.
-- `model.rs`, `anim.rs`, `scenery.rs`, `detail.rs`, `ground.rs`: typed views over packs. `manifest.rs` reads the art lists.
+- `model.rs`, `material.rs` (map sizes, seasons, glass: [52](../52-model-deliveries.md)), `anim.rs`, `scenery.rs`, `detail.rs`, `ground.rs`: typed views over packs. `manifest.rs` reads the art lists.
 - Everything borrows for a lifetime `'a`. Only the loaders in `gc_game` (`models.rs`, `scenery.rs`, `data.rs`,
   `sounds.rs`) and a few PNGs in `gc_render` say `'static`.
 - `gc_art` embeds the art. Its functions (`models()`, `scenery()`, `sounds()` ...) give each file's bytes, aligned
@@ -193,23 +195,24 @@ catches damage, not a forged release. CI tests the swap with `--apply-update` on
 | `assets/detail-ultra.pak`, `detail.pak` | 14.1, 2.6 | `gc_artbake` |
 | `assets/scenery.pak` | 1.2 | `gc_scenebake` |
 | `assets/audio/sounds.gcsnd` | 3.3 | `gc_sfx` |
-| `assets/portraits.png` (with `.txt`, the name of each cell) | 1.8 | `gc_artbake --portraits` |
+| `assets/portraits.png` (with `.txt`, the name of each cell) | 1.8 | an earlier baker, from the older models |
 
 Packs are committed, uncompressed, and must match a fresh bake (the CI job "Packs"). `gc_game/build.rs` bakes
 `data/` into `grubcraft.pak`, and `gc_art/build.rs` joins the model packs into one 320 MB `models.pak`, only when one
 of them has changed.
 
-The portraits are drawn on the processor from the model packs and the rosters' names (`cargo run -p gc_artbake
---release -- --portraits`, under 10 seconds). `--check` takes about a second and draws nothing: it compares
-`portraits.manifest` with the packs, the names, the baker's source and the picture, so bake again after changing
-any of them. One machine bakes the same bytes every time; another's maths library may round a pixel differently,
-which is why the check never draws.
+`gc_artbake` bakes the model packs, which are not in git ([52](../52-model-deliveries.md)). `gc_artbake --table --out PACK`
+prints every model's triangles and vertices by level.
+
+`assets/portraits.txt` lists the units and buildings in the order of the interface's portraits, each with the model it
+wears; a test in `gc_game` holds it to the rosters. The pictures come with the art files
+(`assets-src/portraits/README.md`); `assets/portraits.png` stands in where they are missing.
 
 ## Tools
 
 | Tool | Use |
 |---|---|
-| `gc_artbake` | Model sources and recipes to model, detail and Ultra packs; the packs to the interface's portraits |
+| `gc_artbake` | Model sources and recipes to model, detail and Ultra packs |
 | `gc_scenebake` | Trees, rocks, grass to `scenery.pak` |
 | `gc_sfx` | Synthesises and mixes sounds and music into `sounds.gcsnd` |
 | `gc_bake` | `data/*.ron` to the data pack; a library that `gc_game/build.rs` calls |

@@ -97,6 +97,19 @@ fn golden_replays_play_as_recorded() {
 /// here until `kind` names it; add the name to `KINDS` too, and this test
 /// fails until a golden gives it.
 #[test]
+fn the_goldens_field_every_trick() {
+    let fielded = |replay: &Replay| {
+        let spawned = replay.turns.iter().flat_map(|(_, commands)| commands);
+        spawned.fold(0, |tricks, c| match c.command {
+            Command::SpawnRegiment { unit, .. } => tricks | replay.units[usize::from(unit)].tricks,
+            _ => tricks,
+        })
+    };
+    let all = goldens().iter().fold(0, |t, (_, r)| t | fielded(r));
+    assert_eq!(all, gc_sim::tricks::ALL);
+}
+
+#[test]
 fn the_goldens_cover_every_kind_of_command() {
     let kind = |c: &Command| match c {
         Command::SpawnRegiment { .. } => "SpawnRegiment",
@@ -123,6 +136,7 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Train { .. } => "Train",
         Command::Untrain { .. } => "Untrain",
         Command::Upgrade { .. } => "Upgrade",
+        Command::Research { .. } => "Research",
         Command::Rally { .. } => "Rally",
         Command::FallBack { .. } => "FallBack",
         Command::Brace { .. } => "Brace",
@@ -145,13 +159,16 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Rumour { .. } => "Rumour",
         Command::BuyItem { .. } => "BuyItem",
         Command::Rob { .. } => "Rob",
+        Command::KeepGrain => "KeepGrain",
         Command::HireCompany { .. } => "HireCompany",
         Command::DismissCompany { .. } => "DismissCompany",
         Command::Outbid { .. } => "Outbid",
         Command::FocusTower { .. } => "FocusTower",
         Command::SetGate { .. } => "SetGate",
         Command::Spillway { .. } => "Spillway",
+        Command::LeaveWall { .. } => "LeaveWall",
         Command::LightBeacon { .. } => "LightBeacon",
+        Command::Council { .. } => "Council",
         Command::BuildWall { .. } => "BuildWall",
         Command::DrawLine { .. } => "DrawLine",
         Command::PlanLine { .. } => "PlanLine",
@@ -169,7 +186,8 @@ fn the_goldens_cover_every_kind_of_command() {
         Command::Strike { .. } => "Strike",
         Command::Guard { .. } => "Guard",
     };
-    const KINDS: [&str; 66] = [
+    const KINDS: [&str; 70] = [
+        "KeepGrain",
         "SpawnRegiment",
         "MoveTo",
         "Attack",
@@ -204,7 +222,9 @@ fn the_goldens_cover_every_kind_of_command() {
         "FocusTower",
         "SetGate",
         "Spillway",
+        "LeaveWall",
         "LightBeacon",
+        "Council",
         "BuildWall",
         "DrawLine",
         "PlanLine",
@@ -236,6 +256,7 @@ fn the_goldens_cover_every_kind_of_command() {
         "Steer",
         "Strike",
         "Guard",
+        "Research",
     ];
     let seen: BTreeSet<&str> = goldens()
         .iter()
@@ -252,39 +273,43 @@ fn the_goldens_cover_every_kind_of_command() {
 /// rewritten by `cargo run --release -p gc_replay -- pin` (or by
 /// `scripts/rules-bump.py`, which also takes the next free version).
 const PINNED: (u32, &[(&str, u64)]) = (
-    127,
+    136,
     &[
-        ("conquest-companies-1v1", 0xf106c23e580581f7),
-        ("conquest-dam-1v1", 0xe4c5dbc242b3229b),
-        ("conquest-evolve-tithe-1v1", 0x4db0395ae08c5794),
-        ("conquest-frontier-1v1", 0x5ee43589b8ff5bce),
-        ("conquest-hamlets-1v1", 0xb5f3155ed8c5eb1c),
-        ("conquest-heroes-1v1", 0x8b7adca94aceb6c1),
-        ("conquest-heroes-possessed", 0x51f36e6b49941342),
-        ("conquest-mercenaries-1v1", 0xaab22f26b2c1f4c7),
-        ("conquest-prisoners-1v1", 0xe15cfdd463c07ab5),
-        ("conquest-ribcage-1v1", 0x74d7f07d3d19b00b),
-        ("conquest-river-1v1", 0x9d104990351aec3f),
-        ("conquest-siege-1v1", 0x1e6f708b38dc0c15),
-        ("conquest-titan-1v1", 0xdd1b0b270d231080),
-        ("field-1v1", 0xd349bf0b3d9d6882),
-        ("field-2v2", 0x1ea74cea5081a0b6),
-        ("field-8000pt-2v2", 0xdbba3eef4b3d3d31),
-        ("field-brace-1v1", 0x15ae65420431768d),
-        ("field-brigade-1v1", 0x21a81c07623285af),
-        ("field-champions-1v1", 0xb9463ce43b6159c2),
-        ("field-deploy-1v1", 0xbcdc81b83382f7b1),
-        ("field-fire-1v1", 0x9fc0f36dbf02171b),
-        ("field-flood-1v1", 0x1eb1efb9aec4caa5),
-        ("field-handover-2v2", 0xdf2fb30d19b2c484),
-        ("field-heroes-1v1", 0x33c11fac2d442f09),
-        ("field-new-orders-1v1", 0x6b7b1bb628129a85),
-        ("field-night-rain-1v1", 0x7d23a993c030007c),
-        ("field-orders-1v1", 0x7e9bd03514bbb664),
-        ("field-river-storm-1v1", 0x61aa8177e7c933ea),
-        ("field-woods-1v1", 0xdb87e4168799fc00),
-        ("restaged-1v1", 0xc26705aac4f2bbc1),
-        ("sandbox-tuning", 0x242610b725ebca20),
+        ("conquest-companies-1v1", 0xf3dd19b497124599),
+        ("conquest-dam-1v1", 0x16f8665effdb061c),
+        ("conquest-evolve-tithe-1v1", 0xcde1400c4a56040d),
+        ("conquest-frontier-1v1", 0x57e217e8b1f1ac39),
+        ("conquest-hamlets-1v1", 0xe51a609d91d8b3d3),
+        ("conquest-heroes-1v1", 0xcdb5de11817ce47f),
+        ("conquest-heroes-possessed", 0x1458d4f26865199a),
+        ("conquest-mercenaries-1v1", 0x52eff9225e59aa46),
+        ("conquest-pleas-1v1", 0xa017d68b269ea0d0),
+        ("conquest-prisoners-1v1", 0x92060e1e92ced2df),
+        ("conquest-research-1v1", 0x5a5768d777e5cdee),
+        ("conquest-ribcage-1v1", 0x198e6c80628ecf1f),
+        ("conquest-river-1v1", 0x49ad443c199e7b34),
+        ("conquest-siege-1v1", 0xca2e5d122eb63c67),
+        ("conquest-titan-1v1", 0x09c1e8a51a9f5381),
+        ("conquest-walls-1v1", 0xe27141b068e53e1d),
+        ("field-1v1", 0xd5804a367e8819b9),
+        ("field-2v2", 0xff555e1b1edd958b),
+        ("field-8000pt-2v2", 0xc58488e17daf7c2e),
+        ("field-abilities-1v1", 0xb0c66f9e93cf06a3),
+        ("field-brace-1v1", 0xabac2f0dfe3ab32d),
+        ("field-brigade-1v1", 0xb1cfec87829935d1),
+        ("field-champions-1v1", 0xfdce559e7b20049e),
+        ("field-deploy-1v1", 0xc2914bedd18c229d),
+        ("field-fire-1v1", 0x79569fd3a3319c8e),
+        ("field-flood-1v1", 0x1af3d57ccab9ee52),
+        ("field-handover-2v2", 0x9b24747d0b00c219),
+        ("field-heroes-1v1", 0x5b8e1d32d4a3711a),
+        ("field-new-orders-1v1", 0x1ef5c1b479c44526),
+        ("field-night-rain-1v1", 0x6594146f9a2d7b3c),
+        ("field-orders-1v1", 0x83058612a55bb388),
+        ("field-river-storm-1v1", 0xb6d2d99dbda4abbf),
+        ("field-woods-1v1", 0xe905935c6e4d5bf1),
+        ("restaged-1v1", 0xf4b2beeead1b2a50),
+        ("sandbox-tuning", 0xf0397ef5a4b6c9f7),
     ],
 );
 

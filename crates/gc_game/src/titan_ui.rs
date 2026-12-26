@@ -137,9 +137,14 @@ pub fn hermit_line() -> &'static str {
     "The hermit tells you where the next Tremor will open"
 }
 
-/// The news line for the Heart's beat.
-pub fn heartbeat_line() -> &'static str {
-    "The Titan's Heart beats: regiments near it heal"
+/// The news line for the Heart's beat, whether or not the Titan has begun
+/// to wake.
+pub fn heartbeat_line(woken: bool) -> &'static str {
+    if woken {
+        "The Titan's Heart beats: regiments near it heal, and everyone sees who stands there"
+    } else {
+        "The Titan's Heart beats: regiments near it heal"
+    }
 }
 
 /// The news line for a Shrine changing hands, as the viewer's side is
@@ -177,7 +182,7 @@ impl Running {
 
     /// The next Bloodseep the viewer knows of at `tick`: the one with a
     /// beacon, or the one a hermit told them of before it.
-    fn coming_seep(&self, tick: u32) -> Option<u16> {
+    pub(crate) fn coming_seep(&self, tick: u32) -> Option<u16> {
         (self.world.coming_seep(self.sandbox.side, tick)).map(|s| s.node)
     }
 
@@ -190,6 +195,10 @@ impl Running {
         let seen: Vec<bool> = (self.world.shrines().iter())
             .map(|s| self.sees(s.at))
             .collect();
+        let stoneless = (self.art.as_ref()).is_none_or(|art| art.landmarks.shrine.is_none());
+        // The Bloodseep's own model and its sparks (landmarks.rs) stand for
+        // the pillar, but for the Commander View, which has no sparks.
+        let pillar = self.commander || !self.own_seeps();
         let out = &mut self.instances;
         if self.world.titan().on() {
             for s in self.world.titan().seeps() {
@@ -200,13 +209,15 @@ impl Running {
                 } else if beacon == Some(s.node) {
                     // A pillar of amber light and a ring on the ground
                     // that breathes in and out.
-                    out.push(BoxInstance {
-                        pos: at.to_array(),
-                        facing: [0.0, 1.0],
-                        size: [0.3, 7.0, 0.3],
-                        color: [BEACON[0], BEACON[1], BEACON[2], 255],
-                        lift: 0.0,
-                    });
+                    if pillar {
+                        out.push(BoxInstance {
+                            pos: at.to_array(),
+                            facing: [0.0, 1.0],
+                            size: [0.3, 7.0, 0.3],
+                            color: [BEACON[0], BEACON[1], BEACON[2], 255],
+                            lift: 0.0,
+                        });
+                    }
                     let r = pulse_radius(tick, SEEP_TILES as f32 + 1.0);
                     push_dashed_ring(out, at, r, 16, [0.55, 0.06, 0.2], BEACON);
                 }
@@ -232,13 +243,16 @@ impl Running {
             };
             let color = shrine_color(sh.holder.map(|p| color_of(&self.parties, p)));
             push_dashed_ring(out, at, 1.8, RING_DASHES, [0.55, 0.06, 0.2], color);
-            out.push(BoxInstance {
-                pos: at.to_array(),
-                facing: [0.0, 1.0],
-                size: [0.35, 1.1, 0.35],
-                color: [color[0], color[1], color[2], 0],
-                lift: 0.0,
-            });
+            // Where the pack has no stone for it, a pillar.
+            if stoneless {
+                out.push(BoxInstance {
+                    pos: at.to_array(),
+                    facing: [0.0, 1.0],
+                    size: [0.35, 1.1, 0.35],
+                    color: [color[0], color[1], color[2], 0],
+                    lift: 0.0,
+                });
+            }
             if let Some((taker, secs)) = sh.taking {
                 let c = color_of(&self.parties, taker);
                 let lit = fill_dashes(secs);
@@ -342,7 +356,10 @@ impl Running {
                         lines.push(told(bloom_line()).at(p));
                     }
                 }
-                Event::Heartbeat { .. } => lines.push(told(heartbeat_line())),
+                Event::Heartbeat { .. } => {
+                    let woken = world.heart().is_some_and(|h| h.woken());
+                    lines.push(told(heartbeat_line(woken)));
+                }
                 Event::HermitTold { player, .. } if player == side => {
                     lines.push(told(hermit_line()));
                 }
@@ -422,7 +439,9 @@ mod tests {
     fn the_news_reads_plainly_and_only_the_viewers_shrines_count() {
         assert!(beacon_line().starts_with("The ground shakes"));
         assert_eq!(opened_line(), "A Bloodseep has opened");
-        assert!(heartbeat_line().contains("regiments near it heal"));
+        for woken in [false, true] {
+            assert!(heartbeat_line(woken).contains("regiments near it heal"));
+        }
         assert_eq!(shrine_line(true, false), Some("You took a Shrine"));
         assert_eq!(shrine_line(false, true), Some("You lost a Shrine"));
         assert_eq!(shrine_line(false, false), None);

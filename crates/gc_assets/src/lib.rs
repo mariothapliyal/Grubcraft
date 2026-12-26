@@ -19,10 +19,14 @@ extern crate alloc;
 
 pub mod anim;
 pub mod detail;
+pub mod effects;
 pub mod ground;
 pub mod manifest;
+pub mod material;
 pub mod model;
+pub mod portraits;
 pub mod scenery;
+pub mod shipped;
 mod table;
 mod writer;
 

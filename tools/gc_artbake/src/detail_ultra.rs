@@ -1,11 +1,10 @@
 //! The Ultra detail pack (`assets/detail-ultra.pak`, schema 2 of
 //! `gc_assets::detail`): the fifteen surface classes of `assets/detail.pak` at
 //! 512 px, real CC0 sets for ten of them and `scripts/gen_detail.py --ultra`
-//! for the rest, and a class map for each soldier material. Baked from the
+//! for the rest. Baked from the
 //! images `tools/ground_textures/prepare_detail_ultra.py` and
 //! `scripts/gen_detail.py --ultra` write into the shared folder's
-//! `detail-ultra/` (`<class>_d.png`, `<class>_n.png`, `classes.ron`, and
-//! `units/NN.png` from `tools/ground_textures/unit_classes.py`). See
+//! `detail-ultra/` (`<class>_d.png`, `<class>_n.png` and `classes.ron`). See
 //! `docs/31-surface-detail.md`.
 //!
 //! `gc_artbake --detail-ultra --out assets/detail-ultra.pak` bakes it and
@@ -22,7 +21,7 @@
 use std::path::{Path, PathBuf};
 
 use gc_assets::detail::{
-    ClassParams, DetailClass, DetailTables, ULTRA_SCHEMA, ULTRA_SIZE, UNIT_SIZE, UltraTables,
+    ClassParams, DetailClass, DetailTables, ULTRA_SCHEMA, ULTRA_SIZE, UltraTables,
     blocks_per_layer, mips_of,
 };
 use gc_assets::manifest::{Manifest, hash_hex};
@@ -47,7 +46,6 @@ const CLASSES_RON: &str = "classes.ron";
 #[derive(Deserialize)]
 struct Classes {
     side: u32,
-    unit_maps: usize,
     classes: Vec<ClassConfig>,
 }
 
@@ -89,10 +87,6 @@ fn classes(dir: &Path) -> Result<Classes, String> {
     Ok(cfg)
 }
 
-fn unit_name(n: usize) -> String {
-    format!("units/{n:02}.png")
-}
-
 /// Every image the pack is baked from, and `classes.ron`.
 fn sources(cfg: &Classes) -> Vec<String> {
     let mut all = vec![CLASSES_RON.to_string()];
@@ -100,7 +94,6 @@ fn sources(cfg: &Classes) -> Vec<String> {
         all.push(format!("{}_d.png", c.name));
         all.push(format!("{}_n.png", c.name));
     }
-    all.extend((0..cfg.unit_maps).map(unit_name));
     all
 }
 
@@ -193,22 +186,6 @@ fn bake_class(dir: &Path, name: &str) -> Result<[Vec<[u8; 16]>; 2], String> {
     Ok([compress(&albedo), compress(&relief)])
 }
 
-/// The class map of material `n`: the PNG's red channel.
-fn unit_map(dir: &Path, n: usize) -> Result<Vec<u8>, String> {
-    let path = dir.join(unit_name(n));
-    let img = load_png(&path)?;
-    let side = UNIT_SIZE as usize;
-    if img.width as usize != side || img.height as usize != side {
-        return Err(format!(
-            "{}: {} × {} texels, must be {side} × {side}",
-            path.display(),
-            img.width,
-            img.height
-        ));
-    }
-    Ok(img.rgba.chunks_exact(4).map(|p| p[0]).collect())
-}
-
 /// The pack's bytes, baked from the images in `dir`.
 pub fn bake(dir: &Path) -> Result<Vec<u8>, String> {
     let cfg = classes(dir)?;
@@ -234,10 +211,6 @@ pub fn bake(dir: &Path) -> Result<Vec<u8>, String> {
             tables.textures.extend_from_slice(&layer);
         }
     }
-    let mut unit_classes = Vec::new();
-    for n in 0..cfg.unit_maps {
-        unit_classes.extend(unit_map(dir, n)?);
-    }
     tables.ultra = Some(UltraTables {
         side: ULTRA_SIZE,
         layers_per_class: 2,
@@ -255,44 +228,12 @@ pub fn bake(dir: &Path) -> Result<Vec<u8>, String> {
                 reserved: 0.0,
             })
             .collect(),
-        unit_side: if cfg.unit_maps == 0 { 0 } else { UNIT_SIZE },
-        unit_classes,
+        unit_side: 0,
+        unit_classes: Vec::new(),
     });
     let mut pack = gc_assets::PackWriter::new();
     tables.write(&mut pack);
     Ok(pack.finish())
-}
-
-/// How many materials the soldier model pack beside `out` (`models.pak`) has,
-/// or `None` when it is not there. The class maps are numbered by it: the
-/// shader reads the map of material `n` for the model pack's material `n`, so
-/// the two counts must be equal (and `unit_classes.py` must list the materials
-/// in the order `gc_artbake` bakes them, which only a re-bake of both shows).
-fn soldier_materials(out: &Path) -> Result<Option<usize>, String> {
-    let path = out.with_file_name("models.pak");
-    let Ok(bytes) = std::fs::read(&path) else {
-        return Ok(None);
-    };
-    let mut store = vec![0u128; bytes.len().div_ceil(16)];
-    bytemuck::cast_slice_mut::<u128, u8>(&mut store)[..bytes.len()].copy_from_slice(&bytes);
-    let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-    let pack = gc_assets::Pack::parse(view).map_err(|e| format!("{}: {e}", path.display()))?;
-    let models = gc_assets::model::Models::from_pack(&pack)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Some(models.materials()))
-}
-
-/// The error for a class map count that is not the model pack's material
-/// count.
-fn unit_map_mismatch(maps: usize, out: &Path) -> Result<(), String> {
-    match soldier_materials(out)? {
-        Some(materials) if materials != maps => Err(format!(
-            "{maps} unit class maps but models.pak has {materials} materials: the maps are \
-             numbered by material, so a textured model added to or taken out of \
-             assets-src/models.ron needs unit_classes.py run again and the pack re-baked"
-        )),
-        _ => Ok(()),
-    }
 }
 
 fn repo_config(repo_src: &Path) -> Result<Vec<u8>, String> {
@@ -307,7 +248,6 @@ pub fn run(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
     }
     std::fs::write(out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
     let cfg = classes(&dir)?;
-    unit_map_mismatch(cfg.unit_maps, out)?;
     let mut m = Manifest::new();
     m.set("manifest", FORMAT);
     m.set("baker", &format!("gc_artbake detail-ultra {BAKER_VERSION}"));
@@ -327,18 +267,16 @@ pub fn run(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
     let header = "Written by `cargo run -p gc_artbake --release -- --detail-ultra` beside detail-ultra.pak\n\
         and checked by `cargo run -p gc_artbake -- --detail-ultra --check` in CI. Do not edit by hand.\n\
         Hashes are XXH3-128. Sources marked \"not in the repo\" are the images\n\
-        tools/ground_textures/prepare_detail_ultra.py, scripts/gen_detail.py --ultra and\n\
-        tools/ground_textures/unit_classes.py write into the project's shared folder (detail-ultra/),\n\
+        tools/ground_textures/prepare_detail_ultra.py and scripts/gen_detail.py --ultra write into the project's shared folder (detail-ultra/),\n\
         hashed by their decoded texels (another PNG encoder writes other bytes for the same picture);\n\
         CI cannot check them, so a change to one shows only in a re-bake.";
     let path = manifest_path(out);
     std::fs::write(&path, m.render(header)).map_err(|e| format!("{}: {e}", path.display()))?;
     println!(
-        "wrote {} ({:.1} MB): {} classes, {ULTRA_SIZE} px, BC7, {} unit class maps",
+        "wrote {} ({:.1} MB): {} classes, {ULTRA_SIZE} px, BC7",
         out.display(),
         bytes.len() as f64 / 1e6,
-        cfg.classes.len(),
-        cfg.unit_maps
+        cfg.classes.len()
     );
     Ok(())
 }
@@ -367,12 +305,10 @@ pub fn check(shared: &Path, repo_src: &Path, out: &Path) -> Result<(), String> {
     if let Err(e) = std::fs::read(out)
         .map_err(|e| format!("{}: {e}", out.display()))
         .and_then(|bytes| {
-            let mut store = vec![0u128; bytes.len().div_ceil(16)];
-            bytemuck::cast_slice_mut::<u128, u8>(&mut store)[..bytes.len()].copy_from_slice(&bytes);
-            let view = &bytemuck::cast_slice::<u128, u8>(&store)[..bytes.len()];
-            let pack = gc_assets::Pack::parse(view).map_err(|e| e.to_string())?;
-            let detail = gc_assets::detail::Detail::from_pack(&pack).map_err(|e| e.to_string())?;
-            unit_map_mismatch(detail.unit_maps(), out)
+            crate::packs::with_pack(&bytes, |pack| {
+                gc_assets::detail::Detail::from_pack(pack).map_err(|e| e.to_string())?;
+                Ok(())
+            })
         })
     {
         stale.found.push(e);
@@ -450,11 +386,5 @@ mod tests {
         let last = &chain[1].1;
         assert!(last[2] > 150, "roughness {last:?}");
         assert!((i32::from(last[0]) - 128).abs() <= 1, "tilt {last:?}");
-    }
-
-    #[test]
-    fn the_unit_maps_are_numbered_in_material_order() {
-        assert_eq!(unit_name(3), "units/03.png");
-        assert_eq!(unit_name(54), "units/54.png");
     }
 }

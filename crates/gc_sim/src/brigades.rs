@@ -29,7 +29,7 @@ use crate::combat::{Block, ELBOW_ROOM, OPEN_GROUND};
 use crate::formation::{GROUP_GAP, middle_of};
 use crate::hash::StateHasher;
 use crate::nav::{self, Nav};
-use crate::orders::Step;
+use crate::orders::{Step, Wait};
 use crate::regiments::Regiments;
 use crate::{MAX_PARTIES, PlayerId, Terrain, UnitStats};
 
@@ -153,6 +153,10 @@ const SLANT: Fx = Fx::from_int(2);
 /// How far behind where it was searched from a track begins, in tiles
 /// (see [`Brigade::lead_in`]).
 const LEAD_IN: Fx = Fx::from_int(30);
+
+/// How far before a bridge or a gate on its track a member leaves the body
+/// to go through in its own turn, in tiles.
+const PASSAGE: Fx = Fx::from_int(16);
 
 /// How long the first member of a brigade waits for a second to join,
 /// in ticks, before it is no brigade.
@@ -837,6 +841,18 @@ impl Brigades {
         regs.step_arc[i] = Fx::ZERO;
     }
 
+    /// Regiment slot `i` is in the water: it leaves its brigade, still on
+    /// its order (unless it has had another since the brigade last looked).
+    /// What it is to do once it is ashore (see [`Regiments::wait_ashore`]),
+    /// to be set when it has been halted or sent to the bank.
+    pub(crate) fn let_go(&mut self, regs: &mut Regiments, i: usize) -> Option<Wait> {
+        let set = self.members[i].set;
+        if self.slot(regs, i).is_some() && regs.target[i].is_none_or(|t| t == set) {
+            self.release(regs, i);
+        }
+        regs.wait_ashore(i)
+    }
+
     /// Regiment slot `i` leaves its brigade and marches on alone to where
     /// its order sent it.
     fn release(&mut self, regs: &mut Regiments, i: usize) {
@@ -1003,7 +1019,7 @@ impl Brigades {
             && (tick + slot as u32).is_multiple_of(WATCH_EVERY)
             && b.arc > b.start()
             && b.arc < b.total()
-            && !self.open_ahead(slot, owner, nav);
+            && !self.open_ahead(slot, self.tread(owner, regs), nav);
         if (near_end && !*searched) || watch {
             *searched = true;
             if watch {
@@ -1063,8 +1079,8 @@ impl Brigades {
                 let out = b.arrived()
                     && (!self.kept_up(regs, i, behind)
                         || ((tick + i as u32).is_multiple_of(SIGHT)
-                            && nav.open_around(owner, here, ELBOW_ROOM)
-                            && nav.clear_line(owner, here, self.members[i].end)));
+                            && nav.open_around(regs.tread(i), here, ELBOW_ROOM)
+                            && nav.clear_line(regs.tread(i), here, self.members[i].end)));
                 if self.members[i].arc + LEAD >= place || out {
                     self.release(regs, i);
                 }
@@ -1076,7 +1092,26 @@ impl Brigades {
                 return;
             }
         }
-        self.steer(slot, owner, regs, units, nav, tick);
+        // Over a bridge or through a gate each goes in its own turn (see
+        // [`crate::passages`]).
+        let b = self.pool[slot];
+        let mouth = (0..b.len as usize)
+            .find(|&k| b.cum[k] > b.tail && crate::passages::is_mouth(nav.passages(), b.track[k]));
+        if let Some(k) = mouth {
+            for n in 0..self.list.len() {
+                let i = self.list[n] as usize;
+                if self.members[i].arc + PASSAGE >= b.cum[k] {
+                    self.release(regs, i);
+                }
+            }
+            let of = &self.of;
+            self.list.retain(|&i| of[i as usize] == slot as u8 + 1);
+            if self.list.len() < 2 {
+                self.disband(regs, slot);
+                return;
+            }
+        }
+        self.steer(slot, regs, units, nav, tick);
     }
 
     /// Find the brigade in `slot` its track, from the member nearest the
@@ -1112,9 +1147,10 @@ impl Brigades {
         // all, and of each other from there, are the body's.
         if nav.has_map() {
             let centre = self.pool[slot].centre;
+            let tread = self.tread(owner, regs);
             let members = &self.members;
             let end = |i: u32| members[i as usize].end;
-            let mut found = to_front(&mut self.list, |i| nav.clear_line(owner, centre, end(i)));
+            let mut found = to_front(&mut self.list, |i| nav.clear_line(tread, centre, end(i)));
             if found == 0 {
                 // The middle itself is no ground to stand on (a building
                 // the army was sent at): from the place nearest it.
@@ -1125,7 +1161,7 @@ impl Brigades {
                 found = 1;
             }
             let found = chain(&mut self.list, found, |a, b| {
-                nav.clear_line(owner, end(a), end(b))
+                nav.clear_line(tread, end(a), end(b))
             });
             // (Where most are out of sight of each other the body is
             // being sent among buildings or broken ground, and nobody is
@@ -1205,11 +1241,12 @@ impl Brigades {
             berth = berth.max(regs.berth(units, i as usize));
         }
         let berth = berth.saturating_mul(2).min(nav::MAX_BERTH);
+        let tread = self.tread(owner, regs);
         let b = &mut self.pool[slot];
         b.drop_behind(b.tail.min(b.arc) - REACH);
         let from = b.track[b.len as usize - 1];
         let found = if nav.has_map() {
-            nav.track(owner, from, b.centre, berth, &mut self.leg)
+            nav.track(tread, from, b.centre, berth, &mut self.leg)
         } else {
             self.leg[0] = b.centre;
             Some((1, false))
@@ -1233,9 +1270,16 @@ impl Brigades {
         true
     }
 
+    /// What the members in `self.list` walk the map as together: a way the
+    /// heaviest of them can take (see [`nav::Load`]).
+    fn tread(&self, owner: PlayerId, regs: &Regiments) -> PlayerId {
+        let load = (self.list.iter()).map(|&i| regs.load(i as usize)).max();
+        nav::tread(owner, load.unwrap_or_default())
+    }
+
     /// Whether the track of the brigade in `slot` is still open ground
     /// for [`WATCH`] ahead of the anchor.
-    fn open_ahead(&self, slot: usize, owner: PlayerId, nav: &Nav) -> bool {
+    fn open_ahead(&self, slot: usize, tread: PlayerId, nav: &Nav) -> bool {
         let b = &self.pool[slot];
         let n = b.len as usize;
         let mut from = b.at(b.arc).0;
@@ -1249,7 +1293,7 @@ impl Brigades {
             } else {
                 b.track[k]
             };
-            if !nav.clear_line(owner, from, to) {
+            if !nav.clear_line(tread, from, to) {
                 return false;
             }
             if last {
@@ -1342,6 +1386,7 @@ impl Brigades {
 
         // The ground's width along the track, from ahead of the front.
         let top = b.arc - front + look;
+        let tread = self.tread(owner, regs);
         for k in 0..PROFILE {
             // (Behind where the track was searched from, as there, and
             // past its end as at its end: the lead-in and the line on
@@ -1349,7 +1394,7 @@ impl Brigades {
             let arc = (top - SAMPLE * k as i32).max(Fx::ZERO);
             let arc = if b.partial { arc } else { arc.min(b.total()) };
             let (p, dir) = b.at_smooth(arc);
-            self.room[k] = nav.room_sides(owner, p, Angle::of_vec(dir), reach, |q| terrain.wet(q));
+            self.room[k] = nav.room_sides(tread, p, Angle::of_vec(dir), reach, |q| terrain.wet(q));
         }
         // The least room right and left of the track between two points
         // along it.
@@ -1765,7 +1810,6 @@ impl Brigades {
     fn steer(
         &mut self,
         slot: usize,
-        owner: PlayerId,
         regs: &mut Regiments,
         units: &[UnitStats],
         nav: &mut Nav,
@@ -1801,7 +1845,7 @@ impl Brigades {
             let side = self.members[i].side + (across - self.members[i].side) * (ahead / FUNNEL);
             let lane = b.lane(full, side);
             if was == Mode::Plain || (tick + i as u32).is_multiple_of(SIGHT) {
-                let sees = |p: FxVec2| nav.clear_line(owner, here, p);
+                let sees = |p: FxVec2| nav.clear_line(regs.tread(i), here, p);
                 let found = if sees(lane) {
                     Some(Mode::Lane)
                 } else if sees(b.at(full).0) {
@@ -1853,7 +1897,7 @@ impl Brigades {
                 // for its place to come up, stopping the way for all
                 // behind it: it goes on through (the one before it
                 // permitting) and waits beyond.
-                if behind < -Fx::ONE && !nav.open_around(owner, here, OPEN_GROUND) {
+                if behind < -Fx::ONE && !nav.open_around(regs.tread(i), here, OPEN_GROUND) {
                     along = along.max(b.pace);
                 }
                 // The anchor in, it closes up to its place as fast as it
@@ -1899,20 +1943,6 @@ impl Brigades {
             regs.pace[i] = pace;
             self.members[i].set = target;
             self.members[i].paced = pace;
-        }
-    }
-
-    /// Bring in the brigades of `from` (a world on the same map) with the
-    /// regiments `copied` says were copied here, slot for slot.
-    pub(crate) fn copy_from(&mut self, from: &Brigades, copied: impl Fn(usize) -> bool) {
-        self.pool.clone_from(&from.pool);
-        self.live = from.live;
-        for i in 0..self.of.len().min(from.of.len()) {
-            if !copied(i) {
-                continue;
-            }
-            self.of[i] = from.of[i];
-            self.members[i] = from.members[i];
         }
     }
 

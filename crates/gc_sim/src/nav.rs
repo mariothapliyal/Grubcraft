@@ -47,6 +47,8 @@ use core::cmp::Reverse;
 
 use gc_fixed::{Angle, Fx, FxVec2};
 
+use crate::orders::Wait;
+use crate::passages::{self, Passage};
 use crate::regiments::Regiments;
 use crate::room::Room;
 use crate::structures::Refusal;
@@ -197,9 +199,12 @@ pub(crate) const DIRS: [(i32, i32); 8] = [
 mod cells;
 #[path = "nav_reblock.rs"]
 mod reblock;
+#[path = "nav_sector.rs"]
+mod sector;
 use cells::Cells;
 use reblock::Areas;
 pub(crate) use reblock::Door;
+use sector::SectorSearch;
 
 /// The walkable map and its portal graph. Built when the match starts, and
 /// shared with any scratch world on the same map (see [`Nav::sharing`]);
@@ -230,6 +235,10 @@ struct Grid {
     /// Deep-water cells low water has made wadeable (see
     /// [`Nav::set_exposed_all`]). Empty until the first low water.
     exposed: Cells<bool>,
+    /// How many things bar each cell to those who walk this grid (ice, a
+    /// high ford: see [`Nav::set_barred_all`]). Empty but on a grid of heavy
+    /// loads.
+    barred: Cells<u8>,
     /// Finished bridge tiles on each cell (see [`Nav::set_bridged_all`]):
     /// open at [`DECK`] cost over deep water or a flood, unless a building
     /// stands there too. Empty until the first bridge.
@@ -287,7 +296,12 @@ impl Grid {
         self.flooded.get(c).copied().unwrap_or(false)
     }
 
-    /// Whether low water has made cell `c` wadeable.
+    /// Whether cell `c` is barred to those who walk this grid.
+    fn is_barred(&self, c: usize) -> bool {
+        self.barred.get(c).is_some_and(|&n| n > 0)
+    }
+
+    /// Whether low water or ice has made cell `c` passable.
     fn is_exposed(&self, c: usize) -> bool {
         self.exposed.get(c).copied().unwrap_or(false)
     }
@@ -695,10 +709,6 @@ struct Search {
     g: Vec<u32>,
     parent: Vec<u32>,
     seen: Vec<u32>,
-    /// Cells [`Search::reach`] is done once it has settled (marked with
-    /// its stamp), and the weights it reads.
-    want: Vec<u32>,
-    weights: Vec<u32>,
     stamp: u32,
     /// [`SECTOR_HEAP`] entries at most.
     heap: BinaryHeap<Reverse<(u32, u32)>>,
@@ -719,6 +729,8 @@ struct Search {
     /// Sectors linked during a change made on several grids, kept while
     /// it lasts (see [`Search::linked`]); `None` at any other time.
     linked: Option<Vec<Linked>>,
+    /// Room for [`Grid::sector_costs`].
+    within: SectorSearch,
 }
 
 /// A sector's links within it as [`Grid::sector_costs`] found them, and
@@ -783,8 +795,6 @@ impl Search {
         self.g.fill(0);
         self.parent.fill(NONE);
         self.seen.fill(0);
-        self.want.fill(0);
-        self.weights.fill(0);
         self.stamp = 0;
         self.heap.clear();
         self.node_g.fill(0);
@@ -811,8 +821,6 @@ impl Search {
             g: vec![0; cells],
             parent: vec![NONE; cells],
             seen: vec![0; cells],
-            want: vec![0; cells],
-            weights: vec![0; cells],
             stamp: 0,
             heap: BinaryHeap::with_capacity(SECTOR_HEAP),
             node_g: vec![0; 2],
@@ -826,19 +834,20 @@ impl Search {
             chain: Room::of(CHAIN_CAPACITY),
             work: 0,
             linked: None,
+            within: SectorSearch::new(),
         }
     }
 
     /// The links of sector `sec`, with nodes at `cells`, found earlier in
-    /// this change on a grid whose sector weighed the same as the weights
-    /// [`Search::weigh`] just noted: a sector's links depend on nothing
+    /// this change on a grid whose sector weighed the same as the one
+    /// `within` just weighed: a sector's links depend on nothing
     /// else. (Which of its nodes share an area only spares searches for
     /// nodes that can't be reached.) A gate swinging changes the same
     /// sectors alike on every grid that sees it shut, so each is searched
     /// once, not once a side.
     fn linked(&self, sec: u32, cells: &[u32]) -> Option<&[u32]> {
         (self.linked.as_ref()?.iter())
-            .find(|l| l.sec == sec && l.cells == cells && l.weights == self.weights)
+            .find(|l| l.sec == sec && l.cells == cells && l.weights == self.within.weights())
             .map(|l| l.costs.as_slice())
     }
 
@@ -848,7 +857,7 @@ impl Search {
         if let Some(linked) = &mut self.linked {
             linked.push(Linked {
                 sec,
-                weights: self.weights.clone(),
+                weights: self.within.weights().to_vec(),
                 cells,
                 costs: costs.to_vec(),
             });
@@ -860,7 +869,11 @@ impl Search {
     /// whether the goal was reached (true without a goal). Afterwards
     /// [`Search::cost_to`] gives the cost to each cell reached.
     fn sector(&mut self, grid: &Grid, sec: u32, from: u32, to: Option<u32>, berth: u8) -> bool {
-        self.next_stamp();
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.seen.fill(0);
+            self.stamp = 1;
+        }
         let (x0, y0, x1, y1) = grid.sector_bounds(sec);
         let local = |c: u32| {
             let (x, y) = grid.xy(c);
@@ -909,98 +922,6 @@ impl Search {
             }
         }
         to.is_none()
-    }
-
-    /// A fresh stamp for a search's marks.
-    fn next_stamp(&mut self) {
-        self.stamp = self.stamp.wrapping_add(1);
-        if self.stamp == 0 {
-            self.seen.fill(0);
-            self.want.fill(0);
-            self.stamp = 1;
-        }
-    }
-
-    /// Note sector `sec`'s weights for `berth` (see [`Grid::weight`]), 0
-    /// on cells that aren't open, for [`Search::reach`]: one sector's
-    /// worth of searches reads them instead of working each out again.
-    fn weigh(&mut self, grid: &Grid, sec: u32, berth: u8) {
-        let (x0, y0, x1, y1) = grid.sector_bounds(sec);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let c = grid.idx(x, y);
-                let w = if grid.open_cell(c) {
-                    grid.weight(c, berth)
-                } else {
-                    0
-                };
-                self.weights[((y - y0) * SECTOR + (x - x0)) as usize] = w;
-            }
-        }
-    }
-
-    /// [`Search::sector`] with no goal over the weights [`Search::weigh`]
-    /// noted for sector `sec`, stopping once it has settled every cell of
-    /// `wanted` (all in the sector): their costs from `from` are known
-    /// then (other cells' may not be), or every reachable cell's if some
-    /// of `wanted` can't be reached.
-    fn reach(&mut self, grid: &Grid, sec: u32, from: u32, wanted: &[u32]) {
-        self.next_stamp();
-        let (x0, y0, x1, y1) = grid.sector_bounds(sec);
-        let (w, h) = (x1 - x0, y1 - y0);
-        let local = |c: u32| {
-            let (x, y) = grid.xy(c);
-            ((y - y0) * SECTOR + (x - x0)) as usize
-        };
-        let mut unsettled = 0;
-        for &c in wanted {
-            let l = local(c);
-            if self.want[l] != self.stamp {
-                self.want[l] = self.stamp;
-                unsettled += 1;
-            }
-        }
-        self.heap.clear();
-        let l0 = local(from);
-        self.seen[l0] = self.stamp;
-        self.g[l0] = 0;
-        self.heap.push(Reverse((0, l0 as u32)));
-        let open = |weights: &[u32], x: i32, y: i32| {
-            x >= 0 && y >= 0 && x < w && y < h && weights[(y * SECTOR + x) as usize] > 0
-        };
-        while let Some(Reverse((g, l))) = self.heap.pop() {
-            let l = l as usize;
-            if g != self.g[l] {
-                continue; // a stale entry
-            }
-            if self.want[l] == self.stamp {
-                self.want[l] = 0;
-                unsettled -= 1;
-                if unsettled == 0 {
-                    return;
-                }
-            }
-            let (x, y) = (l as i32 % SECTOR, l as i32 / SECTOR);
-            let here = self.weights[l];
-            for (k, &(dx, dy)) in DIRS.iter().enumerate() {
-                let (nx, ny) = (x + dx, y + dy);
-                if !open(&self.weights, nx, ny) {
-                    continue;
-                }
-                let diagonal = k >= 4;
-                if diagonal && !(open(&self.weights, x + dx, y) && open(&self.weights, x, y + dy)) {
-                    continue;
-                }
-                let nl = (ny * SECTOR + nx) as usize;
-                let ng = g + if diagonal { 7 } else { 5 } * (here + self.weights[nl]);
-                if (self.seen[nl] != self.stamp || ng < self.g[nl]) && self.heap.len() < SECTOR_HEAP
-                {
-                    self.seen[nl] = self.stamp;
-                    self.g[nl] = ng;
-                    self.heap.push(Reverse((ng, nl as u32)));
-                }
-            }
-        }
     }
 
     /// Cost to `c` found by the last [`Search::sector`] in sector `sec`.
@@ -1170,6 +1091,32 @@ enum Route {
     Rerouting,
 }
 
+/// How a regiment weighs on the ground it walks: some ground bears the
+/// lighter ones only (thick ice, a ford running high).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Load {
+    /// Foot and light horse: they go wherever the ground is open.
+    #[default]
+    Foot = 0,
+    /// Heavy cavalry and monsters: ice won't bear them.
+    Heavy = 1,
+    /// Siege engines: nor will they go into a ford that runs high.
+    Engine = 2,
+}
+
+/// How many [`Load`]s there are.
+const LOADS: usize = 3;
+const VIEWS: usize = LOADS * MAX_PARTIES;
+type Views = [u8; VIEWS];
+
+/// What a regiment of `owner`'s that weighs `load` walks the map as: the
+/// party every question asked of [`Nav`] takes. The owner alone asks as
+/// foot.
+#[inline]
+pub fn tread(owner: PlayerId, load: Load) -> PlayerId {
+    load as u8 * MAX_PARTIES as u8 + owner
+}
+
 /// The map's walkable ground and every regiment's route.
 ///
 /// Every side walks the same grid until a gate goes up. A gate is a door:
@@ -1186,24 +1133,35 @@ enum Route {
 /// without cloning the match's `Nav` buffers on the caller thread.
 #[derive(Clone)]
 pub(crate) struct NavSnapshot {
+    built: passages::Built,
+    passages: Arc<Vec<Passage>>,
     grids: Vec<Arc<Grid>>,
-    view: [u8; MAX_PARTIES],
+    view: Views,
     side: [u8; MAX_PARTIES],
     parties: u8,
+    barred: [u32; LOADS],
 }
 
 #[derive(Clone)]
 pub struct Nav {
+    /// The decks and gates standing, and the passages they make (see
+    /// [`crate::passages`]): worked out from them, not state.
+    built: passages::Built,
+    passages: Arc<Vec<Passage>>,
     /// The grid each side may walk; empty on an open plane with no map
     /// (tests), where everyone walks straight. The first is shared by every
     /// side without one of its own.
     grids: Vec<Arc<Grid>>,
-    /// Which of `grids` each party walks.
-    view: [u8; MAX_PARTIES],
+    /// Which of `grids` each party walks, for each load (see [`tread`]).
+    view: Views,
     /// Each party's side, as a mask of parties: itself and its allies.
     side: [u8; MAX_PARTIES],
     /// The parties in the match, as a mask.
     parties: u8,
+    /// Tiles barred to each load past [`Load::Foot`] (see
+    /// [`Nav::set_barred_all`]): the load walks grids of its own while there
+    /// are any.
+    barred: [u32; LOADS],
     search: Search,
     route: Vec<Route>,
     /// The target, as it is now.
@@ -1225,6 +1183,17 @@ pub struct Nav {
     /// Work done this tick before the routes are planned (see
     /// [`Nav::track`]), taken out of their budget.
     owed: u32,
+    /// Ground freed since [`Nav::take_freed`] was last asked.
+    freed: Freed,
+}
+
+/// Whether ways may have opened that were shut.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Freed {
+    /// Over water: it fell, froze or was bridged.
+    pub(crate) water: bool,
+    /// Through what was built: a gate opened, a wall or building fell.
+    pub(crate) built: bool,
 }
 
 /// Regiments waiting for a search, oldest first: a ring buffer with room
@@ -1308,15 +1277,10 @@ impl Queue {
 impl Nav {
     /// `costs` holds one cost per cell, row by row, for a map `map_tiles`
     /// tiles across ([`CELLS_PER_TILE`] cells per tile). Empty means an open
-    /// plane with no obstacles.
-    pub fn new(costs: &[u8], map_tiles: u32, regiments: usize) -> Nav {
-        Nav::standing(costs, map_tiles, regiments, core::iter::empty(), Vec::new())
-    }
-
-    /// [`Nav::new`] with something already standing on each of `standing`'s
-    /// tiles (`[x, y, w, d]`, those on the map), as a building would
-    /// ([`Nav::set_built`]): thicket, which clearing takes away; and the
-    /// tiles' `going` (see [`going_of`]; empty for all open going).
+    /// plane with no obstacles. Something already stands on each of
+    /// `standing`'s tiles (`[x, y, w, d]`, those on the map), as a building
+    /// would ([`Nav::set_built`]): thicket, which clearing takes away. `going`
+    /// is the tiles' going (see [`going_of`]; empty for all open going).
     pub(crate) fn standing(
         costs: &[u8],
         map_tiles: u32,
@@ -1341,9 +1305,12 @@ impl Nav {
     /// worlds, see `World::scratch`).
     pub fn sharing(&self, regiments: usize) -> Nav {
         let mut nav = Nav::on(self.grids.clone(), regiments);
+        nav.built = self.built.clone();
+        nav.passages = self.passages.clone();
         nav.view = self.view;
         nav.side = self.side;
         nav.parties = self.parties;
+        nav.barred = self.barred;
         nav
     }
 
@@ -1351,19 +1318,25 @@ impl Nav {
     /// [`crate::ScratchSnapshot`].
     pub(crate) fn snapshot(&self) -> NavSnapshot {
         NavSnapshot {
+            built: self.built.clone(),
+            passages: self.passages.clone(),
             grids: self.grids.clone(),
             view: self.view,
             side: self.side,
             parties: self.parties,
+            barred: self.barred,
         }
     }
 
     /// Build a fresh `Nav` sharing `snap`'s walkable grids for `regiments`.
     pub(crate) fn from_snapshot(snap: &NavSnapshot, regiments: usize) -> Nav {
         let mut nav = Nav::on(snap.grids.clone(), regiments);
+        nav.built = snap.built.clone();
+        nav.passages = snap.passages.clone();
         nav.view = snap.view;
         nav.side = snap.side;
         nav.parties = snap.parties;
+        nav.barred = snap.barred;
         nav
     }
 
@@ -1371,11 +1344,14 @@ impl Nav {
     /// shared grids for `regiments`, keeping existing heap allocations when
     /// they already fit.
     pub(crate) fn reset_sharing(&mut self, snap: &NavSnapshot, regiments: usize) {
+        self.built.clone_from(&snap.built);
+        self.passages = snap.passages.clone();
         self.grids.clear();
         self.grids.extend(snap.grids.iter().cloned());
         self.view = snap.view;
         self.side = snap.side;
         self.parties = snap.parties;
+        self.barred = snap.barred;
         self.search.reset_for_grids(&self.grids);
         self.route.clear();
         self.route.resize(regiments, Route::Idle);
@@ -1394,13 +1370,17 @@ impl Nav {
         self.queue.reset(regiments);
         self.later.reset(regiments);
         self.owed = 0;
+        self.freed = Freed::default();
     }
 
     fn on(grids: Vec<Arc<Grid>>, regiments: usize) -> Nav {
         let search = Search::for_grids(&grids);
         Nav {
+            built: passages::Built::default(),
+            passages: Arc::new(Vec::new()),
             grids,
-            view: [0; MAX_PARTIES],
+            view: [0; VIEWS],
+            barred: [0; LOADS],
             side: core::array::from_fn(|p| 1 << p),
             parties: u8::MAX,
             search,
@@ -1414,6 +1394,7 @@ impl Nav {
             queue: Queue::new(regiments),
             later: Queue::new(regiments),
             owed: 0,
+            freed: Freed::default(),
         }
     }
 
@@ -1559,7 +1540,8 @@ impl Nav {
     ) -> Option<(usize, bool)> {
         let grid = grid_for(&self.grids, &self.view, party)?;
         let before = core::mem::take(&mut self.search.work);
-        let found = find(grid, &mut self.search, from, to, berth, out);
+        let found = find(grid, &mut self.search, from, to, berth, out)
+            .map(|f| through(grid, &self.passages, from, out, f));
         self.owed += core::mem::replace(&mut self.search.work, before);
         found
     }
@@ -1712,10 +1694,14 @@ impl Nav {
     /// on them (always, with no map). Thicket stands on its tiles too (see
     /// [`Nav::standing`]), and is cleared before a building goes up, and a
     /// gate replaces its owner's wall tiles, so `spare` says how many of the
-    /// things standing on a tile will be gone by then.
+    /// things standing on a tile will be gone by then. One that `leans` (a
+    /// tile of a drawn line) needs only some of its ground to be walkable:
+    /// it goes right up to a cliff or the water, and shuts the strip of
+    /// bank there.
     pub(crate) fn footing(
         &self,
         tiles: [i32; 4],
+        leans: bool,
         spare: impl Fn(i32, i32) -> u8,
     ) -> Result<(), Refusal> {
         // Buildings and thicket stand on every side's grid alike.
@@ -1725,7 +1711,13 @@ impl Nav {
         let [x0, y0, x1, y1] = g.cells(tiles).ok_or(Refusal::OffMap)?;
         let cells = || (y0..y1).flat_map(move |cy| (x0..x1).map(move |cx| (cx, cy)));
         let at = |(cx, cy)| g.idx(cx, cy) as usize;
-        if cells().any(|c| g.ground[at(c)] == BLOCKED || g.is_flooded(at(c))) {
+        let rough = |c| g.ground[at(c)] == BLOCKED;
+        let off = if leans {
+            cells().all(rough)
+        } else {
+            cells().any(rough)
+        };
+        if off || cells().any(|c| g.is_flooded(at(c))) {
             return Err(Refusal::Rough);
         }
         // Nothing is built on a bridge.
@@ -1844,11 +1836,8 @@ impl Nav {
                 match self.route[i] {
                     // Keep aiming at the target unless the route ends
                     // short of it (the target was on blocked ground).
-                    Route::Waypoints if !self.partial[i] => {
-                        let last = i * MAX_WAYPOINTS + self.way_len[i] as usize - 1;
-                        if self.way[last] == self.goal[i] {
-                            self.way[last] = t;
-                        }
+                    Route::Waypoints if !self.partial[i] && !self.ends_short(i) => {
+                        self.way[i * MAX_WAYPOINTS + usize::from(self.way_len[i]) - 1] = t;
                     }
                     // Tried again once the target is somewhere else.
                     Route::Failed => continue,
@@ -1893,10 +1882,13 @@ impl Nav {
                 continue;
             }
             served += 1;
+            self.wait_or_not(i, t, regs);
             let way = &mut self.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS];
             let berth = regs.berth(units, i);
-            let grid = grid_for(&self.grids, &self.view, regs.owner[i]).expect("a map");
-            match find(grid, &mut self.search, regs.position[i], t, berth, way) {
+            let grid = grid_for(&self.grids, &self.view, regs.tread(i)).expect("a map");
+            let from = regs.position[i];
+            let found = find(grid, &mut self.search, from, t, berth, way);
+            match found.map(|f| through(grid, &self.passages, from, way, f)) {
                 Some((len, partial)) => {
                     self.route[i] = Route::Waypoints;
                     self.way_len[i] = len as u8;
@@ -1918,16 +1910,83 @@ impl Nav {
         }
     }
 
+    /// Slot `i` is about to look for its way to `t`: if every way there is
+    /// shut, it keeps the march to take up again (see `World::ways_open`),
+    /// going meanwhile as near as it can.
+    fn wait_or_not(&self, i: usize, t: FxVec2, regs: &mut Regiments) {
+        // (One that waits already may only be walking back to its place.)
+        let Some(march) = regs.march(i).filter(|_| regs.plan(i).waits.is_none()) else {
+            return;
+        };
+        let grid = grid_for(&self.grids, &self.view, regs.tread(i)).expect("a map");
+        let goal = grid.cell_at(t);
+        // (Sent onto a wall or into a river, it is there once beside it.)
+        let ground = grid.open_cell(goal) || grid.is_flooded(goal as usize);
+        if ground && !self.way_to(regs.tread(i), regs.position[i], t) {
+            regs.set_wait(i, Some(Wait { march, open: false }));
+        }
+    }
+
+    /// Whether `party`'s regiments can walk from `from` to `to` itself (or
+    /// to it from the open ground nearest `from`), at no cost of a search.
+    pub(crate) fn way_to(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
+        let Some(grid) = self.grid_of(party) else {
+            return true;
+        };
+        let goal = grid.cell_at(to);
+        if !grid.open_cell(goal) {
+            return false;
+        }
+        let start = grid.cell_at(from);
+        let start = if grid.open_cell(start) {
+            Some(start)
+        } else {
+            grid.nearest_open(start, None, SNAP_GOAL, &mut 0)
+        };
+        start.is_some_and(|c| grid.area.get(c as usize) == grid.area.get(goal as usize))
+    }
+
+    /// Whether slot `i`'s way ends as near as it could get to its goal.
+    pub(crate) fn ends_short(&self, i: usize) -> bool {
+        self.route[i] == Route::Waypoints
+            && !self.partial[i]
+            && self.way[i * MAX_WAYPOINTS + usize::from(self.way_len[i]) - 1] != self.goal[i]
+    }
+
+    /// The search work done this tick.
+    #[cfg(test)]
+    pub(crate) fn worked(&self) -> u32 {
+        self.search.work
+    }
+
+    /// Make changes with `f`, whatever ground they free counted as freed
+    /// by `water`, or else by what was built.
+    pub(crate) fn freeing(&mut self, water: bool, f: impl FnOnce(&mut Nav)) {
+        let was = self.take_freed();
+        f(self);
+        let any = self.freed != Freed::default();
+        self.freed = Freed {
+            water: was.water || any && water,
+            built: was.built || any && !water,
+        };
+    }
+
+    /// What was freed since this was last asked.
+    pub(crate) fn take_freed(&mut self) -> Freed {
+        core::mem::take(&mut self.freed)
+    }
+
     /// Whether slot `i`'s regiment can walk straight at `t`, keeping its
     /// berth from blocked ground (or as much of it as it has where it
     /// stands and `t` has).
     fn in_sight(&mut self, i: usize, t: FxVec2, regs: &Regiments, units: &[UnitStats]) -> bool {
-        let grid = grid_for(&self.grids, &self.view, regs.owner[i]).expect("a map");
+        let grid = grid_for(&self.grids, &self.view, regs.tread(i)).expect("a map");
         let here = regs.position[i];
         let (from, to) = (grid.cell_at(here), grid.cell_at(t));
         let need = grid.need(from, to, regs.berth(units, i));
         grid.open_cell(from)
             && grid.open_cell(to)
+            && !passages::on_way(&self.passages, here, t)
             && grid.segment_within(here, t, need, u8::MAX, &mut self.search.work)
     }
 
@@ -1964,7 +2023,7 @@ impl Nav {
     /// Whether `party`'s regiments can walk from `from` to one that stands
     /// at `to` (or, if it stands on blocked ground, to beside it). True
     /// where that can't be told (no map, or no open ground near `from`).
-    pub(crate) fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
+    pub fn joined(&self, party: PlayerId, from: FxVec2, to: FxVec2) -> bool {
         let Some(grid) = self.grid_of(party) else {
             return true;
         };
@@ -1997,7 +2056,7 @@ impl Nav {
         if self.queue.len == 0 {
             return;
         }
-        let Some(grid) = grid_for(&self.grids, &self.view, regs.owner[i]) else {
+        let Some(grid) = grid_for(&self.grids, &self.view, regs.tread(i)) else {
             return;
         };
         let (from, to) = (regs.position[i], self.goal[i]);
@@ -2012,14 +2071,16 @@ impl Nav {
         };
         let berth = regs.berth(units, i);
         let first = self.way[i * MAX_WAYPOINTS];
-        let (owner, len) = (regs.owner[i], usize::from(self.way_len[i]));
+        let len = usize::from(self.way_len[i]);
+        // (Heavier loads walk the same grid as foot while nothing bars them.)
+        let walks = |j: usize| (regs.owner[j], self.view[usize::from(regs.tread(j))]);
         // Those lent the route wait for their own behind the rest, in the
         // order they were queued.
         self.queue.retain(|j| {
             let Some(t) = regs.target[j].filter(|_| self.route[j] == Route::Waiting) else {
                 return true;
             };
-            if regs.owner[j] != owner
+            if walks(j) != walks(i)
                 || !near(regs.position[j], from)
                 || !near(t, to)
                 || regs.berth(units, j) > berth
@@ -2094,6 +2155,19 @@ impl Nav {
             (Route::Waypoints | Route::Rerouting, 0) => self.stop(i),
             _ => {}
         }
+    }
+
+    /// The waypoints slot `i` has still to walk; none on a straight walk.
+    pub(crate) fn waypoints(&self, i: usize) -> &[FxVec2] {
+        match self.route.get(i) {
+            Some(Route::Waypoints | Route::Rerouting) => self.ahead(i),
+            _ => &[],
+        }
+    }
+
+    /// The passages there are (see [`crate::passages`]).
+    pub(crate) fn passages(&self) -> &[Passage] {
+        &self.passages
     }
 
     /// The waypoints slot `i` has still to walk.
@@ -2175,40 +2249,14 @@ impl Nav {
             .is_some_and(|g| g.cost[g.cell_at(p) as usize] == BLOCKED)
     }
 
+    /// Whether a flood has shut the ground at `p` (never with no map).
+    pub(crate) fn flooded(&self, p: FxVec2) -> bool {
+        (self.grids.first()).is_some_and(|g| g.is_flooded(g.cell_at(p) as usize))
+    }
+
     /// Regiment slot `i` was stopped by blocked ground: find a new route.
     pub(crate) fn lost(&mut self, i: usize) {
         self.stop(i);
-    }
-
-    /// Give regiment slot `i` the route it has in `from`, a world on the same
-    /// map; if it is waiting for a search there, it waits here too (behind
-    /// any copied before it).
-    pub(crate) fn copy_route(&mut self, from: &Nav, i: usize) {
-        self.route[i] = from.route[i];
-        self.goal[i] = from.goal[i];
-        self.found[i] = from.found[i];
-        self.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS]
-            .copy_from_slice(&from.way[i * MAX_WAYPOINTS..][..MAX_WAYPOINTS]);
-        self.way_len[i] = from.way_len[i];
-        self.way_next[i] = from.way_next[i];
-        self.partial[i] = from.partial[i];
-    }
-
-    /// Queue the searches waiting in `from` for the regiments `copied` says
-    /// were copied here, in the same order.
-    pub(crate) fn copy_queue(&mut self, from: &Nav, copied: impl Fn(usize) -> bool) {
-        for i in from.queue.iter() {
-            let i = i as usize;
-            if copied(i) {
-                self.queue.push(i);
-            }
-        }
-        for i in from.later.iter() {
-            let i = i as usize;
-            if copied(i) {
-                self.later.push(i);
-            }
-        }
     }
 
     pub(crate) fn hash_into(&self, h: &mut StateHasher) {
@@ -2231,6 +2279,9 @@ impl Nav {
                 h.i32(p.x.raw());
                 h.i32(p.y.raw());
             }
+        }
+        if self.freed != Freed::default() {
+            h.u8(u8::from(self.freed.water) | u8::from(self.freed.built) << 1);
         }
         for queue in [&self.queue, &self.later] {
             h.u32(queue.len as u32);
@@ -2276,13 +2327,26 @@ pub(crate) fn going_of(terrain: &crate::Terrain, map_tiles: u32) -> Vec<u8> {
 }
 
 /// The grid of `grids` that `party`'s regiments walk, as `view` says.
-fn grid_for<'a>(
-    grids: &'a [Arc<Grid>],
-    view: &[u8; MAX_PARTIES],
-    party: PlayerId,
-) -> Option<&'a Grid> {
+fn grid_for<'a>(grids: &'a [Arc<Grid>], view: &Views, party: PlayerId) -> Option<&'a Grid> {
     let v = view.get(usize::from(party)).copied().unwrap_or(0);
     grids.get(usize::from(v)).map(|g| &**g)
+}
+
+/// The way [`find`] found, laid through the middle of the passages it goes
+/// through (see [`crate::passages`]).
+fn through(
+    grid: &Grid,
+    passages: &[Passage],
+    from: FxVec2,
+    way: &mut [FxVec2],
+    (n, partial): (usize, bool),
+) -> (usize, bool) {
+    if passages.is_empty() {
+        return (n, partial);
+    }
+    let open = |a, b| grid.segment_within(a, b, CLEARANCE, u8::MAX, &mut 0);
+    let (n, cut) = passages::guide(passages, from, way, n, open);
+    (n, partial || cut)
 }
 
 /// Find a route from `from` to `to` for a regiment wanting `berth` (cells
@@ -2691,6 +2755,7 @@ impl Grid {
             opened: Cells::none(),
             flooded: Cells::none(),
             exposed: Cells::none(),
+            barred: Cells::none(),
             bridged: Cells::none(),
             frozen: false,
             clear: Cells::new(n, 0),
@@ -2913,8 +2978,7 @@ impl Grid {
     /// The walking cost between every two portal nodes of sector `sec`
     /// inside it (row by row, in the sector's order; [`NONE`] where there
     /// is no way). A way costs the same both ways, so each node's search
-    /// only looks for the nodes after it, in its own area, and stops once
-    /// it has found them.
+    /// only looks for the nodes after it, in its own area.
     fn sector_costs(&self, search: &mut Search, sec: usize) -> Vec<u32> {
         let nodes = self.nodes_in(sec);
         let n = nodes.len();
@@ -2922,42 +2986,37 @@ impl Grid {
         if n < 2 {
             return costs;
         }
-        search.weigh(self, sec as u32, GRAPH_BERTH);
-        // The nodes' cells, while the search keeps sectors it links.
-        let cells: Option<Vec<u32>> = (search.linked.is_some())
-            .then(|| nodes.iter().map(|&u| self.node_cell[u as usize]).collect());
-        if let Some(found) = cells.as_deref().and_then(|c| search.linked(sec as u32, c)) {
+        let (x0, y0, x1, y1) = self.sector_bounds(sec as u32);
+        search.within.weigh(x1 - x0, y1 - y0, |x, y| {
+            let c = self.idx(x0 + x, y0 + y);
+            if self.open_cell(c) {
+                self.weight(c, GRAPH_BERTH)
+            } else {
+                0
+            }
+        });
+        let cells: Vec<u32> = nodes.iter().map(|&u| self.node_cell[u as usize]).collect();
+        if let Some(found) = search.linked(sec as u32, &cells) {
             return found.to_vec();
         }
-        let mut wanted = Vec::with_capacity(n);
-        for (a, &u) in nodes.iter().enumerate() {
-            let cell = self.node_cell[u as usize];
-            let area = self.area.get(cell as usize);
-            wanted.clear();
-            wanted.extend(
-                nodes[a + 1..]
-                    .iter()
-                    .map(|&v| self.node_cell[v as usize])
-                    .filter(|&c| self.area.get(c as usize) == area),
-            );
-            if wanted.is_empty() {
-                continue;
-            }
-            search.reach(self, sec as u32, cell, &wanted);
-            for (b, &v) in nodes.iter().enumerate().skip(a + 1) {
-                let to = self.node_cell[v as usize];
-                if self.area.get(to as usize) != area {
-                    continue;
-                }
-                if let Some(c) = search.cost_to(self, sec as u32, to) {
-                    costs[a * n + b] = c;
-                    costs[b * n + a] = c;
-                }
+        let place = |c: u32| {
+            let (x, y) = self.xy(c);
+            (x - x0, y - y0)
+        };
+        let area = |c: u32| self.area.get(c as usize);
+        let (mut after, mut to, mut found) = (Vec::new(), Vec::new(), Vec::new());
+        for (a, &from) in cells.iter().enumerate() {
+            after.clear();
+            after.extend((a + 1..n).filter(|&b| area(cells[b]) == area(from)));
+            to.clear();
+            to.extend(after.iter().map(|&b| place(cells[b])));
+            search.within.costs(place(from), &to, &mut found);
+            for (&b, &cost) in after.iter().zip(&found) {
+                costs[a * n + b] = cost;
+                costs[b * n + a] = cost;
             }
         }
-        if let Some(cells) = cells {
-            search.remember(sec as u32, cells, &costs);
-        }
+        search.remember(sec as u32, cells, &costs);
         costs
     }
 

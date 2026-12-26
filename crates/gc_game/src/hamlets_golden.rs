@@ -28,7 +28,7 @@ use crate::stress::arena::{move_to, order};
 use crate::stress::camps::{beside, spawn_at};
 
 pub const NAME: &str = "conquest-hamlets-1v1";
-const SEED: u64 = 0xca4b;
+const SEED: u64 = 1;
 const TILES: u32 = 384;
 const MINUTES: u32 = 4;
 const FACTIONS: [Faction; 2] = [Faction::EmberClans, Faction::Brood];

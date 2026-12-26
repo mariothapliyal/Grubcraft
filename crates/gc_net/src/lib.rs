@@ -13,6 +13,8 @@
 //! - [`link`]: reliable, ordered messages over UDP by redundancy.
 //! - [`Lan`]: the lobby (it implements the menus' `Network`), discovery on
 //!   the local network, and the turns of a match.
+//! - [`Shared`]: the game's hold on its [`Lan`], with a thread that keeps
+//!   the network going during a match however long the game's frames take.
 //! - [`crypt`]: the key exchange and encryption that secure every link.
 //! - [`kit`]: the match kit: chat, pings, surrender votes, pauses.
 //! - [`joincode`]: a host's address as a short code to type.
@@ -30,6 +32,7 @@ pub mod link;
 pub mod net;
 pub mod proto;
 mod saved;
+mod shared;
 pub mod wire;
 
 pub use kit::{HoldView, PingKind, VoteView};
@@ -39,3 +42,4 @@ pub use lan::{
     PORTS, RECONNECT_WAIT, TURN, Turn,
 };
 pub use saved::{read_start, write_start};
+pub use shared::Shared;

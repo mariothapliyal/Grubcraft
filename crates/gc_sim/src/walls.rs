@@ -507,6 +507,9 @@ impl Conquest {
         terrain: &Terrain,
     ) -> Result<(), Refusal> {
         self.check_ground(&[], building, tile, 0, nav, regs, terrain)?;
+        if (self.structures).missed_on(player, [tile.0, tile.1, 1, 1]) {
+            return Err(Refusal::Built);
+        }
         self.powered(player, building, tile, 0)?;
         self.rooted(player, building, tile, 0)?;
         if overgrown(terrain, [tile.0, tile.1, 1, 1]) {

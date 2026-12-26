@@ -11,6 +11,8 @@
 //!   sells Marrow the same way.
 //! - **Gifts.** Its market turned Wary of it, with Grub to spare, it gives
 //!   a gift, at most every [`GIFT_GAP`].
+//! - **Pleas.** Any hamlet that asks it for food (`gc_sim::pleas`) gets a
+//!   gift, if it has the Grub to spare.
 //! - **Mercenaries** (stage 2b). Its army behind an enemy's it knows of,
 //!   with Grub to spare, it hires the strongest mercenary its market offers
 //!   and it can pay for (Tamers, then Slingers, then Militia), up to
@@ -25,12 +27,13 @@
 //! command, and the answers come from the same checks the parley panel
 //! shows a player.
 
-use gc_sim::hamlets::{HIRE_RULES, HamletKind, Hire, RUMOUR_GRUB, Refused};
+use gc_sim::hamlets::{HIRE_RULES, HamletKind, Hire, LOT_GRUB, RUMOUR_GRUB, Refused};
+use gc_sim::pleas::PleaKind;
 use gc_sim::relations::Stance;
 use gc_sim::{Command, RegimentHandle, TICKS_PER_SECOND};
 use glam::Vec2;
 
-use super::{Clicks, Look, MARROW_ENOUGH, Steward};
+use super::{Clicks, Look, Steward};
 use crate::conquest::kit::EconomyStyle;
 use crate::conquest::{Sense, creeper, spymaster};
 use crate::perception::{to_fx_vec, v2};
@@ -41,9 +44,10 @@ const THINK: u32 = 5 * TICKS_PER_SECOND;
 const LOTS: u32 = 3;
 /// Grub it keeps back beyond what it saves for before buying Marrow.
 const GRUB_SPARE: u32 = 400;
-/// Selling Marrow: with more than this banked and less Grub than
+/// Selling Marrow: with this many times what its level keeps of it
+/// ([`Strategy::marrow_enough`](super::super::strategy::Strategy::marrow_enough)) banked and less Grub than
 /// [`GRUB_SHORT`].
-const MARROW_PILED: u32 = 3 * MARROW_ENOUGH;
+const MARROW_PILED: u32 = 3;
 const GRUB_SHORT: u32 = 150;
 /// A gift: with this much Grub banked, at most every this long.
 const GIFT_GRUB: u32 = 600;
@@ -56,7 +60,8 @@ const TRIP: u32 = 60 * TICKS_PER_SECOND;
 const UNSAFE: f32 = 25.0;
 /// The most mercenaries it keeps at once.
 const HIRED_MOST: usize = 4;
-/// Grub it keeps back beyond what it saves for before hiring.
+/// Grub it keeps back beyond what it saves for before hiring or feeding a
+/// hamlet.
 const HIRE_SPARE: u32 = 200;
 /// Its army is behind an enemy's when a fight would go this badly or
 /// worse (see [`spymaster::odds`]).
@@ -104,6 +109,20 @@ impl Steward {
         let Some(bank) = s.world.bank(s.party) else {
             return;
         };
+        let spare = bank.grub.saturating_sub(self.ledger.saving.0);
+        if let Some(p) = s.world.plea(s.party)
+            && p.kind == PleaKind::LeanWinter
+            && spare >= LOT_GRUB + HIRE_SPARE
+            && (s.world.gift_check(s.party, usize::from(p.hamlet), 1)).is_ok()
+        {
+            clicks.give(
+                s.now,
+                Command::Gift {
+                    hamlet: p.hamlet,
+                    lots: 1,
+                },
+            );
+        }
         let Some(k) = creeper::market(s) else {
             self.trip = None;
             return;
@@ -128,9 +147,9 @@ impl Steward {
         {
             self.last_gift = s.now;
         }
-        let spare = bank.grub.saturating_sub(self.ledger.saving.0);
         let buy = trades && self.wants_marrow(s, look) && spare >= GRUB_SPARE + 100;
-        let sell = trades && bank.marrow >= MARROW_PILED && bank.grub < GRUB_SHORT;
+        let sell =
+            trades && bank.marrow >= MARROW_PILED * s.plan.marrow_enough && bank.grub < GRUB_SHORT;
         // Hiring or a rumour, done at once with a regiment there.
         let errand = self.errand(s, look, k, spare, &bank);
         let mut visit = false;

@@ -464,6 +464,11 @@ impl Map {
         out
     }
 
+    /// Whether `tile` is under trees.
+    pub fn is_wood(&self, tile: usize) -> bool {
+        self.cover.get(tile) == Some(&(gc_sim::Cover::Wood as u8))
+    }
+
     /// Whether a tile (row by row) is thicket.
     pub fn is_thicket(&self, tile: usize) -> bool {
         self.thicket.get(tile) == Some(&true)

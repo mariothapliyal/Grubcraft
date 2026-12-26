@@ -7,10 +7,12 @@
 //! [`SlotState::Blocked`] is dim but still clicks, so the game can say why.
 
 use crate::draw::{DrawList, Rect, fit, text_width};
-use crate::hud::{HudEvent, HudInput, SlotState, WIDGET_POWER, muted_ink, slot_colors};
+use crate::hud::{HudEvent, HudInput, SlotState, WIDGET_POWER, muted_ink, slot_colors, slot_face};
+use crate::keys::{self, Action};
 use crate::ui::{Press, theme};
 
-/// The key on each button, first to last (the game binds the same keys).
+/// The default key of each button, first to last; the player's own are
+/// [`crate::keys`]'s.
 pub const POWER_KEYS: [&str; 4] = ["F2", "F3", "F4", "F5"];
 /// Wide enough for "Banner of the Ancestors" beside its key.
 const BUTTON_W: i32 = 216;
@@ -43,13 +45,18 @@ pub(crate) fn row_right(field: Rect, n: usize) -> i32 {
     INDENT + n as i32 * (button_width(field) + GAP)
 }
 
+/// The buttons alone, without the indent before them.
+pub(crate) fn buttons_rect(field: Rect, n: usize) -> Option<Rect> {
+    row_rect(field, n).map(|r| Rect::new(r.x + INDENT, r.y, r.w - INDENT, r.h))
+}
+
 /// The ground a row of `n` buttons takes, if there are any.
 pub fn row_rect(field: Rect, n: usize) -> Option<Rect> {
     (n > 0).then(|| Rect::new(field.x, field.y, row_right(field, n), ROW_BOTTOM))
 }
 
 /// Where button `i` sits: a row from the `field`'s top-left corner.
-fn button_rect(field: Rect, i: usize) -> Rect {
+pub(crate) fn button_rect(field: Rect, i: usize) -> Rect {
     let w = button_width(field);
     Rect::new(
         field.x + INDENT + i as i32 * (w + GAP),
@@ -84,15 +91,14 @@ pub(crate) fn draw(
         if clicked && b.state != SlotState::Off {
             events.push(HudEvent::Power(i));
         }
-        let (back, edge, text) = slot_colors(b.state, hot);
-        draw.rect(r, back);
-        draw.border(r, 2, edge);
+        let (_, text) = slot_colors(b.state, hot);
+        slot_face(draw, r, b.state, hot, false);
         let inner = r.inset(5);
-        let key = POWER_KEYS[i];
+        let key = &*keys::label(Action::power(i));
         let key_color = if b.state == SlotState::Off || b.state == SlotState::Blocked {
             muted_ink()
         } else {
-            theme::MADDER
+            theme::GOLD
         };
         draw.text(inner.x, inner.y, 1, key_color, key);
         let x = inner.x + text_width(key, 1) + 8;
@@ -196,16 +202,14 @@ mod tests {
         let ready = frame(&[button(SlotState::Ready)], HudInput::default()).2;
         let armed = frame(&[button(SlotState::Armed)], HudInput::default()).2;
         let blocked = frame(&[button(SlotState::Blocked)], HudInput::default()).2;
-        // Back, four border sides, and a quad a letter of "F2", "Overclock"
+        // The button, and a quad a letter of "F2", "Overclock"
         // and "20 Resonance".
         let letters = "F2Overclock20Resonance".len();
         assert!(ready.quads.len() > letters, "{}", ready.quads.len());
         let has = |d: &DrawList, c| d.quads.iter().any(|q| q.color == c);
-        assert!(has(&armed, theme::WELD) && !has(&ready, theme::WELD));
-        let (cloth, edge, _) = slot_colors(SlotState::Blocked, false);
-        for dim in [cloth, edge] {
-            assert!(has(&blocked, dim) && !has(&ready, dim));
-        }
+        assert!(has(&armed, theme::LINEN) && !has(&ready, theme::LINEN));
+        let (dim, _) = slot_colors(SlotState::Blocked, false);
+        assert!(has(&blocked, dim) && !has(&ready, dim));
         assert!(has(&ready, theme::INK) && !has(&blocked, theme::INK));
     }
 

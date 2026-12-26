@@ -222,6 +222,7 @@ impl Running {
         }
         // The frontier sites found, and the Titan's seeps.
         let sites = self.site_dots().into_iter().chain(self.titan_dots());
+        let sites = sites.chain(self.standard_dots()).chain(self.plea_dot());
         marks.extend(sites.map(|(at, colour)| Mark::Site { at, colour }));
         marks.extend(
             self.shrine_dots()
@@ -235,29 +236,22 @@ impl Running {
                     .map_or(crate::siege_ui::NEUTRAL, |p| color_of(&self.parties, p)),
             });
         }
-        if let Some(structures) = self.world.structures() {
-            let shown = crate::buildings::shown_to(&self.buildings, side, self.reveal_all);
-            marks.extend(
-                structures
-                    .iter()
-                    .filter(|s| shown(s))
-                    .map(|s| Mark::Building {
-                        at: Vec2::new(s.tile.0 as f32, s.tile.1 as f32),
-                        size: Vec2::new(f32::from(s.width), f32::from(s.depth)),
-                        colour: color_of(&self.parties, s.owner),
-                        main: self.buildings.stats[usize::from(s.building)].role == Role::Main,
-                        bridge: self.buildings.is_bridge(s.building),
-                        dam: self.buildings.is_dam(s.building),
-                        selected: self.selected.structures().contains(&s.handle),
-                    }),
-            );
-        }
+        marks.extend(self.known.iter().map(|s| Mark::Building {
+            at: Vec2::new(s.tile.0 as f32, s.tile.1 as f32),
+            size: Vec2::new(f32::from(s.width), f32::from(s.depth)),
+            colour: color_of(&self.parties, s.owner),
+            main: self.buildings.stats[usize::from(s.building)].role == Role::Main,
+            bridge: self.buildings.is_bridge(s.building),
+            dam: self.buildings.is_dam(s.building),
+            selected: self.selected.structures().contains(&s.handle),
+        }));
         if let Some(heart) = self.world.heart() {
             marks.push(Mark::Heart {
                 at: from_fx_vec(heart.at),
                 colour: crate::buildings::heart_color(&heart, &self.parties),
             });
         }
+        marks.extend((self.last_seen_dots()).map(|(at, colour)| Mark::LastSeen { at, colour }));
         let picked = self.selected.regiments();
         for r in self.world.regiments.iter() {
             if !(r.owner == side || self.reveal_all || self.world.sees(side, r.handle)) {

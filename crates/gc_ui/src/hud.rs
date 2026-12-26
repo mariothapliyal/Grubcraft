@@ -3,8 +3,8 @@
 //! bar.
 //! Docs: docs/08-ui-ux.md#screen-layout-1080p-reference.
 //!
-//! The look is a Bayeux tapestry: linen cloth, ink outlines and stitched
-//! borders in madder, woad, weld and wode wool (docs/08-ui-ux.md#visual-style).
+//! The look is dark leather and iron: dark leather panels in worn bronze
+//! frames, pale text, gold titles and metal buttons (docs/08-ui-ux.md#visual-style).
 //!
 //! Like the menus this knows nothing about the GPU or the simulation. Each
 //! frame the game describes what to show ([`HudData`]) and what the mouse
@@ -13,23 +13,27 @@
 //! camera moves, selections and orders. Map positions are in tiles, with
 //! north (smaller z) at the top of the minimap.
 
+use std::borrow::Cow;
+
 use crate::alerts::{self, AlertData};
-use crate::conquest::{self, StructurePanel, TipsCard, TopBar};
+use crate::conquest::{self, STOCK_TIPS, StructurePanel, TipsCard, TopBar};
 use crate::draw::{Color, DrawList, MapPicture, Rect, fit, mix, text_height, text_width, wrap};
 use crate::group_bar::{self, GroupBar};
 use crate::hero::{self, HeroPanel};
 use crate::icons::{self, Icon};
+use crate::keys::{self, Action};
 use crate::match_kit::{self, KitData, KitTip};
 use crate::orders::{self, Order, Orders, Wait};
 use crate::placer::{self, PlacePicker};
 use crate::portraits;
 use crate::powers::{self, PowerButton};
+use crate::skin::{Fade, PLAIN, Part};
 use crate::ui::{Press, theme};
 
 /// Height of the bottom bar, in UI pixels.
 pub const BAR_HEIGHT: i32 = 168;
 /// Height of the top bar (Conquest), in UI pixels.
-pub const TOP_BAR_HEIGHT: i32 = 36;
+pub const TOP_BAR_HEIGHT: i32 = 46;
 const MARGIN: i32 = 8;
 /// A mouse that rests on nothing.
 const NOWHERE: (i32, i32) = (-1, -1);
@@ -48,18 +52,16 @@ const CARD_GAP: i32 = 4;
 pub const GRID_COLS: usize = 4;
 pub const GRID_ROWS: usize = 3;
 pub const GRID_SLOTS: usize = GRID_COLS * GRID_ROWS;
-/// The key on each slot (docs/08-ui-ux.md: one grid, the same keys everywhere).
-pub const GRID_KEYS: [char; GRID_SLOTS] =
-    ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'Z', 'X', 'C', 'V'];
 /// The key text of a grid slot's tooltip: the grid key, and for a hero's
 /// ability also its key from the hero's eye (F6: 1 and 2, docs/46).
 fn slot_key_text(i: usize, icon: Icon) -> String {
     let hero = (HERO_SLOT_FIRST..HERO_SLOT_FIRST + HERO_ABILITIES).contains(&i)
         && matches!(icon, Icon::Skill | Icon::Ultimate);
     if hero {
-        format!("{} or {} in F6 view", GRID_KEYS[i], i - HERO_SLOT_FIRST + 1)
+        let key = keys::label(Action::slot(i));
+        format!("{key} or {} in F6 view", i - HERO_SLOT_FIRST + 1)
     } else {
-        GRID_KEYS[i].to_string()
+        keys::label(Action::slot(i))
     }
 }
 
@@ -67,6 +69,23 @@ fn slot_key_text(i: usize, icon: Icon) -> String {
 pub const HERO_SLOT_FIRST: usize = 4;
 pub const HERO_ABILITIES: usize = 2;
 const GRID_GAP: i32 = 4;
+/// The gap between two islands of the bottom of the screen.
+const ISLAND_GAP: i32 = 6;
+/// Room inside the tray's island at each side and above and below what it
+/// holds.
+const TRAY_SIDE: i32 = 10;
+const TRAY_TOP: i32 = 18;
+const TRAY_FOOT: i32 = 8;
+/// A lone selection's panel: banner, name, bars and orders.
+const SELECTION_W: i32 = 340;
+/// The four stat chips beside it, two by two.
+const CHIP_W: i32 = 100;
+const CHIP_H: i32 = 46;
+const CHIPS_W: i32 = 2 * CHIP_W + 6;
+/// The narrowest card of the two-row tray.
+const SMALL_CARD_W: i32 = 36;
+/// The parley panel's width in the tray.
+const PARLEY_W: i32 = 520;
 /// A button must be hovered this long before its tooltip shows, in ms.
 pub const TOOLTIP_DELAY_MS: u64 = 350;
 /// Two clicks on a card within this long are a double-click.
@@ -82,6 +101,11 @@ pub struct HudLayout {
     /// The screen between the top bar, if any, and the bottom bar.
     pub field: Rect,
     pub minimap: Rect,
+    /// The island under the minimap, with its frame.
+    pub map_island: Rect,
+    /// The island under the command grid.
+    pub grid_island: Rect,
+    /// The most the tray's island may take, between the other two.
     pub tray: Rect,
     /// Reserved for the command grid.
     pub grid: Rect,
@@ -120,18 +144,28 @@ impl HudLayout {
         let minimap = Rect::new(bar.x + MARGIN, (h - MARGIN - map).max(0), map, map);
         let grid_w = GRID_WIDTH.min((w - minimap.right()) / 2).max(0);
         let grid = Rect::new(bar.right() - grid_w - MARGIN, bar.y + MARGIN, grid_w, side);
-        let tray_x = minimap.right() + MARGIN;
+        // Flush with the screen's foot.
+        let map_island = Rect::new(
+            0,
+            minimap.y - MARGIN,
+            minimap.right() + MARGIN,
+            map + 2 * MARGIN,
+        );
+        let grid_island = Rect::new(grid.x - MARGIN, bar.y, w - grid.x + MARGIN, bar.h);
+        let tray_x = map_island.right() + ISLAND_GAP;
         let tray = Rect::new(
             tray_x,
-            bar.y + MARGIN,
-            (grid.x - MARGIN - tray_x).max(0),
-            side,
+            bar.y,
+            (grid_island.x - ISLAND_GAP - tray_x).max(0),
+            bar.h,
         );
         HudLayout {
             bar,
             top,
             field,
             minimap,
+            map_island,
+            grid_island,
             tray,
             grid,
         }
@@ -219,11 +253,12 @@ impl CardState {
         }
     }
 
-    /// The colour of its words: darker than the bar where it is pale.
+    /// The colour of its words: paler than the bar, to be read.
     pub fn ink(self) -> Color {
         match self {
+            CardState::Steady => theme::WOAD_INK,
             CardState::Wavering => theme::WAVER_INK,
-            _ => self.bar(),
+            CardState::Routing => theme::BAD_INK,
         }
     }
 
@@ -305,6 +340,15 @@ pub struct GridSlot<'a> {
     pub picture: Option<u16>,
     /// One line for the tooltip; empty gives the name and key alone.
     pub tip: &'a str,
+    /// Whether the side is short of the price's Grub and of its Marrow:
+    /// each is then written in madder.
+    pub short: [bool; 2],
+    /// A badge on a [`SlotState::Blocked`] button: the tier it needs, or a
+    /// lock (0).
+    pub lock: Option<u8>,
+    /// Why it can't be had now, for the tooltip's last line in the price's
+    /// place ("You have 95 of 150 Grub"); empty says nothing.
+    pub why: &'a str,
 }
 
 /// What the selected regiments are, for the selection panel in the tray.
@@ -357,6 +401,32 @@ pub struct Selection<'a> {
     pub shapes: &'a [ShapeChip<'a>],
     /// A regiment alone that is hired from a hamlet: what its contract is.
     pub mercenary: Option<Mercenary>,
+    /// A regiment alone: its stat chips.
+    pub stats: Option<Stats>,
+    /// A regiment alone: the abilities that work for it, each a name and
+    /// its rule.
+    pub abilities: &'a [(&'a str, &'a str)],
+    /// A regiment alone: what its side has studied, in one line; empty for
+    /// nothing.
+    pub research: &'a str,
+    /// A regiment alone: what it carries, how it stands and its side's
+    /// trophies, a line each.
+    pub notes: &'a [String],
+}
+
+/// One regiment's fighting numbers and what is added to them now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub attack: u16,
+    /// Extra damage from veterancy, in percent.
+    pub damage_more: u16,
+    pub defence: i32,
+    pub defence_more: i32,
+    /// Shooting range in tenths of a tile; 0 for none.
+    pub range: i32,
+    /// Speed in tenths of a tile a second.
+    pub speed: i32,
+    pub speed_more: i32,
 }
 
 /// A hired regiment's contract, for its card.
@@ -429,47 +499,56 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         "Orders",
         &[
             ("L-click", "Select; twice or Ctrl: its type"),
-            ("L-drag", "Box select; Ctrl+A: whole army"),
+            ("L-drag", "Box select; {WholeArmy}: whole army"),
             ("Tab", "Next type selected (Shift: back)"),
             ("R-click", "March or attack; Alt: column; twice: run"),
             ("R-drag", "Line; Alt: deep; Ctrl: a road"),
-            ("Q, W, A", "Move, attack, advance; Shift queues"),
-            ("S", "Workers clear land, then drag"),
+            (
+                "{Slot1}, {Slot2}, {Slot5}",
+                "Move, attack, advance; Shift queues",
+            ),
+            ("{Slot6}", "Workers clear land, then drag"),
             ("Wall", "Click twice to draw; Shift: 15 deg"),
-            ("R or F", "Next formation (to Column, Wedge)"),
-            ("O", "Next army shape"),
-            ("Shift+O", "Save this army's shape"),
-            ("Z", "Brace spears; bows skirmish"),
-            ("E, X", "Burn woods; torches at night"),
-            ("S, D, V", "Hold; run; fall back"),
-            ("Ctrl+1-9", "Save a group (Alt: move into)"),
-            ("1-9", "Recall a group"),
-            ("Space", "Jump to alert"),
+            ("{Slot4} or {Slot8}", "Next formation (to Column, Wedge)"),
+            ("{ArmyShape}", "Next army shape"),
+            ("{SaveShape}", "Save this army's shape"),
+            ("{Slot9}", "Brace spears; bows skirmish"),
+            ("{Slot3}, {Slot10}", "Burn woods; torches at night"),
+            ("{Slot6}, {Slot7}, {Slot12}", "Hold; run; fall back"),
+            ("Ctrl+{Group1}-{Group9}", "Save a group (Alt: move into)"),
+            ("{Group1}-{Group9}", "Recall a group"),
+            ("{Alert}", "Jump to alert"),
             ("R, Wheel", "Turn a building you place"),
-            ("Q W E", "Selected gate: Auto, Locked, Open"),
+            (
+                "{Slot1} {Slot2} {Slot3}",
+                "Selected gate: Auto, Locked, Open",
+            ),
             ("Esc", "Cancel, or menu"),
         ],
     ),
     (
         "View",
         &[
-            ("Arrows", "Pan the camera"),
+            ("{Pan}", "Pan the camera"),
             ("Minimap", "L: look; R: order"),
-            ("Shift+M", "Large map"),
+            ("{BigMap}", "Large map"),
             ("Wheel", "Zoom"),
             ("Alt+Mid", "Rotate the view"),
-            (", . Home", "Turn the view; reset it"),
+            (
+                "{TurnLeft} {TurnRight} {ResetView}",
+                "Turn the view; reset it",
+            ),
             ("Shift+F2-5", "Saved view (Ctrl: save)"),
-            ("Y", "Ride a regiment"),
-            ("F6", "Hero's eye: WASD; hold Q wheel; E"),
-            ("F8", "Director camera"),
-            ("P", "Pause"),
+            ("{Ride}", "Ride a regiment"),
+            ("F6", "Hero view; V first or third person"),
+            ("{Director}", "Director camera"),
+            ("{Pause}", "Pause"),
             ("- =", "Slower, faster (offline)"),
-            ("M  N", "Mute; music"),
+            ("{Mute}  {Music}", "Mute; music"),
             ("F11", "Dev overlay"),
-            ("H or F1", "This scroll"),
-            ("U, J", "Guide; match report"),
-            ("F1", "Idle worker"),
+            ("{Scroll} or {IdleWorker}", "This scroll"),
+            ("{Guide}, {Report}", "Guide; match report"),
+            ("{IdleWorker}", "Idle worker"),
             ("Enter", "Chat to team; Shift: all"),
             ("Alt+L-drag", "Ping, wheel; click: look"),
         ],
@@ -479,7 +558,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         &[
             ("Tab", "Next side (none selected)"),
             ("I", "Computer plays side"),
-            ("B", "Place panel: Field types or any faction"),
+            ("{BuildMenu}", "Place panel: Field types or any faction"),
             ("[ ]", "Choose the type"),
             ("K", "Place buildings"),
             ("Del", "Remove under mouse"),
@@ -609,6 +688,8 @@ const WIDGET_RECRUIT: u32 = 18 << 24;
 const WIDGET_EXECUTE: u32 = 19 << 24;
 const WIDGET_DISMISS: u32 = 20 << 24;
 const WIDGET_BEACON: u32 = 21 << 24;
+const WIDGET_ORDERS: u32 = 24 << 24;
+const WIDGET_HERO_VIEW: u32 = 25 << 24;
 pub(crate) const WIDGET_GROUP: u32 = 22 << 24;
 const WIDGET_MAP: u32 = 23 << 24;
 /// The match kit's buttons (the surrender vote's Yes and No).
@@ -701,6 +782,8 @@ pub enum HudEvent {
     Group(usize),
     /// The whole-army button was clicked.
     Army,
+    /// The Hero view button on the hero's panel was clicked.
+    HeroView,
     /// The surrender vote banner's Yes (`true`) or No was clicked.
     SurrenderVote(bool),
 }
@@ -717,6 +800,13 @@ pub struct Hud {
     press: Press,
     /// The top bar, alert badges and buttons over the battlefield as last drawn.
     over: Vec<Rect>,
+    /// The islands at the screen's foot, as last drawn.
+    islands: Vec<Rect>,
+    /// The prisoners' and beacon's panel under its chip is open.
+    orders_open: bool,
+    /// Where that chip and that panel were last drawn.
+    orders_chip: Option<Rect>,
+    orders_panel: Option<Rect>,
     /// Which of `over` are alert badges.
     badges: std::ops::Range<usize>,
     /// The control-group bar as last drawn.
@@ -733,7 +823,40 @@ pub struct Hud {
     /// A selected hamlet's parley panel, which takes the army tray's place
     /// while it is set. The game sets and clears it each frame.
     pub parley: Option<crate::parley::ParleyPanel>,
+    /// Words over people's heads in the world, under everything else. The
+    /// game sets them each frame.
+    pub bubbles: Vec<Bubble>,
 }
+
+/// A few words over somebody's head.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bubble {
+    /// Where the bubble's tail points, in UI pixels.
+    pub at: (i32, i32),
+    pub text: Cow<'static, str>,
+    /// A name rather than words: whoever is talking to you.
+    pub name: bool,
+}
+
+/// Draw `b`'s words on a slip of linen over its point.
+fn draw_bubble(draw: &mut DrawList, b: &Bubble) {
+    let w = text_width(&b.text, 1) + 14;
+    let (x, y) = (b.at.0 - w / 2, b.at.1 - LINE - 14);
+    let slip = Rect::new(x, y, w, LINE + 6);
+    draw.shade(slip.inset(-2), 5, theme::SHADOW);
+    let linen = if b.name { theme::GOLD } else { BUBBLE };
+    draw.fill(slip, 5, 0, linen);
+    for n in 0..5 {
+        draw.rect(
+            Rect::new(b.at.0 - 4 + n, slip.bottom() + n, 9 - 2 * n, 1),
+            linen,
+        );
+    }
+    draw.text(x + 7, y + 3, 1, theme::EDGE, &b.text);
+}
+
+/// The linen of a [`Bubble`].
+const BUBBLE: Color = [238, 226, 198, 236];
 
 /// A regiment in the world under the mouse, for the hover card.
 #[derive(Clone, Copy, Debug)]
@@ -756,6 +879,10 @@ pub struct HoverCard<'a> {
     pub state: CardState,
     /// Why it wavers, as `orders::why` bits.
     pub why: u16,
+    /// What its side has studied ("Studied: weapons 2"), or nothing.
+    pub studied: &'a str,
+    /// What it carries, how it stands and its side's trophies, a line each.
+    pub notes: &'a [String],
 }
 
 /// A thing in the world under the mouse that is not a regiment (a creep
@@ -786,18 +913,16 @@ fn rested<T: PartialEq + Copy>(seen: &mut Option<(T, u64)>, id: T, now_ms: u64) 
 }
 
 /// The size of a tooltip box for `lines` rows up to `width` pixels long.
-fn tip_size(width: i32, lines: usize) -> (i32, i32) {
+pub(crate) fn tip_size(width: i32, lines: usize) -> (i32, i32) {
     (
         width + 2 * TIP_PAD,
         lines as i32 * TIP_ROW + 2 * TIP_PAD - 2,
     )
 }
 
-/// A tooltip's box: shadow, linen, and a weld line inside the edge.
-fn tip_frame(draw: &mut DrawList, r: Rect) {
-    draw.shadow(r, 3);
-    draw.boxed(r, linen_light(), 2);
-    draw.border(r.inset(3), 1, theme::WELD);
+/// A tooltip's box: near-black leather in a thin bronze frame.
+pub(crate) fn tip_frame(draw: &mut DrawList, r: Rect) {
+    draw.plate(r, theme::GROUND);
 }
 
 /// Where a `w` by `h` tooltip goes beside the mouse: right of it, left of
@@ -815,9 +940,14 @@ fn tip_beside_mouse(screen: (i32, i32), mouse: (i32, i32), w: i32, h: i32) -> Re
 
 /// A tooltip's bold title and, under it, `body` in ink, one line each, in
 /// the frame `r`. Returns the y of the last line drawn.
-fn tip_title_and_lines(draw: &mut DrawList, r: Rect, title: &str, body: &[String]) -> i32 {
+pub(crate) fn tip_title_and_lines(
+    draw: &mut DrawList,
+    r: Rect,
+    title: &str,
+    body: &[String],
+) -> i32 {
     let mut ty = r.y + TIP_PAD - 1;
-    draw.text_bold(r.x + TIP_PAD, ty, 1, theme::MADDER, title);
+    draw.text_bold(r.x + TIP_PAD, ty, 1, theme::GOLD, title);
     for line in body {
         ty += TIP_ROW;
         draw.text(r.x + TIP_PAD, ty, 1, theme::INK, line);
@@ -861,6 +991,15 @@ const TIP_BEACON: u32 = 108;
 const TIP_ITEM: u32 = 120;
 /// Army shape chips' tooltips use this and their place.
 const TIP_SHAPE: u32 = 110;
+const TIP_STAT: u32 = 170;
+const TIP_SKY: u32 = 174;
+const TIP_SEASON: u32 = 175;
+const TIP_ORDERS: u32 = 176;
+const TIP_HERO_VIEW: u32 = 177;
+const TIP_STOCK: u32 = 190;
+const TIP_ABILITY: u32 = 180;
+/// The height of a line under the stat chips.
+const LINE: i32 = 16;
 
 /// What a tooltip says, about the button `id` at `anchor`.
 #[derive(Clone, Debug)]
@@ -886,24 +1025,37 @@ impl From<KitTip> for Tip {
     }
 }
 
-/// A button's background, edge and text colours: dim while it can't be
-/// used, lit under the mouse (`hot`) and weld yellow while it waits for a
-/// click.
-pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color, Color) {
+/// A button's background and text colours: dim while it can't be used, lit
+/// under the mouse (`hot`) and bronze while it waits for a click.
+pub(crate) fn slot_colors(state: SlotState, hot: bool) -> (Color, Color) {
     match state {
-        SlotState::Off | SlotState::Blocked => (
-            mix(theme::LINEN, theme::LINEN_DK, 0.35),
-            dim_ink(),
-            muted_ink(),
-        ),
-        SlotState::Ready if hot => (
-            mix(theme::LINEN_DK, theme::LINEN, 0.5),
-            theme::INK,
-            theme::INK,
-        ),
-        SlotState::Ready => (theme::LINEN_DK, theme::INK, theme::INK),
-        SlotState::Armed => (theme::WELD, theme::INK, theme::INK),
+        SlotState::Off | SlotState::Blocked => (theme::CLOTH_OFF, muted_ink()),
+        SlotState::Ready if hot => (theme::CLOTH_HOT, theme::LINEN),
+        SlotState::Ready => (theme::CLOTH, theme::INK),
+        SlotState::Armed => (theme::CHOSEN, theme::LINEN),
     }
+}
+
+/// A command button's sunk face and metal frame.
+pub(crate) fn slot_face(draw: &mut DrawList, r: Rect, state: SlotState, hot: bool, down: bool) {
+    let (mut back, _) = slot_colors(state, hot);
+    if down {
+        back = mix(back, theme::EDGE, 0.35);
+    }
+    if state == SlotState::Armed {
+        draw.shade(r, 8, [255, 176, 84, 130]);
+    }
+    draw.leather(r.inset(2), 3, back);
+    if hot || state == SlotState::Armed {
+        draw.fade(r.inset(2), Fade::Up, [255, 168, 80, 60]);
+    }
+    let (part, tint) = match state {
+        SlotState::Armed => (Part::SlotGold, PLAIN),
+        SlotState::Ready if hot => (Part::SlotGold, PLAIN),
+        SlotState::Ready => (Part::SlotHot, PLAIN),
+        _ => (Part::Slot, [170, 170, 170, 255]),
+    };
+    draw.frame(r, part, tint);
 }
 
 /// A button that builds, trains or hires: the portrait down its left side,
@@ -917,35 +1069,106 @@ fn pictured_slot(
     (key, key_ink): (&str, Color),
     (back, text): (Color, Color),
 ) {
-    let lit = matches!(slot.state, SlotState::Ready | SlotState::Armed);
+    let lit = slot.state != SlotState::Off;
     let tint = if lit {
         portraits::LIT
     } else {
         portraits::DIMMED
     };
-    let side = cell.h - 4;
+    // A name of two lines stands clear of the picture, which gives up room
+    // for it, down to a size that still reads.
+    let inner = cell.inset(3);
+    let two = |width: i32| {
+        if slot.detail.is_empty() {
+            label_lines(slot.label, width)
+        } else {
+            vec![fit(slot.label, 1, width), fit(slot.detail, 1, width)]
+        }
+    };
+    let full = cell.h - 4;
+    let mut lines = two(inner.w - 2);
+    let mut side = full;
+    if lines.len() == 2 {
+        let widest = |l: &[String]| l.iter().map(|l| text_width(l, 1)).max().unwrap_or(0);
+        if cell.w - 6 - widest(&lines) < PICTURE_MIN {
+            lines = two(cell.w - 6 - PICTURE_MIN);
+        }
+        side = (cell.w - 6 - widest(&lines)).clamp(PICTURE_MIN.min(full), full);
+    }
     let at = Rect::new(cell.x + 2, cell.y + 2, side, side);
     portraits::plated(draw, at, picture, tint);
-    let inner = cell.inset(3);
+    let edge = Rect::new(at.right() - side / 3, at.y, side / 3, side);
+    draw.fade(edge, Fade::Left, back);
     let top = inner.y - 2;
     portraits::caption(draw, (inner.x + 1, top), key, key_ink, back);
     // Clear of the border at both ends.
-    let width = inner.w - 2;
     let mut right = |t: &str, y: i32| {
         let x = inner.right() - 1 - text_width(t, 1);
         portraits::caption(draw, (x, y), t, text, back);
     };
-    if !slot.price.is_empty() {
-        right(slot.price, top);
-    }
-    let lines = if slot.detail.is_empty() {
-        label_lines(slot.label, width)
-    } else {
-        vec![fit(slot.label, 1, width), fit(slot.detail, 1, width)]
-    };
     let first = inner.bottom() - 14 * lines.len() as i32 - 1;
     for (k, line) in lines.iter().enumerate() {
         right(line, first + 14 * k as i32);
+    }
+    let mut x = inner.right() - 1 - text_width(slot.price, 1);
+    for (part, ink) in price_parts(slot.price, slot.short, text, slot.state == SlotState::Off) {
+        portraits::caption(draw, (x, top), part, ink, back);
+        x += text_width(part, 1);
+    }
+}
+
+/// The smallest a button's picture gets to make room for its name.
+const PICTURE_MIN: i32 = 24;
+
+/// The ink of one part of a price: red where it is `short`, else `over`,
+/// else its `own`.
+pub(crate) fn price_ink(short: bool, over: Option<Color>, own: Color) -> Color {
+    if short {
+        theme::BAD_INK
+    } else {
+        over.unwrap_or(own)
+    }
+}
+
+/// A price ("180/40") cut into its Grub and its Marrow, what is short of
+/// either in red, and all of it in `ink` on a button that is `off`.
+fn price_parts(price: &str, short: [bool; 2], ink: Color, off: bool) -> Vec<(&str, Color)> {
+    let pick = |short, own| price_ink(short, off.then_some(ink), own);
+    match price.find('/') {
+        _ if price.is_empty() => Vec::new(),
+        Some(at) => vec![
+            (&price[..at], pick(short[0], theme::GRUB)),
+            (&price[at..=at], ink),
+            (&price[at + 1..], pick(short[1], theme::MARROW)),
+        ],
+        None => vec![(price, pick(short[0], theme::GRUB))],
+    }
+}
+
+/// A price in words: "180 Grub, 40 Marrow".
+fn price_words(price: &str) -> String {
+    match price.split_once('/') {
+        Some((grub, marrow)) => format!("{grub} Grub, {marrow} Marrow"),
+        None if price.bytes().all(|b| b.is_ascii_digit()) => format!("{price} Grub"),
+        None => price.to_string(),
+    }
+}
+
+/// The badge on a blocked button, its top left corner at `at`: the tier it
+/// needs ("T2"), or a lock.
+fn lock_badge(draw: &mut DrawList, at: (i32, i32), lock: u8) {
+    let tier = if lock == 0 {
+        String::new()
+    } else {
+        format!("T{lock}")
+    };
+    let w = (text_width(&tier, 1) + 4).max(14);
+    let r = Rect::new(at.0, at.1, w, 14);
+    draw.fill(r, 3, 0, theme::EDGE);
+    if tier.is_empty() {
+        icons::icon(draw, r.inset(1), Icon::Lock, theme::WELD);
+    } else {
+        draw.text(r.x + 2, r.y - 1, 1, theme::LINEN, &tier);
     }
 }
 
@@ -1010,29 +1233,30 @@ fn syllables(word: &str) -> impl Iterator<Item = usize> {
     })
 }
 
-/// Ink faded into the linen: a disabled outline.
-pub(crate) fn dim_ink() -> Color {
-    mix(theme::INK, theme::LINEN, 0.6)
-}
-
-/// Ink faded a little: secondary text on linen.
+/// Secondary text.
 pub(crate) fn muted_ink() -> Color {
-    mix(theme::INK, theme::LINEN, 0.3)
+    theme::INK_MUTED
 }
 
-/// The lighter linen of panels set into the bar.
-pub(crate) fn linen_light() -> Color {
-    mix(theme::LINEN, [255, 250, 230, 255], 0.45)
+/// The ground of boxes set into a panel.
+pub(crate) fn raised() -> Color {
+    [46, 39, 34, 255]
 }
 
 pub(crate) fn rgb(c: [u8; 3]) -> Color {
     [c[0], c[1], c[2], 255]
 }
 
-/// A meter with an ink outline: `frac` of it filled in `color`.
+/// A meter sunk in a dark track: `frac` of it filled in `color`, lit from
+/// above.
 pub(crate) fn ink_meter(draw: &mut DrawList, r: Rect, frac: f32, color: Color) {
-    draw.rect(r, theme::INK);
-    draw.meter(r.inset(2), frac, color, theme::LINEN_DK);
+    draw.fill(r, 2, 0, theme::EDGE);
+    let inner = r.inset(if r.h > 6 { 2 } else { 1 });
+    draw.rect(inner, [44, 38, 34, 255]);
+    let w = (inner.w as f32 * frac.clamp(0.0, 1.0)).round() as i32;
+    let w = if frac > 0.0 { w.max(1) } else { 0 };
+    let bright = mix(color, [255, 255, 255, 255], 0.12);
+    draw.gloss(Rect::new(inner.x, inner.y, w, inner.h), 1, bright);
 }
 
 /// A tick on health bar `r` at the breaking point, `percent` of full
@@ -1044,8 +1268,12 @@ fn break_mark(draw: &mut DrawList, r: Rect, percent: u8) {
     }
     let inner = r.inset(2);
     let x = inner.x + inner.w * i32::from(percent) / 100;
-    draw.rect(Rect::new(x - 1, r.y - 2, 2, r.h + 4), theme::INK);
+    draw.rect(Rect::new(x - 1, r.y - 1, 3, r.h + 2), theme::EDGE);
+    draw.rect(Rect::new(x, r.y - 1, 1, r.h + 2), theme::LINEN);
 }
+
+/// Icons on buttons: pale bronze.
+pub(crate) const ICON_METAL: Color = [226, 190, 132, 255];
 
 impl Hud {
     /// Whether the mouse is dragging the view about on a map.
@@ -1060,9 +1288,15 @@ impl Hud {
 
     /// Whether a click at `mouse` belongs to the HUD rather than the world.
     pub fn wants(&self, screen: (i32, i32), mouse: (i32, i32)) -> bool {
+        let layout = HudLayout::new(screen);
+        // What a UI scale leaves past the last whole pixel counts as it.
+        let (x, y) = (mouse.0.min(screen.0 - 1), mouse.1.min(screen.1 - 1));
         self.dragging.is_some()
-            || HudLayout::new(screen).bar.contains(mouse.0, mouse.1)
-            || self.over.iter().any(|r| r.contains(mouse.0, mouse.1))
+            || [layout.map_island, layout.grid_island]
+                .iter()
+                .chain(&self.islands)
+                .chain(&self.over)
+                .any(|r| r.contains(x, y))
     }
 
     /// The panels drawn over the battlefield by the last [`Hud::frame`]:
@@ -1071,6 +1305,17 @@ impl Hud {
         (self.over.iter().enumerate())
             .filter(|(i, _)| !self.badges.contains(i))
             .map(|(_, &r)| r)
+    }
+
+    /// The islands at the screen's foot the last [`Hud::frame`] drew: what
+    /// hides the world there. Between and above them it shows.
+    pub fn islands(&self) -> &[Rect] {
+        &self.islands
+    }
+
+    /// Close the prisoners' and beacon's panel; whether it was open.
+    pub fn close_orders(&mut self) -> bool {
+        std::mem::take(&mut self.orders_open)
     }
 
     /// The control-group bar, if the last [`Hud::frame`] had one.
@@ -1102,35 +1347,39 @@ impl Hud {
     ) {
         let layout = HudLayout::new(screen);
         self.tip = None;
-        // What lies under the large map has no mouse while the map has it.
-        let on_maps = input;
+        // What lies under the prisoners' panel has no mouse while the panel
+        // has it, nor what lies under the large map while the map does.
+        let on_panel = input;
+        let away = |hidden: bool| HudInput {
+            mouse: if hidden { NOWHERE } else { input.mouse },
+            ..input
+        };
+        let (mx, my) = input.mouse;
+        let panel = self.orders_panel.filter(|_| self.dragging.is_none());
+        let on_maps = away(panel.is_some_and(|r| r.contains(mx, my)));
         let big_map = data.minimap.large.map(|banners| {
             let powers = (!data.powers.is_empty()).then_some(powers::ROW_BOTTOM);
             layout.big_map(screen, banners.max(powers.unwrap_or(0)))
         });
         self.big_map = big_map;
-        let covered = big_map.is_some_and(|r| r.inset(-5).contains(input.mouse.0, input.mouse.1));
-        let input = HudInput {
-            mouse: if covered { NOWHERE } else { input.mouse },
-            ..input
-        };
-        // A pixel past the foot: where the UI scale does not divide the
-        // window's height, the rows below the last whole UI pixel would show
-        // the screen's clear colour, as the world is not drawn under the bar.
-        draw.rect(
-            Rect::new(layout.bar.x, layout.bar.y, layout.bar.w, layout.bar.h + 1),
-            theme::LINEN,
-        );
-        draw.rect(Rect::new(0, layout.bar.y, layout.bar.w, 3), theme::INK);
-        draw.stitch_row(0, layout.bar.y + 5, layout.bar.w, 2);
-        self.tray(draw, &layout, input, data, events);
+        let covered = big_map.is_some_and(|r| r.inset(-5).contains(mx, my));
+        let input = away(covered || on_maps.mouse == NOWHERE);
+        self.over.clear();
+        self.islands.clear();
+        for b in &self.bubbles {
+            draw_bubble(draw, b);
+        }
+        self.islands.push(layout.map_island);
+        self.islands.push(layout.grid_island);
+        island(draw, layout.map_island);
+        island(draw, layout.grid_island);
+        let tray = self.tray(draw, &layout, input, data, events);
+        self.islands.extend(tray);
         if let Some(deploy) = data.deployment {
             deploy_panel(draw, &mut self.press, layout.grid, input, deploy, events);
         } else {
             self.grid(draw, &layout, input, data.grid, events);
         }
-        self.over.clear();
-        // The minimap: in the bar, or standing up out of it on a tall window.
         self.map(
             draw,
             layout.minimap,
@@ -1140,16 +1389,49 @@ impl Hud {
             data.kit.pings,
             events,
         );
-        if layout.minimap.y < layout.bar.y {
-            self.over.push(layout.minimap.inset(-5));
-        }
         self.top_bar(draw, &layout, input, data, events);
         // What stands on the bar's left end stands on the minimap where
         // that is taller than the bar.
         let tall = layout.minimap.y < layout.bar.y;
-        let foot = layout.hero_foot();
+        powers::draw(
+            draw,
+            layout.field,
+            input,
+            &mut self.press,
+            data.powers,
+            &mut self.over,
+            events,
+        );
+        // The group bar stands on the islands' line, past the tall minimap
+        // and short of the idle-worker button. It keeps that place with no
+        // tray under it, and with a hero's panel, which stands on it: the
+        // first click of two on a tab brings them, and the second must find
+        // the tab.
+        let left = if tall { layout.map_island.right() } else { 0 };
+        let right = (data.alerts.idle_workers).map_or(layout.field.right(), |_| {
+            alerts::idle_button(layout.field).x
+        });
+        let (group_bar, bar_tip) = group_bar::draw(
+            draw,
+            (left, layout.bar.y, right),
+            input,
+            &mut self.press,
+            &data.groups,
+            &mut self.over,
+            events,
+        );
+        if let Some(t) = bar_tip {
+            self.tip = Some(t.into());
+        }
+        let over_bar = group_bar.map_or(layout.bar.y, |b| b.y);
+        let foot = layout.hero_foot().min(over_bar);
         if let Some(h) = &data.hero {
             hero::draw(draw, foot, h, &mut self.over);
+            if h.view
+                && let Some(r) = hero::view_button(foot)
+            {
+                self.hero_view_button(draw, r, input, events);
+            }
             if let Some((slot, anchor)) = hero::item_under(foot, input.mouse) {
                 self.tip = Some(match h.items[slot] {
                     Some(item) => Tip {
@@ -1172,41 +1454,19 @@ impl Hud {
                 });
             }
         }
-        powers::draw(
-            draw,
-            layout.field,
-            input,
-            &mut self.press,
-            data.powers,
-            &mut self.over,
-            events,
-        );
-        // The group bar stands on the bar's left end, past the tall minimap
-        // and a hero's panel, and short of the idle-worker button.
-        let mut left = data.hero.map_or(0, |_| hero::PANEL_RIGHT);
-        if tall {
-            left = left.max(layout.minimap.right() + MARGIN);
-        }
-        let right = (data.alerts.idle_workers).map_or(layout.field.right(), |_| {
-            alerts::idle_button(layout.field).x
-        });
-        let (group_bar, bar_tip) = group_bar::draw(
-            draw,
-            (left, layout.bar.y, right),
-            input,
-            &mut self.press,
-            &data.groups,
-            &mut self.over,
-            events,
-        );
-        if let Some(t) = bar_tip {
-            self.tip = Some(t.into());
-        }
         let first_badge = self.over.len();
+        let panel = data.hero.as_ref().and_then(|h| hero::panel(foot, h.view));
+        let powers = data.powers.len();
+        let solid: Vec<Rect> = (powers::buttons_rect(layout.field, powers).into_iter())
+            .chain(data.alerts.news.iter().copied())
+            .chain([layout.map_island])
+            .chain(group_bar)
+            .chain(panel)
+            .collect();
         alerts::draw(
             draw,
             layout.field,
-            group_bar,
+            &solid,
             input,
             &mut self.press,
             data.alerts,
@@ -1216,10 +1476,11 @@ impl Hud {
         let idle_button = usize::from(data.alerts.idle_workers.is_some());
         self.badges = first_badge..self.over.len() - idle_button;
         // The chat stands over the hero's panel and the group bar, not on them.
-        let over_bar = group_bar.map_or(layout.bar.y, |b| b.y);
         self.group_bar = group_bar;
         let mut chat_field = layout.field;
-        let top = data.hero.map_or(over_bar, |_| hero::panel_top(foot));
+        let top = data
+            .hero
+            .map_or(over_bar, |h| hero::panel_top(foot, h.view));
         chat_field.h = (top - chat_field.y).max(0);
         if tall {
             let past = layout.minimap.right() + MARGIN;
@@ -1296,6 +1557,7 @@ impl Hud {
                 self.over.push(r);
             }
         }
+        self.orders_panel = self.draw_orders(draw, screen, on_panel, data, events);
         self.finish_tooltip(draw, screen, input);
         self.press.end_frame(input.left_released);
     }
@@ -1349,7 +1611,7 @@ impl Hud {
                 r.right() - PAD - text_width(&key, 1),
                 r.y + PAD - 1,
                 1,
-                theme::WOAD,
+                theme::WOAD_INK,
                 &key,
             );
         }
@@ -1404,16 +1666,19 @@ impl Hud {
             text_width(&doing, 1) + 18,
             text_width(&morale, 1),
             why.as_ref().map_or(0, |w| text_width(w, 1)),
+            text_width(c.studied, 1),
         ]
         .into_iter()
+        .chain(c.notes.iter().map(|n| text_width(n, 1)))
         .max()
         .unwrap_or(1);
-        let lines = 4 + i32::from(why.is_some());
+        let lines =
+            4 + i32::from(why.is_some()) + i32::from(!c.studied.is_empty()) + c.notes.len() as i32;
         let (w, h) = tip_size(widest, lines as usize);
         let r = tip_beside_mouse(screen, mouse, w, h);
         tip_frame(draw, r);
         let (tx, mut ty) = (r.x + PAD, r.y + PAD - 1);
-        draw.text_bold(tx, ty, 1, theme::MADDER, &title);
+        draw.text_bold(tx, ty, 1, theme::GOLD, &title);
         ty += ROW;
         draw.text(tx, ty, 1, theme::INK, &count);
         ty += ROW;
@@ -1429,6 +1694,14 @@ impl Hud {
         if let Some(why) = why {
             ty += ROW;
             draw.text(tx, ty, 1, muted_ink(), &why);
+        }
+        if !c.studied.is_empty() {
+            ty += ROW;
+            draw.text(tx, ty, 1, theme::WOAD_INK, c.studied);
+        }
+        for note in c.notes {
+            ty += ROW;
+            draw.text(tx, ty, 1, theme::INK, note);
         }
         Some(r)
     }
@@ -1476,203 +1749,105 @@ impl Hud {
     ) {
         let bar = layout.top;
         self.over.push(bar);
-        draw.rect(bar, theme::LINEN);
-        draw.rect(Rect::new(0, bar.bottom() - 3, bar.w, 3), theme::INK);
-        draw.stitch_row(0, bar.bottom() - 8, bar.w, 2);
-        let band = Rect::new(0, 0, bar.w, bar.h - 8);
+        let under = Rect::new(0, bar.bottom(), bar.w, 10);
+        draw.fade(under, Fade::Down, [0, 0, 0, 170]);
+        draw.leather(bar, 0, theme::LEATHER);
+        metal_edge(draw, Rect::new(0, bar.bottom() - 4, bar.w, 4));
+        let band = Rect::new(0, 0, bar.w, bar.h - 4);
         let chip_h = 24;
         let chip_y = band.y + (band.h - chip_h) / 2;
         let text_y = chip_y + (chip_h - 16) / 2;
         let mut right = bar.right() - MARGIN;
         let gap = 6;
 
-        // Help: always the right-most.
-        let help = Rect::new(right - 76, chip_y, 76, chip_h);
-        right = help.x - gap;
-        let hot = help.contains(input.mouse.0, input.mouse.1);
-        let (clicked, down) = self.press.widget(
-            WIDGET_HELP,
-            help,
-            input.mouse,
-            input.left_pressed,
-            input.left_released,
-        );
-        if clicked {
-            events.push(HudEvent::ToggleHelp);
-        }
-        let open = data.help.is_some();
-        let fill = match (down, hot || open) {
-            (true, _) => mix(theme::WELD, theme::INK, 0.2),
-            (_, true) => mix(theme::WELD, [255, 240, 190, 255], 0.4),
-            _ => theme::WELD,
-        };
-        draw.boxed(help, fill, 2);
-        icons::icon(
-            draw,
-            Rect::new(help.x + 7, help.y + 6, 12, 12),
-            Icon::Help,
-            theme::INK,
-        );
-        draw.text_bold(help.x + 24, text_y, 1, theme::INK, "Help");
-        // Open, the scroll itself is the explanation (and sits just below).
-        if hot && !open {
-            self.tip = Some(Tip {
-                id: TIP_HELP,
-                anchor: help,
-                name: "Help".into(),
-                key: "H or F1".into(),
-                text: "Open or close the Marshal's Scroll, the list of keys.".into(),
-                note: String::new(),
-            });
-        }
+        let st = data.status;
+        let orders = order_chips(data);
+        let econ = data.top.as_ref().map_or(0, conquest::resources_width);
+        // The economy comes first: the chips say less, one after another,
+        // until it has its room.
+        let tight = (0..TIGHTEST)
+            .find(|&t| chips_width(data, t) + econ + 2 * MARGIN <= bar.w)
+            .unwrap_or(TIGHTEST);
+        let words = tight < 2;
 
-        // Guide: just left of Help.
-        let guide = Rect::new(right - 84, chip_y, 84, chip_h);
-        right = guide.x - gap;
-        let hot = guide.contains(input.mouse.0, input.mouse.1);
-        let (clicked, down) = self.press.widget(
-            WIDGET_GUIDE,
-            guide,
-            input.mouse,
-            input.left_pressed,
-            input.left_released,
-        );
-        if clicked {
-            events.push(HudEvent::OpenGuide);
-        }
-        let fill = match (down, hot) {
-            (true, _) => mix(theme::WELD, theme::INK, 0.2),
-            (_, true) => mix(theme::WELD, [255, 240, 190, 255], 0.4),
-            _ => theme::WELD,
-        };
-        draw.boxed(guide, fill, 2);
-        icons::icon(
-            draw,
-            Rect::new(guide.x + 7, guide.y + 6, 12, 12),
-            Icon::Book,
-            theme::INK,
-        );
-        draw.text_bold(guide.x + 24, text_y, 1, theme::INK, "Guide");
-        if hot {
-            self.tip = Some(Tip {
-                id: TIP_GUIDE,
-                anchor: guide,
-                name: "Guide".into(),
-                key: "U".into(),
-                text: "Every building and troop: its role, stats and upgrades.".into(),
-                note: String::new(),
-            });
-        }
-
-        // Place (Sandbox): just left of Guide.
+        // Help: always the right-most, then Guide, then Place (Sandbox).
+        let mut buttons = vec![
+            (
+                WIDGET_HELP,
+                TIP_HELP,
+                Icon::Help,
+                "Help",
+                "{Scroll} or {IdleWorker}",
+                data.help.is_some(),
+                HudEvent::ToggleHelp,
+                "Open or close the Marshal's Scroll, the list of keys.",
+            ),
+            (
+                WIDGET_GUIDE,
+                TIP_GUIDE,
+                Icon::Book,
+                "Guide",
+                "{Guide}",
+                false,
+                HudEvent::OpenGuide,
+                "Every building and troop: its role, stats and upgrades.",
+            ),
+        ];
         if let Some(picker) = &data.picker {
-            let place = Rect::new(right - 80, chip_y, 80, chip_h);
-            right = place.x - gap;
-            let hot = place.contains(input.mouse.0, input.mouse.1);
-            let (clicked, down) = self.press.widget(
+            buttons.push((
                 WIDGET_PLACE,
-                place,
-                input.mouse,
-                input.left_pressed,
-                input.left_released,
-            );
-            if clicked {
-                events.push(HudEvent::TogglePlacer);
-            }
-            let lit = picker.open || picker.placing;
-            let fill = match (down, hot || lit) {
-                (true, _) => mix(theme::WELD, theme::INK, 0.2),
-                (_, true) => mix(theme::WELD, [255, 240, 190, 255], 0.4),
-                _ => theme::WELD,
-            };
-            draw.boxed(place, fill, 2);
-            icons::icon(
-                draw,
-                Rect::new(place.x + 7, place.y + 6, 12, 12),
+                TIP_PLACE,
                 Icon::Flag,
-                theme::INK,
+                "Place",
+                "{BuildMenu}",
+                picker.open || picker.placing,
+                HudEvent::TogglePlacer,
+                "Choose a troop type and a side, then click the field to put down regiments.",
+            ));
+        }
+        for (widget, tip, icon, name, key, lit, event, text) in buttons {
+            let w = if words {
+                34 + text_width(name, 1) + 14
+            } else {
+                ICON_CHIP_W
+            };
+            let r = Rect::new(right - w, chip_y, w, chip_h);
+            right = r.x - gap;
+            let hot = self.top_button(
+                draw,
+                r,
+                widget,
+                input,
+                lit,
+                true,
+                icon,
+                if words { name } else { "" },
+                &event,
+                events,
             );
-            draw.text_bold(place.x + 24, text_y, 1, theme::INK, "Place");
-            if hot && !picker.open {
+            // Open, the panel itself is the explanation (and sits just below).
+            let open = widget == WIDGET_HELP && data.help.is_some()
+                || widget == WIDGET_PLACE && data.picker.as_ref().is_some_and(|p| p.open);
+            if hot && !open {
                 self.tip = Some(Tip {
-                    id: TIP_PLACE,
-                    anchor: place,
-                    name: "Place".into(),
-                    key: "B".into(),
-                    text: "Choose a troop type and a side, then click the field to put down regiments."
-                        .into(),
+                    id: tip,
+                    anchor: r,
+                    name: name.into(),
+                    key: key.into(),
+                    text: text.into(),
                     note: String::new(),
                 });
             }
         }
 
-        // Hand over (with allies): just left of Place.
-        if let Some(h) = data.handover {
-            let w = 34 + text_width(h.label, 1);
-            let rect = Rect::new(right - w, chip_y, w, chip_h);
-            right = rect.x - gap;
-            let hot = rect.contains(input.mouse.0, input.mouse.1);
-            let (clicked, down) = self.press.widget(
+        // Hand over (with allies), then Dismiss.
+        for (chip, widget, tip, name, event) in [
+            (
+                data.handover,
                 WIDGET_HANDOVER,
-                rect,
-                input.mouse,
-                input.left_pressed,
-                input.left_released,
-            );
-            if clicked {
-                events.push(HudEvent::HandOver);
-            }
-            let fill = match (down, hot || h.lit) {
-                (true, _) => mix(theme::WELD, theme::INK, 0.2),
-                (_, true) => mix(theme::WELD, [255, 240, 190, 255], 0.4),
-                _ => theme::WELD,
-            };
-            draw.boxed(rect, fill, 2);
-            icons::icon(
-                draw,
-                Rect::new(rect.x + 7, rect.y + 6, 12, 12),
-                Icon::Flag,
-                theme::INK,
-            );
-            draw.text_bold(rect.x + 24, text_y, 1, theme::INK, h.label);
-            if hot {
-                self.tip = Some(Tip {
-                    id: TIP_HANDOVER,
-                    anchor: rect,
-                    name: "Hand over".into(),
-                    key: String::new(),
-                    text: h.tip.to_string(),
-                    note: String::new(),
-                });
-            }
-        }
-
-        // Ransom (prisoners held by an enemy), then Recruit and Execute
-        // (prisoners you hold): left of Hand over.
-        let chips = [
-            (
-                data.ransom,
-                WIDGET_RANSOM,
-                TIP_RANSOM,
-                "Ransom",
-                HudEvent::Ransom,
-                Icon::Flag,
-            ),
-            (
-                data.recruit,
-                WIDGET_RECRUIT,
-                TIP_RECRUIT,
-                "Recruit",
-                HudEvent::Recruit,
-                Icon::Spear,
-            ),
-            (
-                data.execute,
-                WIDGET_EXECUTE,
-                TIP_EXECUTE,
-                "Execute",
-                HudEvent::Execute,
-                Icon::Sword,
+                TIP_HANDOVER,
+                "Hand over",
+                HudEvent::HandOver,
             ),
             (
                 data.dismiss,
@@ -1680,53 +1855,34 @@ impl Hud {
                 TIP_DISMISS,
                 "Dismiss",
                 HudEvent::Dismiss,
-                Icon::Flag,
             ),
-            (
-                data.beacon,
-                WIDGET_BEACON,
-                TIP_BEACON,
-                "Light the beacon",
-                HudEvent::LightBeacon,
-                Icon::Flag,
-            ),
-        ];
-        for (chip, widget, tip, name, event, icon) in chips {
+        ] {
             let Some(h) = chip else {
                 continue;
             };
-            let w = 34 + text_width(h.label, 1);
-            let rect = Rect::new(right - w, chip_y, w, chip_h);
-            right = rect.x - gap;
-            let hot = rect.contains(input.mouse.0, input.mouse.1);
-            let (clicked, down) = self.press.widget(
-                widget,
-                rect,
-                input.mouse,
-                input.left_pressed,
-                input.left_released,
-            );
-            if clicked {
-                events.push(event);
-            }
-            let fill = match (down, hot, h.lit) {
-                (true, ..) => mix(theme::WELD, theme::INK, 0.2),
-                (_, true, true) => mix(theme::WELD, [255, 240, 190, 255], 0.4),
-                (_, _, true) => theme::WELD,
-                _ => theme::LINEN_DK,
-            };
-            draw.boxed(rect, fill, 2);
-            icons::icon(
+            // Handing over goes to its picture a step before dismissing.
+            let step = TIGHTEST - u8::from(widget == WIDGET_HANDOVER);
+            let word = if tight < step { h.label } else { "" };
+            let w = worded(word, tight < step);
+            let r = Rect::new(right - w, chip_y, w, chip_h);
+            right = r.x - gap;
+            let lit = h.lit || widget == WIDGET_HANDOVER;
+            let hot = self.top_button(
                 draw,
-                Rect::new(rect.x + 7, rect.y + 6, 12, 12),
-                icon,
-                theme::INK,
+                r,
+                widget,
+                input,
+                h.lit,
+                lit,
+                Icon::Flag,
+                word,
+                &event,
+                events,
             );
-            draw.text_bold(rect.x + 24, text_y, 1, theme::INK, h.label);
             if hot {
                 self.tip = Some(Tip {
                     id: tip,
-                    anchor: rect,
+                    anchor: r,
                     name: name.into(),
                     key: String::new(),
                     text: h.tip.to_string(),
@@ -1735,19 +1891,64 @@ impl Hud {
             }
         }
 
+        // The prisoners' and the beacon's buttons, behind one chip.
+        self.orders_chip = None;
+        if orders.is_empty() {
+            self.orders_open = false;
+        } else {
+            let (name, icon) = orders_name(&orders);
+            let words = tight < TIGHTEST;
+            let w = worded(name, words);
+            let r = Rect::new(right - w, chip_y, w, chip_h);
+            right = r.x - gap;
+            let hot = r.contains(input.mouse.0, input.mouse.1);
+            let (clicked, down) = self.press.widget(
+                WIDGET_ORDERS,
+                r,
+                input.mouse,
+                input.left_pressed,
+                input.left_released,
+            );
+            if clicked {
+                self.orders_open = !self.orders_open;
+            }
+            let lit = orders.iter().any(|o| o.0.lit);
+            top_chip(
+                draw,
+                r,
+                (down, hot || self.orders_open, lit),
+                icon,
+                if words { name } else { "" },
+            );
+            if hot && !self.orders_open {
+                self.tip = Some(Tip {
+                    id: TIP_ORDERS,
+                    anchor: r,
+                    name: name.into(),
+                    key: String::new(),
+                    text: "Open the buttons for this.".into(),
+                    note: String::new(),
+                });
+            }
+            self.orders_chip = Some(r);
+        }
+
         // Status chips, from the right.
-        let st = data.status;
+        let mut tips = Vec::new();
         let chip = |draw: &mut DrawList, right: &mut i32, icon: Icon, text: &str, dye: Color| {
-            let w = 12 + 8 * 2 + 4 + text_width(text, 1) + if icon == Icon::None { -16 } else { 0 };
+            let w = status_width(icon, text);
             let r = Rect::new(*right - w, chip_y, w, chip_h);
-            draw.boxed(r, theme::LINEN_DK, 2);
+            draw.sunk(r, false);
             let mut x = r.x + 8;
             if icon != Icon::None {
-                icons::icon(draw, Rect::new(x, r.y + 6, 12, 12), icon, dye);
+                icons::icon(draw, Rect::new(x - 2, r.y + 4, 16, 16), icon, dye);
                 x += 16;
             }
-            draw.text_bold(x, text_y, 1, theme::INK, text);
+            if !text.is_empty() {
+                draw.text_bold(x, text_y, 1, theme::INK, text);
+            }
             *right = r.x - gap;
+            r
         };
         if let Some(secs) = st.clock_secs {
             chip(
@@ -1762,48 +1963,186 @@ impl Hud {
             chip(draw, &mut right, Icon::Flag, text, color);
         }
         if !st.season.is_empty() {
-            chip(draw, &mut right, Icon::None, st.season, theme::INK);
+            let text = season_text(st.season, tight);
+            let r = chip(draw, &mut right, Icon::None, text, theme::INK);
+            tips.push((r, TIP_SEASON, "Season", st.season));
         }
         if !st.sky.is_empty() {
-            chip(draw, &mut right, Icon::None, st.sky, theme::INK);
+            let r = chip(draw, &mut right, Icon::Cloud, "", theme::WOAD_INK);
+            tips.push((r, TIP_SKY, "Weather", st.sky));
         }
         if !st.speed.is_empty() || st.paused {
-            let (icon, text) = if st.paused {
-                (Icon::Pause, "paused")
+            let (icon, text, dye) = if st.paused {
+                (Icon::Pause, "paused", theme::BAD_INK)
             } else {
-                (Icon::Play, st.speed)
+                (Icon::Play, st.speed, theme::WOAD_INK)
             };
-            chip(
-                draw,
-                &mut right,
-                icon,
-                text,
-                if st.paused {
-                    theme::MADDER
-                } else {
-                    theme::WOAD
-                },
-            );
+            chip(draw, &mut right, icon, text, dye);
         }
         if !st.mode.is_empty() {
-            let text = if st.side.is_empty() {
-                st.mode.to_string()
-            } else {
-                format!("{}: {}", st.mode, st.side)
-            };
+            let text = mode_text(&st, tight);
             let w = 8 + 14 + 6 + text_width(&text, 1) + 8;
             let r = Rect::new(right - w, chip_y, w, chip_h);
-            draw.boxed(r, theme::LINEN_DK, 2);
+            draw.sunk(r, false);
             let swatch = Rect::new(r.x + 8, r.y + 5, 14, 14);
-            draw.boxed(swatch, rgb(st.side_color), 2);
+            draw.gloss(swatch, 3, rgb(st.side_color));
             draw.text_bold(swatch.right() + 6, text_y, 1, theme::INK, &text);
             right = r.x - gap;
+        }
+        for (r, id, name, text) in tips {
+            if r.contains(input.mouse.0, input.mouse.1) {
+                self.tip = Some(Tip {
+                    id,
+                    anchor: r,
+                    name: name.into(),
+                    key: String::new(),
+                    text: text.into(),
+                    note: String::new(),
+                });
+            }
         }
 
         if let Some(t) = &data.top {
             let area = Rect::new(MARGIN, band.y, (right - MARGIN).max(0), band.h);
-            conquest::draw_resources(draw, area, t);
+            let stocks = conquest::draw_resources(draw, area, t);
+            for (i, (r, (name, text))) in stocks.into_iter().zip(STOCK_TIPS).enumerate() {
+                if r.contains(input.mouse.0, input.mouse.1) {
+                    let rate = [t.grub_rate, t.marrow_rate].get(i).copied();
+                    self.tip = Some(Tip {
+                        id: TIP_STOCK + i as u32,
+                        anchor: r,
+                        name: name.into(),
+                        key: String::new(),
+                        text: text.into(),
+                        note: rate.map_or(String::new(), |n| format!("+{n} in the last minute")),
+                    });
+                }
+            }
         }
+    }
+
+    /// The Hero view button on the hero's panel.
+    fn hero_view_button(
+        &mut self,
+        draw: &mut DrawList,
+        r: Rect,
+        input: HudInput,
+        events: &mut Vec<HudEvent>,
+    ) {
+        self.over.push(r);
+        let (clicked, down) = self.press.widget(
+            WIDGET_HERO_VIEW,
+            r,
+            input.mouse,
+            input.left_pressed,
+            input.left_released,
+        );
+        if clicked {
+            events.push(HudEvent::HeroView);
+        }
+        let hot = r.contains(input.mouse.0, input.mouse.1);
+        hero::draw_view_button(draw, r, down, hot);
+        if hot {
+            self.tip = Some(Tip {
+                id: TIP_HERO_VIEW,
+                anchor: r,
+                name: "Hero view".to_string(),
+                key: "F6".to_string(),
+                text: "See and fight as this hero. In it, V changes between first and third \
+                       person, and F6 comes back to the map."
+                    .to_string(),
+                note: String::new(),
+            });
+        }
+    }
+
+    /// One weld button of the top bar: its click, and whether the mouse is
+    /// on it.
+    #[allow(clippy::too_many_arguments)]
+    fn top_button(
+        &mut self,
+        draw: &mut DrawList,
+        r: Rect,
+        widget: u32,
+        input: HudInput,
+        open: bool,
+        lit: bool,
+        icon: Icon,
+        word: &str,
+        event: &HudEvent,
+        events: &mut Vec<HudEvent>,
+    ) -> bool {
+        let hot = r.contains(input.mouse.0, input.mouse.1);
+        let (clicked, down) = self.press.widget(
+            widget,
+            r,
+            input.mouse,
+            input.left_pressed,
+            input.left_released,
+        );
+        if clicked {
+            events.push(*event);
+        }
+        top_chip(draw, r, (down, hot || open, lit), icon, word);
+        hot
+    }
+
+    /// The panel under the prisoners' chip: its buttons, one under another.
+    /// Hands back where it stands, if it is open.
+    fn draw_orders(
+        &mut self,
+        draw: &mut DrawList,
+        screen: (i32, i32),
+        input: HudInput,
+        data: &HudData,
+        events: &mut Vec<HudEvent>,
+    ) -> Option<Rect> {
+        let chip = self.orders_chip.filter(|_| self.orders_open)?;
+        let chips = order_chips(data);
+        let w = 16
+            + (chips.iter())
+                .map(|c| 34 + text_width(c.0.label, 1))
+                .max()
+                .unwrap_or(0);
+        let h = 16 + chips.len() as i32 * 30 - 6;
+        let x = (chip.right() - w).clamp(4, (screen.0 - w - 4).max(4));
+        let r = Rect::new(x, TOP_BAR_HEIGHT + 2, w, h);
+        // A click anywhere else puts it away.
+        if input.left_pressed
+            && !r.contains(input.mouse.0, input.mouse.1)
+            && !chip.contains(input.mouse.0, input.mouse.1)
+        {
+            self.orders_open = false;
+            return None;
+        }
+        island(draw, r);
+        self.over.push(r);
+        for (i, (h, widget, tip, name, event)) in chips.into_iter().enumerate() {
+            let b = Rect::new(r.x + 8, r.y + 10 + i as i32 * 30, r.w - 16, 24);
+            let hot = self.top_button(
+                draw,
+                b,
+                widget,
+                input,
+                false,
+                h.lit,
+                Icon::Flag,
+                h.label,
+                &event,
+                events,
+            );
+            if hot {
+                self.tip = Some(Tip {
+                    id: tip,
+                    anchor: b,
+                    name: name.into(),
+                    key: String::new(),
+                    text: h.tip.to_string(),
+                    note: String::new(),
+                });
+            }
+        }
+        Some(r)
     }
 
     fn grid(
@@ -1819,6 +2158,12 @@ impl Hud {
                 return;
             };
             let on = slot.state != SlotState::Off;
+            // A slot that means nothing for the selection is bare.
+            if !on && slot.label.is_empty() {
+                draw.fill(cell.inset(1), 3, 0, [12, 11, 11, 150]);
+                draw.outline(cell.inset(1), 3, 2, [70, 62, 52, 130]);
+                continue;
+            }
             let over = cell.contains(input.mouse.0, input.mouse.1);
             let hot = slot.state == SlotState::Ready && over;
             let (clicked, down) = self.press.widget(
@@ -1841,24 +2186,32 @@ impl Hud {
                     text: slot.tip.to_string(),
                     note: match slot.state {
                         SlotState::Off => "Not available now".to_string(),
+                        _ if !slot.why.is_empty() => slot.why.to_string(),
                         _ if slot.price.is_empty() => slot.detail.to_string(),
-                        _ => slot.price.to_string(),
+                        _ => price_words(slot.price),
                     },
                 });
             }
-            let (mut back, edge, text) = slot_colors(slot.state, hot);
-            if down && on {
-                back = mix(back, theme::INK, 0.18);
-            }
-            draw.rect(cell, back);
-            draw.border(cell, 2, edge);
+            // A blocked button keeps its ink: what is short, or its badge,
+            // says why.
+            let (back, text) = match slot.state {
+                SlotState::Blocked => (theme::CLOTH_OFF, theme::INK),
+                state => slot_colors(state, hot),
+            };
+            slot_face(draw, cell, slot.state, hot, down && on);
             let inner = cell.inset(3);
-            let mut key = [0u8; 4];
-            let key = &*GRID_KEYS[i].encode_utf8(&mut key);
-            let key_ink = if on { theme::MADDER } else { text };
+            let key = &*keys::cell_label(Action::slot(i));
+            let key_ink = if on { theme::GOLD } else { text };
             if let Some(picture) = slot.picture {
                 pictured_slot(draw, cell, slot, picture, (key, key_ink), (back, text));
+                if let Some(lock) = slot.lock {
+                    lock_badge(draw, (cell.x + 3, cell.bottom() - 17), lock);
+                }
                 continue;
+            }
+            // By the key: the name fills the rows below.
+            if let Some(lock) = slot.lock {
+                lock_badge(draw, (inner.x + 12, cell.y + 3), lock);
             }
             draw.text(inner.x, inner.y - 2, 1, key_ink, key);
             let middle = |t: &str| inner.x + (inner.w - text_width(t, 1)) / 2;
@@ -1870,20 +2223,32 @@ impl Hud {
             };
             if slot.price.is_empty() && lines.len() == 1 {
                 // The picture over the name.
-                let room = Rect::new(inner.x, inner.y, inner.w, inner.h - 18);
-                let mid = Rect::new(room.x + (room.w - 24) / 2, room.y + 1, 24, room.h.min(24));
-                icons::icon(draw, mid, slot.icon, text);
+                let side = (inner.h - 16).min(30);
+                let mid = Rect::new(inner.x + (inner.w - side) / 2, inner.y, side, side);
+                let metal = match slot.state {
+                    SlotState::Off | SlotState::Blocked => muted_ink(),
+                    _ if hot => theme::WELD_HI,
+                    SlotState::Armed => theme::LINEN,
+                    SlotState::Ready => ICON_METAL,
+                };
+                icons::icon(draw, mid, slot.icon, metal);
                 draw.text(middle(&lines[0]), inner.bottom() - 16, 1, text, &lines[0]);
                 continue;
             }
             // The price, or a small picture, across from the key; under it
             // one line or two.
             if slot.price.is_empty() {
-                let corner = Rect::new(inner.right() - 12, inner.y, 12, 12);
-                icons::icon(draw, corner, slot.icon, text);
+                let corner = Rect::new(inner.right() - 16, inner.y, 16, 16);
+                icons::icon(draw, corner, slot.icon, ICON_METAL);
             } else {
                 let x = inner.right() - text_width(slot.price, 1);
-                draw.text(x, inner.y - 2, 1, text, slot.price);
+                let mut x = x;
+                for (part, ink) in
+                    price_parts(slot.price, slot.short, text, slot.state == SlotState::Off)
+                {
+                    draw.text(x, inner.y - 2, 1, ink, part);
+                    x += text_width(part, 1);
+                }
             }
             let top = inner.y + if lines.len() == 1 { 19 } else { 12 };
             for (k, line) in lines.iter().enumerate() {
@@ -1943,10 +2308,12 @@ impl Hud {
             events.push(HudEvent::ToggleBigMap);
         }
 
-        // A weld-yellow frame round the map, like a framed panel of cloth.
-        draw.rect(r.inset(-5), theme::WELD);
-        draw.border(r.inset(-5), 2, theme::INK);
+        if large {
+            draw.shade(r, 40, [0, 0, 0, 220]);
+        }
+        draw.rect(r.inset(-3), theme::EDGE);
         draw.picture(r, m.picture);
+        draw.inner(r, 22, [0, 0, 0, 120]);
 
         let to_screen = |p: [f32; 2]| -> (i32, i32) {
             (
@@ -1961,7 +2328,7 @@ impl Hud {
             match_kit::map_mark(draw, r, m.map_tiles, p, input.now_ms);
         }
         // The camera's ground: a white outline with a dark edge.
-        for (shift, color) in [(1, theme::INK), (0, [255, 250, 230, 255])] {
+        for (shift, color) in [(1, theme::EDGE), (0, [255, 250, 230, 255])] {
             for (i, &a) in m.view.iter().enumerate() {
                 let b = m.view[(i + 1) % m.view.len()];
                 let (a, b) = (to_screen(a), to_screen(b));
@@ -1974,16 +2341,12 @@ impl Hud {
                 );
             }
         }
-        draw.border(r, 2, theme::INK);
+        draw.frame(r.inset(-6), Part::Map, PLAIN);
 
         let hot = button.contains(mx, my);
-        let mut back = if hot { theme::WELD } else { theme::LINEN_DK };
-        if down {
-            back = mix(back, theme::INK, 0.2);
-        }
-        draw.boxed(button, back, 2);
+        slot_face(draw, button, SlotState::Ready, hot, down);
         let mark = if large { "x" } else { "+" };
-        draw.text_centered(button, 1, theme::INK, mark);
+        draw.text_centered(button, 1, theme::LINEN, mark);
         if hot {
             let (name, text) = if large {
                 ("Close the large map", "Esc closes it too.")
@@ -1994,7 +2357,7 @@ impl Hud {
                 id: TIP_MAP + u32::from(large),
                 anchor: button,
                 name: name.to_string(),
-                key: "Shift+M".to_string(),
+                key: keys::label(Action::BigMap),
                 text: text.to_string(),
                 note: String::new(),
             });
@@ -2016,7 +2379,7 @@ impl Hud {
                 x,
                 strip.y + (strip.h - text_height(1)) / 2,
                 1,
-                theme::MADDER,
+                theme::GOLD,
                 SHAPE_LABEL,
             );
         }
@@ -2047,11 +2410,8 @@ impl Hud {
             } else {
                 SlotState::Ready
             };
-            let (mut back, _, text) = slot_colors(state, over);
-            if down {
-                back = mix(back, theme::INK, 0.18);
-            }
-            draw.boxed(rect, back, 2);
+            let (_, text) = slot_colors(state, over);
+            slot_face(draw, rect, state, over, down);
             if chip.on {
                 let x = rect.x + (rect.w - text_width(chip.label, 1)) / 2;
                 draw.text_bold(
@@ -2067,6 +2427,8 @@ impl Hud {
         }
     }
 
+    /// The tray's island, as wide as what it holds; `None` with nothing to
+    /// hold.
     fn tray(
         &mut self,
         draw: &mut DrawList,
@@ -2074,64 +2436,83 @@ impl Hud {
         input: HudInput,
         data: &HudData,
         events: &mut Vec<HudEvent>,
-    ) {
-        let r = layout.tray;
-        let mut inner = r.inset(8);
-        if inner.w < CARD_MIN_W {
-            return;
+    ) -> Option<Rect> {
+        let max = layout.tray;
+        let room = max.w - 2 * TRAY_SIDE;
+        if room < CARD_MIN_W {
+            return None;
         }
-        draw.boxed(r, linen_light(), 2);
+        let height = max.h - TRAY_TOP - TRAY_FOOT;
+        let shapes = data
+            .selection
+            .filter(|s| data.cards.len() > 1 && !s.shapes.is_empty());
+        let shapes = shapes.filter(|_| data.structure.is_none() && self.parley.is_none());
+        let want = if self.parley.is_some() {
+            PARLEY_W
+        } else if let Some(s) = &data.structure {
+            conquest::structure_width(s).max(text_width(data.tray_title, 1))
+        } else {
+            tray_plan(room, height, data, shapes.is_some()).width
+        };
+        if want <= 0 {
+            return None;
+        }
+        let chips = shapes.map_or(0, |s| shape_chips_width(s.shapes));
+        let w = want.max(chips).min(room);
+        let r = Rect::new(max.x, max.y, w + 2 * TRAY_SIDE, max.h);
+        island(draw, r);
+        let mut inner = Rect::new(r.x + TRAY_SIDE, r.y + TRAY_TOP, w, height);
         if let Some(p) = &self.parley {
             crate::parley::draw(draw, r, p);
-            return;
+            return Some(r);
         }
-        if data.structure.is_none()
-            && let Some(sel) = data
-                .selection
-                .filter(|s| data.cards.len() > 1 && !s.shapes.is_empty())
-        {
+        if let Some(sel) = shapes {
             let strip = Rect::new(inner.x, inner.y, inner.w, SHAPE_CHIP_H);
             self.shape_chips(draw, strip, input, sel.shapes, events);
             let used = SHAPE_CHIP_H + 4;
             inner = Rect::new(inner.x, inner.y + used, inner.w, inner.h - used);
         }
         if let Some(s) = &data.structure {
-            draw.text_bold(inner.x, inner.y - 2, 1, theme::MADDER, data.tray_title);
-            let row = Rect::new(inner.x, inner.y + 20, inner.w, inner.h - 20);
+            draw.text_bold(inner.x, inner.y - 2, 1, theme::GOLD, data.tray_title);
+            let row = Rect::new(inner.x, inner.y + 18, inner.w, inner.h - 18);
             if let Some(t) = conquest::draw_structure(draw, &mut self.press, row, input, s, events)
             {
                 self.tip = Some(t.into());
             }
-            return;
+            return Some(r);
         }
+        let plan = tray_plan(room, height, data, shapes.is_some());
         let mut cards_x = inner.x;
-        let show_cards =
-            !data.cards.is_empty() && (data.selection.is_none() || data.cards.len() > 1);
         if let Some(sel) = &data.selection {
-            let want = if show_cards { 310 } else { 460 };
-            let w = want.min(if show_cards {
-                inner.w * 45 / 100
-            } else {
-                inner.w
-            });
-            draw_selection(draw, Rect::new(inner.x, inner.y, w, inner.h), sel);
-            cards_x = inner.x + w + 10;
-        } else if data.cards.is_empty() {
-            draw.text_centered(r, 1, muted_ink(), "Click a regiment to command it");
-            return;
+            let panel = Rect::new(inner.x, inner.y, plan.selection.min(inner.w), inner.h);
+            // With the chips beside it, what it can do and what it has
+            // studied go under them; else they are lines of the panel.
+            let under = plan.chips;
+            let in_panel = Selection {
+                abilities: if under { &[] } else { sel.abilities },
+                research: if under { "" } else { sel.research },
+                ..*sel
+            };
+            draw_selection(draw, panel, &in_panel);
+            if let Some(stats) = sel.stats.filter(|_| under) {
+                let x = panel.right() + 8;
+                self.stat_chips(draw, x, inner.y, input, &stats);
+                let foot = Rect::new(x, inner.y + 2 * (CHIP_H + 6), inner.right() - x, LINE);
+                self.kit_lines(draw, foot, input, sel);
+            }
+            cards_x = panel.right() + 10;
         }
-        if !show_cards || inner.right() - cards_x < CARD_MIN_W {
-            return;
-        }
-        draw.text_bold(cards_x, inner.y - 2, 1, theme::MADDER, data.tray_title);
-        let row = Rect::new(cards_x, inner.y + 20, inner.right() - cards_x, inner.h - 20);
-        let (card_w, shown) = card_fit(row.w, data.cards.len());
-        for (i, card) in data.cards.iter().take(shown).enumerate() {
+        let Some(cards) = plan.cards else {
+            return Some(r);
+        };
+        draw.text_bold(cards_x, inner.y - 2, 1, theme::GOLD, data.tray_title);
+        for (i, card) in data.cards.iter().take(cards.shown).enumerate() {
+            let (col, line) = ((i % cards.cols) as i32, (i / cards.cols) as i32);
             let rect = Rect::new(
-                row.x + i as i32 * (card_w + CARD_GAP),
-                row.y,
-                card_w,
-                row.h.min(CARD_MAX_W * 3 / 2),
+                cards_x + col * (cards.w + CARD_GAP),
+                inner.y + 18 + line * (cards.h + CARD_GAP),
+                cards.w,
+                cards.h,
             );
             let hot = rect.contains(input.mouse.0, input.mouse.1);
             let (clicked, _) = self.press.widget(
@@ -2156,13 +2537,454 @@ impl Hud {
                     }
                 });
             }
-            draw_card(draw, rect, card, hot);
+            if cards.small {
+                draw_small_card(draw, rect, card, hot);
+            } else {
+                draw_card(draw, rect, card, hot);
+            }
         }
-        if shown < data.cards.len() {
-            let more = format!("+{}", data.cards.len() - shown);
-            let x = row.right() - text_width(&more, 1);
-            draw.text_bold(x.max(cards_x), inner.y - 2, 1, theme::WOAD, &more);
+        if cards.shown < data.cards.len() {
+            let more = format!("+{}", data.cards.len() - cards.shown);
+            let x = inner.right() - text_width(&more, 1);
+            draw.text_bold(x.max(cards_x), inner.y - 2, 1, theme::WOAD_INK, &more);
         }
+        Some(r)
+    }
+
+    /// The abilities of a lone regiment, each with its rule as a tooltip,
+    /// and what it has studied, a line each from the top of `at`.
+    fn kit_lines(&mut self, draw: &mut DrawList, at: Rect, input: HudInput, s: &Selection) {
+        let mut y = at.y;
+        let mut x = at.x;
+        for (i, &(name, rule)) in s.abilities.iter().enumerate() {
+            let comma = if i + 1 < s.abilities.len() { "," } else { "" };
+            let word = format!("{name}{comma}");
+            let width = text_width(&word, 1);
+            if x + width > at.right() {
+                draw.text(x, y, 1, muted_ink(), &fit("...", 1, at.right() - x));
+                break;
+            }
+            draw.text_bold(x, y, 1, theme::WOAD_INK, &word);
+            let r = Rect::new(x, y - 2, text_width(name, 1), LINE);
+            if r.contains(input.mouse.0, input.mouse.1) {
+                self.tip = Some(Tip {
+                    id: TIP_ABILITY + i as u32,
+                    anchor: r,
+                    name: name.into(),
+                    key: String::new(),
+                    text: rule.into(),
+                    note: String::new(),
+                });
+            }
+            x += width + 8;
+        }
+        if !s.abilities.is_empty() {
+            y += LINE;
+        }
+        if !s.research.is_empty() {
+            let line = fit(s.research, 1, at.w);
+            draw.text(at.x, y, 1, theme::INK, &line);
+        }
+    }
+
+    /// Attack, defence, range and speed, two by two from (`x`, `y`), with
+    /// what the veterancy and the formation add.
+    fn stat_chips(&mut self, draw: &mut DrawList, x: i32, y: i32, input: HudInput, s: &Stats) {
+        let tiles = |tenths: i32| format!("{}.{}", tenths / 10, (tenths % 10).abs());
+        let signed = |v: i32| match v {
+            0 => String::new(),
+            v => format!("{v:+}"),
+        };
+        let speed_more = match s.speed_more {
+            0 => String::new(),
+            v => format!("{}{}", if v < 0 { "-" } else { "+" }, tiles(v.abs())),
+        };
+        let chips = [
+            (
+                "Attack",
+                s.attack.to_string(),
+                match s.damage_more {
+                    0 => String::new(),
+                    p => format!("+{p}% dmg"),
+                },
+                "Melee skill, against the enemy's defence. A veteran's blows and arrows also \
+                 do more damage.",
+                0,
+            ),
+            (
+                "Defence",
+                s.defence.to_string(),
+                signed(s.defence_more),
+                "Melee defence to the front, with what the formation adds or costs.",
+                s.defence_more,
+            ),
+            (
+                "Range",
+                if s.range == 0 {
+                    "none".to_string()
+                } else {
+                    tiles(s.range)
+                },
+                String::new(),
+                "How far they shoot, in tiles.",
+                0,
+            ),
+            (
+                "Speed",
+                tiles(s.speed),
+                speed_more,
+                "Marching speed in tiles a second, with what the formation adds or costs.",
+                s.speed_more,
+            ),
+        ];
+        for (i, (label, value, more, tip, sign)) in chips.into_iter().enumerate() {
+            let r = Rect::new(
+                x + (i as i32 % 2) * (CHIP_W + 6),
+                y + (i as i32 / 2) * (CHIP_H + 6),
+                CHIP_W,
+                CHIP_H,
+            );
+            draw.boxed(r, raised(), 1);
+            draw.text(r.x + 7, r.y + 5, 1, muted_ink(), label);
+            draw.text_bold(r.x + 7, r.y + 24, 1, theme::LINEN, &value);
+            let ink = if sign < 0 {
+                theme::BAD_INK
+            } else {
+                theme::GOOD_INK
+            };
+            let at = r.x + 7 + text_width(&value, 1) + 6;
+            draw.text(at, r.y + 24, 1, ink, &fit(&more, 1, r.right() - 3 - at));
+            if r.contains(input.mouse.0, input.mouse.1) {
+                self.tip = Some(Tip {
+                    id: TIP_STAT + i as u32,
+                    anchor: r,
+                    name: label.into(),
+                    key: String::new(),
+                    text: tip.into(),
+                    note: String::new(),
+                });
+            }
+        }
+    }
+}
+
+/// A square chip with its picture alone.
+const ICON_CHIP_W: i32 = 28;
+/// How many steps the top bar's chips can say less by.
+const TIGHTEST: u8 = 5;
+
+/// A button of the top bar: `(down, hot, lit)`.
+fn top_chip(draw: &mut DrawList, r: Rect, state: (bool, bool, bool), icon: Icon, word: &str) {
+    let (down, hot, lit) = state;
+    let ink = match (lit, hot) {
+        (false, _) => muted_ink(),
+        (_, true) => theme::LINEN,
+        _ => theme::INK,
+    };
+    let state = if lit {
+        SlotState::Ready
+    } else {
+        SlotState::Off
+    };
+    slot_face(draw, r, state, hot && lit, down);
+    let x = if word.is_empty() {
+        r.x + (r.w - 16) / 2
+    } else {
+        r.x + 6
+    };
+    let metal = if lit { ICON_METAL } else { muted_ink() };
+    icons::icon(draw, Rect::new(x, r.y + 4, 16, 16), icon, metal);
+    if !word.is_empty() {
+        draw.text_bold(r.x + 25, r.y + (r.h - 16) / 2, 1, ink, word);
+    }
+}
+
+type OrderChip<'a> = (HandOverButton<'a>, u32, u32, &'static str, HudEvent);
+
+/// The buttons behind the prisoners' chip that are there now.
+fn order_chips<'a>(data: &HudData<'a>) -> Vec<OrderChip<'a>> {
+    [
+        (
+            data.ransom,
+            WIDGET_RANSOM,
+            TIP_RANSOM,
+            "Ransom",
+            HudEvent::Ransom,
+        ),
+        (
+            data.recruit,
+            WIDGET_RECRUIT,
+            TIP_RECRUIT,
+            "Recruit",
+            HudEvent::Recruit,
+        ),
+        (
+            data.execute,
+            WIDGET_EXECUTE,
+            TIP_EXECUTE,
+            "Execute",
+            HudEvent::Execute,
+        ),
+        (
+            data.beacon,
+            WIDGET_BEACON,
+            TIP_BEACON,
+            "Light the beacon",
+            HudEvent::LightBeacon,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(h, widget, tip, name, event)| Some((h?, widget, tip, name, event)))
+    .collect()
+}
+
+/// What the chip over `orders` is called, and its picture.
+fn orders_name(orders: &[OrderChip]) -> (&'static str, Icon) {
+    if orders.iter().all(|o| o.1 == WIDGET_BEACON) {
+        ("Beacon", Icon::Torch)
+    } else {
+        ("Prisoners", Icon::Spear)
+    }
+}
+
+/// How wide a weld button is with its picture and `label`, or its picture
+/// alone.
+fn worded(label: &str, words: bool) -> i32 {
+    if words {
+        34 + text_width(label, 1)
+    } else {
+        ICON_CHIP_W
+    }
+}
+
+fn status_width(icon: Icon, text: &str) -> i32 {
+    match (icon, text.is_empty()) {
+        (Icon::None, _) => 16 + text_width(text, 1),
+        (_, true) => ICON_CHIP_W,
+        _ => 32 + text_width(text, 1),
+    }
+}
+
+/// "Autumn: harvest", or "Autumn" where room is short.
+fn season_text(season: &str, tight: u8) -> &str {
+    match season.split_once(':') {
+        Some((short, _)) if tight >= 1 => short,
+        _ => season,
+    }
+}
+
+/// The most a side's name takes of the top bar where room is short.
+const SHORT_SIDE_W: i32 = 90;
+
+fn mode_text(st: &StatusStrip, tight: u8) -> String {
+    match (st.side.is_empty(), tight >= 3) {
+        (true, _) => st.mode.to_string(),
+        (false, true) if tight == TIGHTEST => fit(st.side, 1, SHORT_SIDE_W * 2 / 3),
+        (false, true) => fit(st.side, 1, SHORT_SIDE_W),
+        (false, false) => format!("{}: {}", st.mode, st.side),
+    }
+}
+
+/// How wide the top bar's chips are, each with its gap, saying as much as
+/// `tight` lets them.
+fn chips_width(data: &HudData, tight: u8) -> i32 {
+    const GAP: i32 = 6;
+    let st = data.status;
+    let button = |name: &str| {
+        if tight < 2 {
+            48 + text_width(name, 1)
+        } else {
+            ICON_CHIP_W
+        }
+    };
+    let mut widths = vec![button("Help"), button("Guide")];
+    if data.picker.is_some() {
+        widths.push(button("Place"));
+    }
+    if let Some(h) = data.handover {
+        widths.push(worded(h.label, tight < TIGHTEST - 1));
+    }
+    if let Some(h) = data.dismiss {
+        widths.push(worded(h.label, tight < TIGHTEST));
+    }
+    let orders = order_chips(data);
+    if !orders.is_empty() {
+        widths.push(worded(orders_name(&orders).0, tight < TIGHTEST));
+    }
+    if let Some(secs) = st.clock_secs {
+        widths.push(status_width(Icon::None, &conquest::clock(secs)));
+    }
+    if let Some((text, _)) = st.net {
+        widths.push(status_width(Icon::Flag, text));
+    }
+    if !st.season.is_empty() {
+        widths.push(status_width(Icon::None, season_text(st.season, tight)));
+    }
+    if !st.sky.is_empty() {
+        widths.push(ICON_CHIP_W);
+    }
+    if st.paused {
+        widths.push(status_width(Icon::Pause, "paused"));
+    } else if !st.speed.is_empty() {
+        widths.push(status_width(Icon::Play, st.speed));
+    }
+    if !st.mode.is_empty() {
+        widths.push(36 + text_width(&mode_text(&st, tight), 1));
+    }
+    widths.iter().map(|w| w + GAP).sum()
+}
+
+/// A bar of worn bronze between two dark lines, along `r`.
+fn metal_edge(draw: &mut DrawList, r: Rect) {
+    draw.rect(r, theme::EDGE);
+    draw.iron(
+        Rect::new(r.x, r.y + 1, r.w, r.h - 2),
+        0,
+        [214, 150, 84, 255],
+    );
+}
+
+/// The ground of one island at the screen's foot: leather under a bronze
+/// edge, with a soft shadow.
+fn island(draw: &mut DrawList, r: Rect) {
+    // A pixel past its foot, for UI scales that do not divide the window's
+    // height.
+    let r = Rect::new(r.x, r.y, r.w, r.h + 1);
+    draw.shade(r, 14, [0, 0, 0, 170]);
+    draw.leather(r, 0, theme::LEATHER);
+    draw.inner(r, 26, [0, 0, 0, 110]);
+    // The frame's foot is under the screen's.
+    draw.frame(Rect::new(r.x - 1, r.y, r.w + 2, r.h + 8), Part::Tip, PLAIN);
+}
+
+/// How the cards stand in the tray.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct CardRows {
+    w: i32,
+    h: i32,
+    cols: usize,
+    shown: usize,
+    /// Two rows of small cards: portrait and bars alone.
+    small: bool,
+}
+
+/// `n` cards in at most `width` by `height`: one row of full cards while
+/// they fit, else two rows of small ones, the rest left to a "+N".
+fn card_rows(width: i32, height: i32, n: usize) -> Option<CardRows> {
+    let count = n as i32;
+    if n == 0 || width < SMALL_CARD_W {
+        return None;
+    }
+    if count * (CARD_MIN_W + CARD_GAP) - CARD_GAP <= width {
+        let w = ((width + CARD_GAP) / count - CARD_GAP).min(64);
+        return Some(CardRows {
+            w,
+            h: height.min(CARD_MAX_W * 3 / 2),
+            cols: n,
+            shown: n,
+            small: false,
+        });
+    }
+    let half = (count + 1) / 2;
+    let w = ((width + CARD_GAP) / half - CARD_GAP).clamp(SMALL_CARD_W, CARD_MIN_W);
+    let cols = half.min((width + CARD_GAP) / (w + CARD_GAP)).max(1) as usize;
+    Some(CardRows {
+        w,
+        h: (height - CARD_GAP) / 2,
+        cols,
+        shown: n.min(cols * 2),
+        small: true,
+    })
+}
+
+/// What the tray holds of the selection and the cards, and how wide that is.
+struct TrayPlan {
+    width: i32,
+    selection: i32,
+    chips: bool,
+    cards: Option<CardRows>,
+}
+
+fn tray_plan(room: i32, height: i32, data: &HudData, shapes: bool) -> TrayPlan {
+    let show_cards = !data.cards.is_empty() && (data.selection.is_none() || data.cards.len() > 1);
+    let height = height - if shapes { SHAPE_CHIP_H + 4 } else { 0 } - 18;
+    let mut plan = TrayPlan {
+        width: 0,
+        selection: 0,
+        chips: false,
+        cards: None,
+    };
+    if let Some(sel) = &data.selection {
+        let many = data.cards.len() > 8;
+        plan.selection = match show_cards {
+            true if many => 250.min(room * 45 / 100),
+            true => 300.min(room * 45 / 100),
+            false => SELECTION_W.min(room),
+        };
+        plan.width = plan.selection;
+        if !show_cards && sel.stats.is_some() && plan.selection + 8 + CHIPS_W <= room {
+            plan.chips = true;
+            // As wide as the lines under the chips need, while there is room.
+            let beside = kit_width(sel).clamp(CHIPS_W, room - plan.selection - 8);
+            plan.width += 8 + beside;
+        }
+    }
+    if show_cards {
+        let gap = if data.selection.is_some() { 10 } else { 0 };
+        plan.cards = card_rows(room - plan.selection - gap, height, data.cards.len());
+        if let Some(c) = plan.cards {
+            let more = format!("  +{}", data.cards.len() - c.shown);
+            let title = text_width(data.tray_title, 1) + text_width(&more, 1);
+            let cards = c.cols as i32 * (c.w + CARD_GAP) - CARD_GAP;
+            plan.width += gap + cards.max(title);
+        }
+    }
+    plan
+}
+
+/// How wide the ability names and the research line want to be.
+fn kit_width(s: &Selection) -> i32 {
+    let names: i32 = (s.abilities.iter())
+        .map(|&(name, _)| text_width(name, 1) + text_width(",", 1) + 8)
+        .sum();
+    names.max(text_width(s.research, 1))
+}
+
+/// How wide the army shape chips are with their label.
+fn shape_chips_width(chips: &[ShapeChip]) -> i32 {
+    let each: i32 = chips.iter().map(|c| text_width(c.label, 1) + 16).sum();
+    text_width(SHAPE_LABEL, 1) + 10 + each
+}
+
+/// A card of the two-row tray: the portrait over its two bars.
+fn draw_small_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
+    let back = if hot { theme::CLOTH_HOT } else { raised() };
+    if c.selected {
+        draw.shade(r, 7, [255, 176, 84, 120]);
+    }
+    draw.boxed(r, back, 1);
+    if c.selected {
+        draw.outline(r, 3, 4, theme::WELD);
+    }
+    let inner = r.inset(3);
+    let portrait = Rect::new(inner.x, inner.y, inner.w, inner.h - 11);
+    draw_portrait(draw, portrait, c.color, &c.name, 1);
+    if c.engaged {
+        draw.border(portrait.inset(2), 2, theme::MADDER);
+    }
+    if c.state != CardState::Steady {
+        let tab = Rect::new(portrait.right() - 11, portrait.y + 1, 10, 14);
+        draw.rect(tab, c.state.bar());
+        draw.border(tab, 1, theme::EDGE);
+        draw.text_centered(tab, 1, theme::EDGE, "!");
+    }
+    let health = health_frac(c.hp);
+    let bar = Rect::new(inner.x, portrait.bottom() + 1, inner.w, 5);
+    ink_meter(draw, bar, health, health_color(health));
+    break_mark(draw, bar, c.break_at);
+    if !c.never_routs {
+        let bar = Rect::new(inner.x, bar.bottom(), inner.w, 5);
+        ink_meter(draw, bar, f32::from(c.morale) / 100.0, c.state.bar());
     }
 }
 
@@ -2234,8 +3056,10 @@ fn banner(draw: &mut DrawList, r: Rect, fill: Color) {
             );
         }
     };
-    shape(draw, r, theme::INK);
+    shape(draw, r, theme::EDGE);
+    shape(draw, r.inset(1), theme::BRONZE);
     shape(draw, r.inset(3), fill);
+    draw.fade(r.inset(3), Fade::Left, [0, 0, 0, 90]);
 }
 
 /// The selection panel: a banner in the side's colour with the unit's
@@ -2252,7 +3076,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
         portraits::framed(draw, at, cell, s.color);
         (Rect::new(banner_rect.x + 11, at.bottom() + 6, 28, 22), 92)
     } else {
-        (Rect::new(banner_rect.x + 7, banner_rect.y + 12, 36, 28), 61)
+        (Rect::new(banner_rect.x + 7, banner_rect.y + 10, 36, 36), 61)
     };
     icons::icon(draw, mark, s.icon, ink);
     draw_chevrons(
@@ -2270,7 +3094,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     let mut y = r.y;
     // The name big when it fits, otherwise at normal size.
     if text_width(s.name, 2) <= w {
-        draw.text_bold(x, y, 2, theme::INK, s.name);
+        draw.text_bold(x, y, 2, theme::LINEN, s.name);
         y += 34;
     } else {
         draw.text_bold(x, y + 8, 1, theme::INK, &fit(s.name, 1, w));
@@ -2341,7 +3165,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     };
     if let Some((icon, text)) = s.orders.shown(s.queued) {
         let ink = if s.state == CardState::Routing {
-            theme::MADDER
+            theme::BAD_INK
         } else {
             theme::INK
         };
@@ -2352,16 +3176,26 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
     {
         line(s.state.ink(), false, None, &why);
     }
+    for note in s.notes {
+        line(theme::WOAD_INK, true, None, note);
+    }
     if s.general {
         let text = "Your general rides here: guard him";
-        line(theme::MADDER, true, None, text);
+        line(theme::MADDER_INK, true, None, text);
     }
     if let Some(m) = s.mercenary {
         let (cost, warning) = mercenary_lines(m);
         if let Some(warning) = warning {
-            line(theme::MADDER, true, None, warning);
+            line(theme::MADDER_INK, true, None, warning);
         }
         line(theme::INK, false, None, &cost);
+    }
+    if !s.abilities.is_empty() {
+        let names: Vec<&str> = s.abilities.iter().map(|a| a.0).collect();
+        line(theme::WOAD_INK, true, None, &names.join(", "));
+    }
+    if !s.research.is_empty() {
+        line(theme::INK, false, None, s.research);
     }
     if !s.formation.is_empty() {
         let text = format!("Formation: {}", s.formation);
@@ -2377,7 +3211,7 @@ fn draw_selection(draw: &mut DrawList, r: Rect, s: &Selection) {
 /// right of `field`, `top` pixels down. Returns its rectangle.
 fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) -> Option<Rect> {
     const PAD: i32 = 18;
-    const ROW: i32 = 18;
+    const ROW: i32 = 17;
     const GAP: i32 = 22;
     let groups = help_groups(scroll.sandbox_tools);
     let widths: Vec<(i32, i32)> = groups
@@ -2453,13 +3287,11 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         return None;
     }
     let r = Rect::new(r.x, r.y, w, h);
-    draw.shadow(r, 4);
-    let content = draw.cloth(r, theme::LINEN);
-    let _ = content;
+    draw.plate(r, theme::GROUND);
     let x0 = r.x + PAD;
     let mut y = r.y + PAD - 4;
-    draw.text_bold(x0, y, 1, theme::MADDER, "THE MARSHAL'S SCROLL");
-    let hint = "H or F1 closes";
+    draw.text_bold(x0, y, 1, theme::GOLD, "THE MARSHAL'S SCROLL");
+    let hint = "{Scroll} or {IdleWorker} closes";
     draw.text(
         r.right() - PAD - text_width(hint, 1),
         y,
@@ -2474,14 +3306,14 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
         let mut cy = y;
         for g in (c..groups.len()).step_by(columns) {
             let (name, keys) = groups[g];
-            draw.text_bold(col_x, cy, 1, theme::WOAD, name);
-            draw.rect(Rect::new(col_x, cy + 17, *cw, 1), theme::INK);
+            draw.text_bold(col_x, cy, 1, theme::WOAD_INK, name);
+            draw.rect(Rect::new(col_x, cy + 17, *cw, 1), theme::LINE);
             cy += 24;
             for (key, what) in keys {
                 if cy + 16 > limit {
                     break;
                 }
-                draw.text_bold(col_x, cy, 1, theme::MADDER, key);
+                draw.text_bold(col_x, cy, 1, theme::GOLD, key);
                 draw.text(col_x + widths[g].0, cy, 1, theme::INK, what);
                 cy += ROW;
             }
@@ -2490,8 +3322,8 @@ fn draw_scroll(draw: &mut DrawList, field: Rect, top: i32, scroll: &HelpScroll) 
     }
     if !notes.is_empty() {
         let mut ny = r.bottom() - PAD - notes_h + 4;
-        draw.text_bold(x0, ny, 1, theme::WOAD, "Now");
-        draw.rect(Rect::new(x0, ny + 17, inner_w, 1), theme::INK);
+        draw.text_bold(x0, ny, 1, theme::WOAD_INK, "Now");
+        draw.rect(Rect::new(x0, ny + 17, inner_w, 1), theme::LINE);
         ny += 24;
         for line in &notes {
             draw.text(x0, ny, 1, theme::INK, line);
@@ -2516,8 +3348,8 @@ fn deploy_panel(
     if inner.w < 48 {
         return;
     }
-    draw.boxed(r, linen_light(), 2);
-    draw.border(r.inset(3), 1, theme::WELD);
+    draw.boxed(r, raised(), 2);
+    draw.outline(r, 3, 3, theme::WELD);
     let left = format!(
         "{}:{:02} left",
         deploy.seconds_left / 60,
@@ -2527,7 +3359,7 @@ fn deploy_panel(
         inner.x,
         inner.y,
         1,
-        theme::MADDER,
+        theme::GOLD,
         &fit("DEPLOYMENT", 1, inner.w),
     );
     draw.text(
@@ -2551,8 +3383,8 @@ fn deploy_panel(
     );
     let button = Rect::new(inner.x, inner.bottom() - 44, inner.w, 44);
     if deploy.ready {
-        draw.boxed(button, theme::LINEN_DK, 2);
-        draw.text_centered(button, 1, theme::WODE, "Ready");
+        draw.boxed(button, theme::LINE, 2);
+        draw.text_centered(button, 1, theme::GOOD_INK, "Ready");
         return;
     }
     let hot = button.contains(input.mouse.0, input.mouse.1);
@@ -2563,48 +3395,32 @@ fn deploy_panel(
         input.left_pressed,
         input.left_released,
     );
-    draw.boxed(
-        button,
-        if down {
-            mix(theme::WELD, theme::INK, 0.2)
-        } else if hot {
-            mix(theme::WELD, [255, 240, 190, 255], 0.4)
-        } else {
-            theme::WELD
-        },
-        2,
-    );
+    let fill = if hot {
+        theme::PRIMARY_HOT
+    } else {
+        theme::PRIMARY
+    };
+    let fill = if down { theme::PRIMARY_DOWN } else { fill };
+    draw.plaque(button, fill, true, hot && !down, true);
     let scale = if inner.w >= text_width("Ready", 2) + 8 {
         2
     } else {
         1
     };
-    draw.text_centered(button, scale, theme::INK, "Ready");
+    draw.text_centered(button, scale, theme::LINEN, "Ready");
     if clicked {
         events.push(HudEvent::Ready);
     }
 }
 
-/// How wide each of `n` cards is in a row `width` wide, and how many fit.
-fn card_fit(width: i32, n: usize) -> (i32, usize) {
-    let n = n.max(1) as i32;
-    let ideal = (width - (n - 1) * CARD_GAP) / n;
-    if ideal >= CARD_MIN_W {
-        return (ideal.min(CARD_MAX_W), n as usize);
-    }
-    let fit = ((width + CARD_GAP) / (CARD_MIN_W + CARD_GAP)).max(1);
-    (CARD_MIN_W, fit as usize)
-}
-
 fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
-    let back = if hot {
-        mix(theme::LINEN_DK, theme::LINEN, 0.5)
-    } else {
-        theme::LINEN_DK
-    };
-    draw.boxed(r, back, 2);
+    let back = if hot { theme::CLOTH_HOT } else { raised() };
     if c.selected {
-        draw.border(r.inset(2), 2, theme::WELD);
+        draw.shade(r, 7, [255, 176, 84, 120]);
+    }
+    draw.boxed(r, back, 1);
+    if c.selected {
+        draw.outline(r, 3, 4, theme::WELD);
     }
     let inner = r.inset(5);
 
@@ -2629,8 +3445,8 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     if c.state == CardState::Wavering {
         let tab = Rect::new(portrait.right() - 14, portrait.y + 2, 12, 14);
         draw.rect(tab, theme::WELD);
-        draw.border(tab, 1, theme::INK);
-        draw.text_centered(tab, 1, theme::INK, "!");
+        draw.border(tab, 1, theme::EDGE);
+        draw.text_centered(tab, 1, theme::EDGE, "!");
     }
     let mut y = portrait.bottom() + 1;
     draw.text(inner.x, y, 1, theme::INK, &fit(&c.name, 1, inner.w));
@@ -2649,7 +3465,7 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     y += 7;
     if c.state == CardState::Routing {
         let label = Rect::new(portrait.x, portrait.bottom() - 18, portrait.w, 16);
-        draw.rect(label, theme::INK);
+        draw.rect(label, theme::EDGE);
         draw.text_centered(label, 1, theme::LINEN, "ROUT");
     }
     // A veteran's chevrons, in the portrait's bottom right corner (over
@@ -2664,7 +3480,7 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
             // A dark patch, so the chevrons read over the picture.
             let tall = 5 * i32::from(c.rank.min(3)) + 5;
             let patch = Rect::new(portrait.right() - 20, bottom - tall + 2, 17, tall);
-            draw.rect(patch, theme::INK);
+            draw.rect(patch, theme::EDGE);
             theme::LINEN
         } else {
             ink_on(c.color)
@@ -2681,11 +3497,10 @@ fn draw_card(draw: &mut DrawList, r: Rect, c: &Card, hot: bool) {
     );
 }
 
-/// Ink that reads on cloth of colour `c`: dark on a light colour, linen
-/// on a dark one.
+/// Ink that reads on colour `c`: dark on a light one, pale on a dark one.
 pub(crate) fn ink_on(c: [u8; 3]) -> Color {
     if luma(c) > 140 {
-        theme::INK
+        theme::EDGE
     } else {
         theme::LINEN
     }
@@ -2708,16 +3523,16 @@ pub(crate) fn draw_portrait(draw: &mut DrawList, r: Rect, color: [u8; 3], name: 
         let ink = ink_on(color);
         draw.text_centered(r, scale, ink, &initial.to_string());
     }
-    draw.border(r, 2, theme::INK);
+    draw.border(r, 2, theme::EDGE);
 }
 
-/// Wode green for a healthy meter, madder red once `frac` drops under about
+/// Green for a healthy meter, red once `frac` drops under about
 /// a third.
 pub(crate) fn health_color(frac: f32) -> Color {
     if frac < 0.35 {
-        theme::MADDER
+        [206, 62, 40, 255]
     } else {
-        theme::WODE
+        [112, 160, 62, 255]
     }
 }
 
@@ -2826,6 +3641,8 @@ mod tests {
         alerts: &'a [Alert],
         groups: GroupBar<'a>,
         grid: Option<[GridSlot<'a>; GRID_SLOTS]>,
+        help: Option<HelpScroll<'a>>,
+        status: Option<StatusStrip<'a>>,
     }
 
     fn run(hud: &mut Hud, input: HudInput, cards: &[Card]) -> (Vec<HudEvent>, DrawList) {
@@ -2863,9 +3680,9 @@ mod tests {
         });
         let data = HudData {
             grid: &grid,
-            status: StatusStrip::default(),
+            status: extras.status.unwrap_or_default(),
             selection: extras.selection,
-            help: None,
+            help: extras.help,
             minimap: MinimapData {
                 map_tiles: 256.0,
                 picture: &t,
@@ -2880,6 +3697,7 @@ mod tests {
             alerts: AlertData {
                 alerts: extras.alerts,
                 idle_workers: None,
+                news: &[],
             },
             groups: extras.groups,
             kit: extras.kit,
@@ -3009,14 +3827,13 @@ mod tests {
 
     #[test]
     fn the_beacon_button_shows_only_when_a_beacon_may_be_lit_and_sends_its_event() {
-        // Alone among the chips, it takes the first one's place.
-        let click = HudInput {
-            mouse: (SCREEN.0 - 260 + 10, 12),
+        let click = |at: (i32, i32)| HudInput {
+            mouse: at,
             left_pressed: true,
             left_released: true,
             ..HudInput::default()
         };
-        let may = Extras {
+        let may = || Extras {
             beacon: Some(HandOverButton {
                 label: "Light the beacon",
                 tip: "Light the beacon you hold.",
@@ -3024,10 +3841,20 @@ mod tests {
             }),
             ..Extras::default()
         };
-        let (events, _) = run_with(&mut Hud::default(), click, &[], may);
+        let mut hud = Hud::default();
+        run_with(&mut hud, HudInput::default(), &[], may());
+        let chip = hud.orders_chip.expect("behind its chip");
+        let (events, _) = run_with(&mut hud, click((chip.x + 4, chip.y + 4)), &[], may());
+        assert!(events.is_empty(), "the chip only opens");
+        let at = (chip.right() - 20, TOP_BAR_HEIGHT + 2 + 20);
+        assert!(hud.wants(SCREEN, at));
+        let (events, _) = run_with(&mut hud, click(at), &[], may());
         assert_eq!(events, vec![HudEvent::LightBeacon]);
-        let (events, _) = run_with(&mut Hud::default(), click, &[], Extras::default());
-        assert!(events.is_empty());
+        // A click elsewhere puts the panel away, and none is left without one.
+        run_with(&mut hud, click((10, 300)), &[], may());
+        assert!(!hud.close_orders());
+        run_with(&mut hud, HudInput::default(), &[], Extras::default());
+        assert_eq!(hud.orders_chip, None);
     }
 
     #[test]
@@ -3263,6 +4090,7 @@ mod tests {
             abilities: Default::default(),
             items: [None; 3],
             revive_secs: None,
+            view: false,
         };
         let data = HudData {
             grid: &grid,
@@ -3427,12 +4255,454 @@ mod tests {
 
     #[test]
     fn a_crowd_of_cards_shrinks_then_shows_a_count() {
-        assert_eq!(card_fit(600, 2).1, 2);
-        let (w, n) = card_fit(600, 40);
-        assert_eq!(w, CARD_MIN_W);
-        assert!(n < 40 && n as i32 * (w + CARD_GAP) - CARD_GAP <= 600);
-        let (_, n) = card_fit(10, 5);
-        assert_eq!(n, 1);
+        let two = card_rows(600, 120, 2).unwrap();
+        assert!(!two.small && two.shown == 2);
+        let army = card_rows(520, 120, 40).unwrap();
+        assert!(army.small && army.cols * 2 == army.shown && army.shown < 40);
+        assert!(army.cols as i32 * (army.w + CARD_GAP) - CARD_GAP <= 520);
+        assert_eq!(card_rows(10, 120, 5), None);
+    }
+
+    /// Everything drawn as text, a space where the glyphs leave a gap.
+    fn words(d: &DrawList) -> String {
+        let mut s = String::new();
+        let mut last: Option<(u16, u16)> = None;
+        for q in d.quads.iter().filter(|q| q.glyph != SOLID) {
+            let Some(ch) = q.ch() else {
+                continue;
+            };
+            if let Some((end, y)) = last
+                && (q.pos[1] != y || q.pos[0] > end + 1)
+            {
+                s.push(' ');
+            }
+            s.push(ch);
+            last = Some((q.pos[0] + q.size[0], q.pos[1]));
+        }
+        s
+    }
+
+    fn lone() -> Selection<'static> {
+        Selection {
+            name: "Grub Spearmen",
+            regiments: 1,
+            models: 40,
+            max_models: 40,
+            stats: Some(Stats {
+                attack: 30,
+                defence: 45,
+                defence_more: 10,
+                speed: 35,
+                ..Stats::default()
+            }),
+            ..Selection::default()
+        }
+    }
+
+    #[test]
+    fn the_islands_fit_side_by_side_and_the_gaps_are_the_worlds() {
+        for screen in [(1280, 720), (1920, 1080)] {
+            let layout = HudLayout::new(screen);
+            for (n, selected) in [(0, false), (1, true), (7, true), (40, true)] {
+                let cards: Vec<Card> = (0..n).map(card).collect();
+                let extras = Extras {
+                    selection: selected.then(lone),
+                    ..Extras::default()
+                };
+                let mut hud = Hud::default();
+                let (_, d) = run_on(screen, &mut hud, HudInput::default(), &cards, extras);
+                let islands = hud.islands().to_vec();
+                assert_eq!(
+                    islands.len(),
+                    2 + usize::from(selected),
+                    "{n} on {screen:?}"
+                );
+                for (i, a) in islands.iter().enumerate() {
+                    for b in &islands[i + 1..] {
+                        assert_eq!(a.intersect(*b), None, "{n} on {screen:?}");
+                    }
+                    assert!(a.x >= 0 && a.right() <= screen.0);
+                }
+                let foot = screen.1 - 4;
+                let free = layout.grid_island.x - 4;
+                if let Some(tray) = islands.get(2) {
+                    assert!(tray.right() <= layout.tray.right());
+                    if n <= 1 {
+                        assert!(tray.right() < free, "no wider than its content");
+                        assert!(!hud.wants(screen, (free, foot)), "a gap is the world's");
+                    }
+                    assert!(hud.wants(screen, (tray.x + 4, foot)));
+                } else {
+                    let middle = (screen.0 / 2, foot);
+                    assert!(!hud.wants(screen, middle), "nothing selected, no tray");
+                    assert!(d.quads.iter().all(|q| {
+                        let x = i32::from(q.pos[0]);
+                        q.is_soft()
+                            || i32::from(q.pos[1]) < layout.bar.y - 40
+                            || x < layout.map_island.right() + 8
+                            || x >= layout.grid_island.x - 8
+                    }));
+                }
+                if n == 40 {
+                    assert!(words(&d).contains('+'), "the rest are counted");
+                }
+            }
+        }
+    }
+
+    fn all_chips() -> Extras<'static> {
+        let chip = |label| {
+            Some(HandOverButton {
+                label,
+                tip: "",
+                lit: true,
+            })
+        };
+        Extras {
+            handover: chip("With Green"),
+            ransom: chip("Ransom (120 Grub)"),
+            recruit: chip("Recruit 12"),
+            execute: chip("Execute 12"),
+            dismiss: chip("Dismiss"),
+            beacon: chip("Light the beacon"),
+            top: Some(TopBar {
+                grub: 24_500,
+                marrow: 1_250,
+                supply_used: 180,
+                supply_cap: 200,
+                upkeep_percent: 70,
+                tithe: Some(250),
+                walled: true,
+                ..TopBar::default()
+            }),
+            ..Extras::default()
+        }
+    }
+
+    #[test]
+    fn the_economy_fits_at_1280_whatever_the_faction_the_name_and_the_chips() {
+        let base = all_chips().top.unwrap();
+        let none = TopBar {
+            tithe: None,
+            ..base
+        };
+        let meters = [
+            base,
+            TopBar {
+                honor: Some(100),
+                ..none
+            },
+            TopBar {
+                larvae: 12,
+                larva_room: 24,
+                ..none
+            },
+            TopBar {
+                resonance: 100,
+                chords: 12,
+                ..none
+            },
+        ];
+        for top in meters {
+            for net in [None, Some(("out of sync", theme::BAD_INK))] {
+                let extras = Extras {
+                    top: Some(top),
+                    status: Some(StatusStrip {
+                        mode: "Conquest",
+                        side: "Wilhelmina the Unready (Player)",
+                        speed: "1.5x",
+                        clock_secs: Some(35_999),
+                        sky: "Fog: sight 40%, mud by the water",
+                        season: "Autumn: harvest",
+                        net,
+                        ..StatusStrip::default()
+                    }),
+                    ..all_chips()
+                };
+                let mut hud = Hud::default();
+                let (_, d) = run_on((1280, 720), &mut hud, HudInput::default(), &[], extras);
+                let text = words(&d);
+                // The last item there is, so all before it too.
+                assert!(text.contains("70%"), "{top:?}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_group_tab_stays_under_the_mouse_when_its_click_brings_the_tray() {
+        let tabs = [group_bar::GroupTab {
+            key: 1,
+            icon: Icon::Sword,
+            picture: None,
+            count: 7,
+            buildings: false,
+            health: 1.0,
+            fighting: false,
+            army: false,
+            lit: false,
+        }];
+        for screen in [(1280, 720), (1920, 1080)] {
+            let place = |selection| {
+                let extras = Extras {
+                    selection,
+                    groups: GroupBar {
+                        army_button: true,
+                        tabs: &tabs,
+                    },
+                    ..Extras::default()
+                };
+                let mut hud = Hud::default();
+                run_on(screen, &mut hud, HudInput::default(), &[card(0)], extras);
+                (hud.islands().len(), hud.group_bar().expect("tabs"))
+            };
+            let mut none = Hud::default();
+            let extras = Extras {
+                groups: GroupBar {
+                    army_button: true,
+                    tabs: &tabs,
+                },
+                ..Extras::default()
+            };
+            run_on(screen, &mut none, HudInput::default(), &[], extras);
+            assert_eq!(none.islands().len(), 2);
+            assert_eq!((3, none.group_bar().unwrap()), place(Some(lone())));
+
+            // A lone hero brings its panel too, which stands on the tabs.
+            let extras = Extras {
+                selection: Some(lone()),
+                hero: Some(HeroPanel {
+                    name: "The Daimyo",
+                    role: "Commander",
+                    color: [200, 60, 50],
+                    level: 1,
+                    hp: 10,
+                    max_hp: 10,
+                    xp: 0.0,
+                    abilities: Default::default(),
+                    items: [None; 3],
+                    revive_secs: None,
+                    view: false,
+                }),
+                groups: GroupBar {
+                    army_button: true,
+                    tabs: &tabs,
+                },
+                ..Extras::default()
+            };
+            let mut hero = Hud::default();
+            run_on(screen, &mut hero, HudInput::default(), &[card(0)], extras);
+            let bar = hero.group_bar().unwrap();
+            assert_eq!(none.group_bar().unwrap(), bar);
+            let cell = hero::item_cell(HudLayout::new(screen).hero_foot().min(bar.y), 0);
+            assert!(cell.bottom() < bar.y);
+            assert!(
+                hero.over.iter().any(|r| r.contains(cell.x, cell.y)),
+                "the panel is there"
+            );
+        }
+    }
+
+    #[test]
+    fn the_prisoners_panel_keeps_its_clicks_from_what_is_under_it() {
+        let screen = (960, 540);
+        let powers = ["One", "Two", "Three", "Four"].map(|name| PowerButton {
+            name,
+            detail: "",
+            state: SlotState::Ready,
+        });
+        let extras = || Extras {
+            powers: &powers,
+            ..all_chips()
+        };
+        let mut hud = Hud::default();
+        run_on(screen, &mut hud, HudInput::default(), &[], extras());
+        hud.orders_open = true;
+        run_on(screen, &mut hud, HudInput::default(), &[], extras());
+        let panel = hud.orders_panel.expect("open");
+        let field = HudLayout::new(screen).field;
+        let shared = (0..powers.len())
+            .find_map(|i| powers::button_rect(field, i).intersect(panel))
+            .expect("the panel hangs over a power");
+        let mut fired = Vec::new();
+        for y in shared.y..shared.bottom() {
+            for (left_pressed, left_released) in [(true, false), (false, true)] {
+                let input = HudInput {
+                    mouse: (shared.x + shared.w / 2, y),
+                    left_pressed,
+                    left_released,
+                    ..HudInput::default()
+                };
+                fired.extend(run_on(screen, &mut hud, input, &[], extras()).0);
+            }
+        }
+        assert!(fired.contains(&HudEvent::Ransom), "{fired:?}");
+        assert!(!fired.iter().any(|e| matches!(e, HudEvent::Power(_))));
+        assert!(hud.orders_open);
+    }
+
+    #[test]
+    fn the_hero_view_button_stands_on_the_panel_and_says_so() {
+        let screen = (1280, 720);
+        let hero = |view| Extras {
+            hero: Some(HeroPanel {
+                view,
+                name: "The Daimyo",
+                role: "hero",
+                color: [200, 60, 50],
+                level: 3,
+                hp: 212,
+                max_hp: 340,
+                xp: 0.4,
+                abilities: Default::default(),
+                items: [None; 3],
+                revive_secs: None,
+            }),
+            ..Extras::default()
+        };
+        let foot = HudLayout::new(screen).hero_foot();
+        let r = hero::view_button(foot).expect("there is room");
+        assert!(hero::panel_top(foot, true) == r.y && hero::panel_top(foot, false) > r.bottom());
+        let click = |hud: &mut Hud, view| {
+            let mut fired = Vec::new();
+            for (left_pressed, left_released) in [(true, false), (false, true)] {
+                let input = HudInput {
+                    mouse: (r.x + 20, r.y + 10),
+                    left_pressed,
+                    left_released,
+                    ..HudInput::default()
+                };
+                fired.extend(run_on(screen, hud, input, &[], hero(view)).0);
+            }
+            fired
+        };
+        let mut hud = Hud::default();
+        assert_eq!(click(&mut hud, true), vec![HudEvent::HeroView]);
+        assert!(!click(&mut Hud::default(), false).contains(&HudEvent::HeroView));
+    }
+
+    #[test]
+    fn the_economy_is_whole_at_1280_with_every_chip_on() {
+        let t = terrain();
+        let grid = std::array::from_fn(|_| GridSlot::default());
+        let extras = all_chips();
+        let data = HudData {
+            grid: &grid,
+            status: StatusStrip {
+                mode: "Conquest",
+                side: "Red",
+                speed: "1x",
+                clock_secs: Some(3900),
+                sky: "Fog: sight 40%, mud by the water",
+                season: "Autumn: harvest",
+                ..StatusStrip::default()
+            },
+            selection: None,
+            help: None,
+            minimap: MinimapData {
+                map_tiles: 256.0,
+                picture: &t,
+                view: &[],
+                rings: &[],
+                large: None,
+                armed: false,
+            },
+            cards: &[],
+            tray_title: "",
+            deployment: None,
+            alerts: AlertData {
+                alerts: &[],
+                idle_workers: None,
+                news: &[],
+            },
+            groups: GroupBar::default(),
+            kit: KitData::default(),
+            hero: None,
+            top: extras.top,
+            structure: None,
+            powers: &[],
+            picker: None,
+            tips: None,
+            handover: extras.handover,
+            ransom: extras.ransom,
+            recruit: extras.recruit,
+            execute: extras.execute,
+            dismiss: extras.dismiss,
+            beacon: extras.beacon,
+        };
+        let mut hud = Hud::default();
+        let mut d = DrawList::default();
+        hud.frame(
+            &mut d,
+            (1280, 720),
+            HudInput::default(),
+            &data,
+            &mut Vec::new(),
+        );
+        let text = words(&d);
+        for want in ["24,500", "1,250", "180/200", "250/250", "Walled", "70%"] {
+            assert!(text.contains(want), "{want} is missing from {text}");
+        }
+        // The prisoners' buttons come with their chip.
+        assert!(!text.contains("Execute"));
+        let chip = hud.orders_chip.expect("one chip");
+        let at = (chip.x + 4, chip.y + 4);
+        let mut events = Vec::new();
+        for (left_pressed, left_released) in [(true, false), (false, true), (false, false)] {
+            let input = HudInput {
+                mouse: at,
+                left_pressed,
+                left_released,
+                ..HudInput::default()
+            };
+            d.clear();
+            hud.frame(&mut d, (1280, 720), input, &data, &mut events);
+        }
+        for want in ["Execute 12", "Recruit 12", "Ransom", "Light the beacon"] {
+            assert!(words(&d).contains(want), "{want}");
+        }
+        assert!(hud.close_orders());
+    }
+
+    /// The Scroll, a full tray and grid, and a tooltip. The plates over
+    /// regiments take what these leave of the list.
+    #[test]
+    fn a_full_hud_with_the_scroll_open_leaves_room_for_plates() {
+        let mut hud = Hud::default();
+        let cards: Vec<Card> = (0..40).map(card).collect();
+        let mut notes = vec!["A line of what the computer players are up to now".to_string(); 12];
+        notes.push("Placing Yari Ashigaru for Red, 28 soldiers".into());
+        let mut quads = 0;
+        for now_ms in [0, 5000] {
+            let extras = Extras {
+                help: Some(HelpScroll {
+                    notes: &notes,
+                    sandbox_tools: true,
+                }),
+                grid: Some(std::array::from_fn(|_| GridSlot {
+                    label: "The Weeping Colossus",
+                    price: "300/100",
+                    state: SlotState::Blocked,
+                    icon: Icon::Sword,
+                    tip: "A long line about what this one does, and when it is worth it.",
+                    lock: Some(2),
+                    ..GridSlot::default()
+                })),
+                ..Extras::default()
+            };
+            let input = HudInput {
+                mouse: {
+                    let r = HudLayout::new((1920, 1080)).grid;
+                    (r.x + 10, r.y + 10)
+                },
+                now_ms,
+                ..HudInput::default()
+            };
+            quads = run_on((1920, 1080), &mut hud, input, &cards, extras)
+                .1
+                .quads
+                .len();
+        }
+        assert!(quads < crate::draw::MAX_QUADS - 3500, "{quads}");
     }
 
     #[test]
@@ -3633,6 +4903,62 @@ mod tests {
         assert_eq!(ev, vec![HudEvent::Command(2)]);
     }
 
+    #[test]
+    fn a_blocked_button_says_what_is_short_and_an_off_one_without_a_name_is_bare() {
+        let mut hud = Hud::default();
+        let quads = |hud: &mut Hud, slot: GridSlot<'static>| {
+            let extras = Extras {
+                grid: Some(std::array::from_fn(|i| match i {
+                    0 => slot.clone(),
+                    _ => GridSlot::default(),
+                })),
+                ..Extras::default()
+            };
+            run_with(hud, HudInput::default(), &[], extras).1.quads
+        };
+        let slot = |state| GridSlot {
+            label: "Farmstead",
+            price: "150/20",
+            state,
+            ..GridSlot::default()
+        };
+        let ready = quads(&mut hud, slot(SlotState::Ready));
+        let off = quads(&mut hud, slot(SlotState::Off));
+        let blocked = quads(&mut hud, slot(SlotState::Blocked));
+        let short = quads(
+            &mut hud,
+            GridSlot {
+                short: [true, false],
+                ..slot(SlotState::Blocked)
+            },
+        );
+        let locked = quads(
+            &mut hud,
+            GridSlot {
+                lock: Some(2),
+                ..slot(SlotState::Blocked)
+            },
+        );
+        for (a, b) in [(&ready, &off), (&blocked, &off), (&blocked, &ready)] {
+            assert_ne!(a, b);
+        }
+        assert_ne!(blocked, short);
+        assert_ne!(blocked, locked);
+        // Only the Grub is short, so the Marrow keeps its colour.
+        let inks = price_parts("150/20", [true, false], theme::INK, false);
+        assert_eq!(
+            inks,
+            [
+                ("150", theme::BAD_INK),
+                ("/", theme::INK),
+                ("20", theme::MARROW)
+            ]
+        );
+        // A bare slot draws its faint edge and nothing else.
+        let bare = quads(&mut hud, GridSlot::default());
+        assert!(bare.len() < off.len());
+    }
+
     /// Every name a slot can carry, from the rosters: buildings, troops and
     /// heroes.
     fn roster_names() -> Vec<String> {
@@ -3742,21 +5068,24 @@ mod tests {
             let l = |v: u8| (f32::from(v) / 255.0).powf(2.2);
             0.2126 * l(c[0]) + 0.7152 * l(c[1]) + 0.0722 * l(c[2]) + 0.05
         };
-        let (back, _, text) = slot_colors(SlotState::Blocked, false);
-        let contrast = light(back) / light(text);
+        let (back, text) = slot_colors(SlotState::Blocked, false);
+        let contrast = light(text) / light(back);
         assert!(contrast > 4.4, "{contrast}");
         assert_ne!(back, slot_colors(SlotState::Ready, false).0);
     }
 
     #[test]
-    fn empty_tray_says_so() {
+    fn with_nothing_selected_there_is_no_tray() {
         let mut hud = Hud::default();
         let (_, draw) = run(&mut hud, HudInput::default(), &[]);
         assert!(draw.quads.len() > 10);
+        assert_eq!(hud.islands().len(), 2);
     }
 
     fn top_bar() -> TopBar {
         TopBar {
+            grub_rate: 0,
+            marrow_rate: 0,
             grub: 1240,
             marrow: 185,
             supply_used: 64,
@@ -3828,17 +5157,17 @@ mod tests {
         let mut hud = Hud::default();
         let mut bar = |top| run_with(&mut hud, HudInput::default(), &[], with_top(top)).1;
         let roomy = bar(top_bar());
-        assert_eq!(in_top_bar(&roomy, theme::MADDER), 0);
+        assert_eq!(in_top_bar(&roomy, theme::BAD_INK), 0);
         let full = bar(TopBar {
             supply_used: 90,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::MADDER), bold("90/90"));
+        assert_eq!(in_top_bar(&full, theme::BAD_INK), bold("90/90"));
         let taxed = bar(TopBar {
             upkeep_percent: 80,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&taxed, theme::MADDER), bold("80%"));
+        assert_eq!(in_top_bar(&taxed, theme::BAD_INK), bold("80%"));
     }
 
     #[test]
@@ -3861,8 +5190,8 @@ mod tests {
             larva_room: 3,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&empty, theme::MADDER), bold("0/3"));
-        assert_eq!(in_top_bar(&plain, theme::MADDER), 0);
+        assert_eq!(in_top_bar(&empty, theme::BAD_INK), bold("0/3"));
+        assert_eq!(in_top_bar(&plain, theme::BAD_INK), 0);
     }
 
     #[test]
@@ -3894,8 +5223,8 @@ mod tests {
             chords: 1,
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::WODE), bold("100/100"));
-        assert_eq!(in_top_bar(&plain, theme::WODE), 0);
+        assert_eq!(in_top_bar(&full, theme::GOOD_INK), bold("100/100"));
+        assert_eq!(in_top_bar(&plain, theme::GOOD_INK), 0);
     }
 
     #[test]
@@ -3924,8 +5253,8 @@ mod tests {
             honor: Some(100),
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::WODE), bold("100/100"));
-        assert_eq!(in_top_bar(&clans, theme::WODE), 0);
+        assert_eq!(in_top_bar(&full, theme::GOOD_INK), bold("100/100"));
+        assert_eq!(in_top_bar(&clans, theme::GOOD_INK), 0);
     }
 
     #[test]
@@ -3954,8 +5283,8 @@ mod tests {
             tithe: Some(250),
             ..top_bar()
         });
-        assert_eq!(in_top_bar(&full, theme::WODE), bold("250/250"));
-        assert_eq!(in_top_bar(&concord, theme::WODE), 0);
+        assert_eq!(in_top_bar(&full, theme::GOOD_INK), bold("250/250"));
+        assert_eq!(in_top_bar(&concord, theme::GOOD_INK), 0);
     }
 
     /// A frame with the mouse at `mouse` and the clock at `now_ms`.
@@ -4177,7 +5506,11 @@ mod tests {
         for (name, keys) in HELP_GROUPS {
             assert!(drew(&open, name), "{name}");
             for (key, what) in keys {
-                assert!(drew(&open, key.trim()) && drew(&open, what), "{key} {what}");
+                let (key, what) = (keys::fill(key), keys::fill(what));
+                assert!(
+                    drew(&open, key.trim()) && drew(&open, &what),
+                    "{key} {what}"
+                );
             }
         }
         assert!(drew(&open, "commanding red"), "the live notes");
@@ -4193,7 +5526,17 @@ mod tests {
         };
         let (all, in_match) = (keys(true), keys(false));
         for key in [
-            "I", "B", "K", "T", "L", "G", "F9", "F10", "F12", "C", "Shift+V",
+            "I",
+            "{BuildMenu}",
+            "K",
+            "T",
+            "L",
+            "G",
+            "F9",
+            "F10",
+            "F12",
+            "C",
+            "Shift+V",
         ] {
             assert!(all.contains(&key), "{key}");
             assert!(!in_match.contains(&key), "{key}");
@@ -4210,7 +5553,7 @@ mod tests {
         assert_eq!(tab(false), ["Next type selected (Shift: back)"]);
         assert_eq!(tab(true).len(), 2);
         // The clock and sound keys still work against the computer.
-        for key in ["P", "- =", "M  N", "F11"] {
+        for key in ["{Pause}", "- =", "{Mute}  {Music}", "F11"] {
             assert!(in_match.contains(&key), "{key}");
         }
     }
@@ -4393,8 +5736,6 @@ mod tests {
         assert!(drew(&one, "Health") && drew(&one, "Morale") && drew(&one, "Formation:Line"));
         // What the ground does to them, when it does something.
         assert!(drew(&one, "Inmud:slow,nocharges"));
-        assert!(drew(&none, "Clickaregimenttocommandit"));
-        assert!(!drew(&one, "Clickaregimenttocommandit"));
         // A mixed selection counts regiments and soldiers.
         let many = Selection {
             name: "3 regiments",
@@ -4505,6 +5846,8 @@ mod tests {
             queued: 0,
             state: CardState::Wavering,
             why: orders::why::REAR | orders::why::FLANK | orders::why::FIRE,
+            studied: "",
+            notes: &[],
         }
     }
 
@@ -4566,6 +5909,8 @@ mod tests {
         let foe = HoverCard {
             enemy: true,
             state: CardState::Steady,
+            studied: "Studied: armour 1",
+            notes: &[],
             ..other
         };
         let t = later + 20;
@@ -4573,6 +5918,7 @@ mod tests {
         let mut draw = DrawList::default();
         hud.hover_card(&mut draw, SCREEN, (300, 300), t + 400, Some(&foe));
         assert!(drew(&draw, "(enemy)") && drew(&draw, "Morale:steady"));
+        assert!(drew(&draw, "Studied:armour1"));
         assert!(
             !drew(&draw, "Why:"),
             "a steady regiment has nothing to explain"
@@ -4647,7 +5993,25 @@ mod tests {
     fn clicking_an_army_shape_chip_sends_its_place_and_the_row_needs_two_regiments() {
         let shapes = chips(6, 1);
         let l = HudLayout::new(SCREEN);
-        let strip = Rect::new(l.tray.x + 8, l.tray.y + 8, l.tray.w - 16, SHAPE_CHIP_H);
+        let mut hud = Hud::default();
+        let extras = Extras {
+            selection: Some(army(&shapes)),
+            ..Extras::default()
+        };
+        run_with(
+            &mut hud,
+            HudInput::default(),
+            &[card(1), card(2), card(3)],
+            extras,
+        );
+        let tray = hud.islands()[2];
+        let strip = Rect::new(
+            tray.x + TRAY_SIDE,
+            tray.y + TRAY_TOP,
+            tray.w - 2 * TRAY_SIDE,
+            SHAPE_CHIP_H,
+        );
+        assert!(tray.right() <= l.tray.right());
         let (_, rects) = shape_chip_rects(strip, &shapes);
         let at = rects[2];
         let click = HudInput {
@@ -4677,7 +6041,7 @@ mod tests {
         };
         let (ev, _) = run_with(&mut Hud::default(), click, &cards[..1], extras(one));
         assert!(ev.is_empty());
-        // The chosen chip is weld yellow.
+        // The chosen chip is gold.
         let (_, d) = run_with(
             &mut Hud::default(),
             HudInput::default(),
@@ -4685,9 +6049,10 @@ mod tests {
             extras(army(&shapes)),
         );
         let lit = rects[1];
-        assert!(d.quads.iter().any(|q| q.glyph == SOLID
-            && q.color == theme::WELD
-            && lit.contains(i32::from(q.pos[0]), i32::from(q.pos[1]))));
+        assert!(
+            d.quads.iter().any(|q| q.color == theme::CHOSEN
+                && lit.contains(i32::from(q.pos[0]), i32::from(q.pos[1])))
+        );
     }
 
     #[test]
@@ -4712,6 +6077,7 @@ mod tests {
                 None,
             ],
             revive_secs: None,
+            view: false,
         };
         let l = HudLayout::new(SCREEN);
         let cell = hero::item_cell(l.bar.y, 0);
@@ -4783,6 +6149,8 @@ mod tests {
                 max_hp: 1200,
                 building: None,
                 upgrading: Some(("Clan Keep", 25)),
+                studying: None,
+                makes: "Levy",
                 queue,
                 larvae: None,
                 rooted: None,
@@ -4790,6 +6158,7 @@ mod tests {
                 tuning: None,
                 shooting: None,
                 gate: None,
+                wear: None,
                 dam: None,
                 tips_open: None,
             }),
@@ -4958,6 +6327,7 @@ mod tests {
             abilities: [ability("Rally", 2), ability("Banner", 0)],
             items: [Some(HeroItem::default()), None, None],
             revive_secs: None,
+            view: true,
         };
         // A hired regiment with everything there is to say about it.
         let hired = Selection {
@@ -5034,6 +6404,7 @@ mod tests {
                 hero: Some(HeroPanel {
                     name: "The Daimyo",
                     revive_secs: Some(75),
+                    view: false,
                     ..hero
                 }),
                 structure,

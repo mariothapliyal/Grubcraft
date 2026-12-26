@@ -2,6 +2,19 @@
 
 Before and after numbers from each milestone's performance pass ([12 Â· Performance](12-performance.md#the-loop)). Newest first.
 
+## The GPU's time on a Mac (2026-12-26)
+
+The game added up its passes' times to know how long the GPU takes for a frame. Apple's GPUs begin a pass long before the one ahead of it is done, so on an M4 the sum came to about three times the frame, and what goes by it (the governor on High and Ultra, the automatic resolution on Balanced and Battery) eased looks off a machine with time to spare. 0.2.0 does this. A frame's time is now the time any of its passes was at work (`busy` in `gc_render/src/timing.rs`), and the log says when the governor eases looks off or brings them back.
+
+Played as a player does, at the 60 frame limit, on an M4 at 2560x1520 (`four_teeth`, four players, seed 7, 900 frames):
+
+| Setting | GPU ms a frame, as read before | What it did | Read now | What it does now |
+|---|---|---|---|---|
+| Ultra | 34 | 6 looks off by frame 600, 9 by frame 890 | 12.8 to 13.5 | nothing off |
+| Balanced | over its budget | drew the world at 75% | 7.7 | 100% |
+
+The frames were 16.7 to 16.8 ms long in every run, before and after. Of the picture, 0.6% differs clearly, mostly thin and soft shadows.
+
 ## What stands still (2026-12-23)
 
 The settled dead and the buildings at rest are posed once and drawn instanced from kept meshes (`gc_render/src/still.rs`; [the renderer's map](codebase/render.md#what-stands-still)). Measured with a temporary headless harness on a flat part of one map, camera still at 110 tiles, 1280x760, Balanced, 4x MSAA, lavapipe in a cloud container with other builds running; "off" is `set_still_cache(0)`, the skinned path. The counts hold on any card. The times are 12 frames (a) or 5 frames (b, c).
@@ -373,3 +386,25 @@ The drill's p99 in the full pre-PR check on this cloud container came to 1,964 Â
 **What it costs players:** when 120 regiments are ordered across a 256-tile map at once, the last of them gets its own route 10 ticks later than before (half a second). Each of them still sets off within 5 ticks, on a route lent by a neighbour ([10](10-architecture.md)). A single order is searched in the tick it is given, as before.
 
 **Instruction baseline re-blessed** in the same PR (#461). Against the old baseline, which was older than all of option C, the counts were: drill +1.6%, pathing-storm +3.5%, field-8000pt-2v2 +5.1%. That's option C's bodies, archers leading their targets, and searches that now wait a tick for room.
+
+**Far meshes for soldiers' levels 2 and 3** (RENDER-3; the models pack re-baked). Mean of the 55 soldier models, level 2: 1,610 triangles and 2,851 vertices before, 1,041 and 1,379 after; level 3: 1,097 and 2,075 before, 600 and 870 after (`gc_artbake --table`). Levels 0 and 1 are unchanged. Pack 88,836,176 to 89,338,720 bytes.
+
+## Route links for a seventh of the work (2026-12-24)
+
+**Why:** in `conquest-6p` over its first 1,500 ticks 35% of all instructions went to `nav::Grid::sector_costs`, which works out what it costs to walk between the portals of one 32 x 32-cell sector: once for every sector as the match starts, and again for the four or so round each building that goes up (230 in that time).
+
+**Change, with the same links to the last unit of cost:**
+
+- Two portals with nothing but the sector's cheapest ground in the box between them are not searched for: no way beats the straight one. A table of sums answers that in four reads.
+- The rest are searched with a ring of 8,192 buckets by cost in place of a heap, over weights in a frame of shut cells, so no step checks for the sector's edge.
+- A building going up copies the links of every sector it didn't touch in one go when their nodes kept their numbers.
+
+| Instructions (callgrind), 1,500 ticks | Before | After |
+|---|---|---|
+| `conquest-6p` | 36.5 G | 25.0 G (-32%) |
+| `field-8000pt-2v2` | 7.77 G | 5.93 G (-24%) |
+| `sector_costs` alone, in `conquest-6p` | 12.8 G | 1.87 G |
+
+Both end on the same state hash as before. A test checks the costs against a plain search that only stops when nothing changes, on open, broken and narrow sectors.
+
+**The drill** also picks the regiment it orders without building a view of every regiment (its own bookkeeping was a tenth of its count).

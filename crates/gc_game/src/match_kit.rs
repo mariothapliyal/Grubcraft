@@ -16,7 +16,7 @@ use gc_ai::{Ask, Call, Sign, Word};
 use gc_match::battle::party_name;
 use gc_sim::{Command, PlayerCommand, PlayerId};
 use gc_ui::SurrenderItem;
-use gc_ui::match_kit::{ChatAction, ChatKey, PingKind, wheel_pick};
+use gc_ui::match_kit::{ChatAction, ChatKey, PingKind, Wheel};
 use winit::event::{ElementState, KeyEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
@@ -124,9 +124,13 @@ impl Running {
         let Some(press) = self.talk.ping_press.take() else {
             return;
         };
-        let now = self.ui_cursor();
+        let wheel = Wheel {
+            press: press.screen,
+            mouse: self.ui_cursor(),
+            screen_h: self.ui_screen().0.1,
+        };
         let choice = if self.input.cursor.is_some() {
-            wheel_pick(now.0 - press.screen.0, now.1 - press.screen.1)
+            wheel.pick()
         } else {
             PingKind::Look
         };

@@ -21,6 +21,46 @@ pub struct Roster {
     /// at an attacker's camp (`from: Camp`), each with a `piece`.
     #[serde(default)]
     pub siege_kit: Vec<Unit>,
+    /// What its buildings study (docs/51-research.md).
+    #[serde(default)]
+    pub research: Vec<Line>,
+}
+
+/// A line of research: its levels are studied in order. The lines whose
+/// effect comes in no levels are one choice: a side has one of them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Line {
+    pub name: String,
+    /// The building that studies it.
+    pub at: String,
+    pub effect: Lesson,
+    pub levels: Vec<Level>,
+}
+
+/// One level of a [`Line`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Level {
+    /// The main-building tier it needs.
+    pub tier: u8,
+    pub cost: Cost,
+    /// Seconds at Standard tempo.
+    pub time: f64,
+}
+
+/// What a line of research does, in `gc_data::conquest`'s `EFFECT_*` order.
+#[derive(Clone, Copy, Deserialize)]
+pub enum Lesson {
+    Weapons,
+    Armour,
+    Nerve,
+    Charge,
+    Volleys,
+    March,
+    Mending,
+    Walls,
+    Flanks,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +168,8 @@ pub enum Role {
     Trap,
     Dam,
     Ramp,
+    Bank,
+    Channel,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -294,6 +336,8 @@ pub struct Trade {
 pub struct Hero {
     pub role: String,
     pub hired_at: String,
+    /// What a hire costs.
+    pub cost: Cost,
     pub per_level: Growth,
     #[serde(default)]
     pub flags: Vec<Flag>,
@@ -500,6 +544,16 @@ pub struct Stats {
     /// (above 0); the rosters leave it out, which reads as 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub points: u16,
+    /// What a unit of `data/creeps.ron` counts as to those it fights (who
+    /// beats whom, docs/05): a roster unit's class says it instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts_as: Option<CountsAs>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CountsAs {
+    Armoured,
+    Monster,
 }
 
 fn is_false(v: &bool) -> bool {

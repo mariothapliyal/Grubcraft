@@ -460,6 +460,7 @@ fn standing(r: &Seen) -> Standing {
         models: r.models,
         morale_points: r.morale_points,
         rank: r.rank,
+        lore: r.lore,
         morale: r.morale,
         hidden: r.hidden,
         torches: r.torches,

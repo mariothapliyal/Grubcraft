@@ -1,12 +1,14 @@
 //! Night battles: the dark hides troops in the open, and torches give them
 //! away (docs/32-changing-land.md, stage 3b).
 
+mod common;
+
 use gc_fixed::{Angle, Fx, FxVec2};
 use gc_sim::scenario::{DRILL_UNITS, NORTH};
 use gc_sim::sky::at_hour;
-use gc_sim::{
-    Capacities, Command, Cover, Ground, MatchSetup, PlayerCommand, RegimentHandle, Sky, World,
-};
+use gc_sim::{Capacities, Command, Cover, Ground, MatchSetup, RegimentHandle, Sky, World};
+
+use common::{hp, order, run};
 
 const SOUTH: Angle = Angle(0x4000);
 const SPEARS: u16 = 0;
@@ -70,33 +72,13 @@ fn world_on(cover: &[u8], sky: Sky<'static>, nav: &[u8]) -> World {
 }
 
 fn spawn(w: &mut World, player: u8, unit: u16, x: i32, y: i32, facing: Angle) -> RegimentHandle {
-    let before: Vec<_> = w.regiments.iter().map(|r| r.handle).collect();
-    let stats = w.tick(&[PlayerCommand {
+    common::spawn_at(
+        w,
         player,
-        command: Command::SpawnRegiment {
-            unit,
-            position: FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
-            facing,
-        },
-    }]);
-    assert_eq!(stats.commands_applied, 1);
-    w.regiments
-        .iter()
-        .map(|r| r.handle)
-        .find(|h| !before.contains(h))
-        .unwrap()
-}
-
-fn run(w: &mut World, ticks: u32) {
-    for _ in 0..ticks {
-        w.tick(&[]);
-    }
-}
-
-fn order(w: &mut World, player: u8, command: Command) -> bool {
-    w.tick(&[PlayerCommand { player, command }])
-        .commands_applied
-        == 1
+        unit,
+        FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF),
+        facing,
+    )
 }
 
 fn light(w: &mut World, player: u8, regiment: RegimentHandle) -> bool {
@@ -108,12 +90,6 @@ fn light(w: &mut World, player: u8, regiment: RegimentHandle) -> bool {
             lit: true,
         },
     )
-}
-
-fn hp(w: &World, h: RegimentHandle) -> u32 {
-    w.regiments
-        .model_hp(h)
-        .map_or(0, |hp| hp.iter().copied().map(u32::from).sum())
 }
 
 #[test]

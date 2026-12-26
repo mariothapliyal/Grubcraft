@@ -12,7 +12,7 @@
 use std::borrow::Cow;
 
 use crate::draw::{DrawList, Rect};
-use crate::hud::linen_light;
+use crate::hud::raised;
 use crate::icons::{self, Icon};
 use crate::ui::theme;
 
@@ -36,6 +36,16 @@ pub enum Order {
     Skirmishing,
     /// Marching or closing at the run.
     AtTheRun,
+    /// A worker laying or raising a building.
+    Building,
+    /// A worker mending a finished building.
+    Repairing,
+    GatheringGrub,
+    GatheringMarrow,
+    /// A worker clearing ground.
+    Clearing,
+    /// A worker with nothing to do.
+    Idle,
 }
 
 impl Order {
@@ -54,6 +64,12 @@ impl Order {
             Order::StandingFast => "Standing fast",
             Order::Skirmishing => "Skirmishing back",
             Order::AtTheRun => "At the run",
+            Order::Building => "Building",
+            Order::Repairing => "Repairing",
+            Order::GatheringGrub => "Gathering Grub",
+            Order::GatheringMarrow => "Gathering Marrow",
+            Order::Clearing => "Clearing",
+            Order::Idle => "Idle",
         }
     }
 
@@ -72,6 +88,12 @@ impl Order {
             Order::StandingFast => Icon::Hold,
             Order::Skirmishing => Icon::Bow,
             Order::AtTheRun => Icon::Hurry,
+            Order::Building => Icon::Hammer,
+            Order::Repairing => Icon::Wrench,
+            Order::GatheringGrub => Icon::Grub,
+            Order::GatheringMarrow => Icon::Marrow,
+            Order::Clearing => Icon::Axe,
+            Order::Idle => Icon::Pause,
         }
     }
 }
@@ -161,11 +183,11 @@ impl Orders {
     }
 }
 
-/// The small order picture tab: linen with an ink border, the order's
+/// The small order picture tab: dark leather with a thin frame, the order's
 /// icon inside. Used on the army cards and over banners in the world.
 pub fn draw_tab(draw: &mut DrawList, tab: Rect, order: Order) {
-    draw.rect(tab, linen_light());
-    draw.border(tab, 1, theme::INK);
+    draw.rect(tab, raised());
+    draw.border(tab, 1, theme::EDGE);
     icons::icon(draw, tab.inset(1), order.icon(), theme::INK);
 }
 
@@ -186,15 +208,17 @@ pub mod why {
     pub const CHAMPION: u16 = 1 << 11;
     pub const HERO: u16 = 1 << 12;
     pub const GROUND: u16 = 1 << 13;
+    pub const TERROR: u16 = 1 << 14;
 }
 
 /// The reasons, most serious first, with their short words.
-const REASONS: [(u16, &str); 14] = [
+const REASONS: [(u16, &str); 15] = [
     (why::REAR, "rear attack"),
     (why::FLANK, "flanked"),
     (why::HERO, "hero's onslaught"),
     (why::GENERAL, "leader fell"),
     (why::ALLY_BROKE, "ally broke"),
+    (why::TERROR, "terrified"),
     (why::OUTNUMBERED, "outnumbered"),
     (why::AMBUSH, "ambushed"),
     (why::LOSSES, "heavy losses"),
@@ -249,6 +273,12 @@ mod tests {
             Order::StandingFast,
             Order::Skirmishing,
             Order::AtTheRun,
+            Order::Building,
+            Order::Repairing,
+            Order::GatheringGrub,
+            Order::GatheringMarrow,
+            Order::Clearing,
+            Order::Idle,
         ];
         let words: Vec<_> = all.iter().map(|o| o.word()).collect();
         assert_eq!(
@@ -264,7 +294,13 @@ mod tests {
                 "Running",
                 "Standing fast",
                 "Skirmishing back",
-                "At the run"
+                "At the run",
+                "Building",
+                "Repairing",
+                "Gathering Grub",
+                "Gathering Marrow",
+                "Clearing",
+                "Idle"
             ]
         );
         assert!(all.iter().all(|o| o.icon() != Icon::None));

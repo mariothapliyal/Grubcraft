@@ -22,7 +22,8 @@ use gc_ui::lobby::{Budget, Faction as F, LobbySettings, MatchStart, Slot, SlotKi
 use crate::roster;
 
 pub const NAME: &str = "field-heroes-1v1";
-const SEED: u64 = 0x4e52;
+/// (On some seeds the two armies pass each other by for six minutes.)
+const SEED: u64 = 0x4e54;
 const MINUTES: u32 = 6;
 
 /// The lobby's match: two Veteran computer players, champions allowed.
@@ -50,6 +51,7 @@ fn setup() -> MatchStart {
         players,
         local_player: 0,
         seed: None,
+        id: 0,
     }
 }
 
@@ -67,15 +69,7 @@ pub fn record() -> Replay {
     );
     let mut m = gc_match::play::Match::new(&setup, SEED, &map, &tables, false, Some(note));
     while m.world.tick_count() < MINUTES * 60 * TICKS_PER_SECOND && !m.step(&[]).decided {}
-    let mut replay = m.finish().expect("recorded");
-    // The roster table's names, so the game knows which table to show it
-    // with (as the game's own recordings keep them).
-    replay.header.unit_names = data
-        .conquest_units
-        .iter()
-        .map(|u| u.name().to_string())
-        .collect();
-    replay
+    m.finish().expect("recorded")
 }
 
 #[cfg(test)]

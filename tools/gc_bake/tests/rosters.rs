@@ -49,8 +49,9 @@ fn check_ability(file: &str, owner: &str, a: &Ability) {
 fn supply_range(class: Class) -> std::ops::RangeInclusive<u8> {
     match class {
         Class::Worker => 1..=1,
-        Class::Light => 2..=3,
-        Class::Spear | Class::Ranged => 3..=4,
+        Class::Light => 3..=4,
+        Class::Spear => 4..=5,
+        Class::Ranged => 4..=4,
         Class::Heavy => 4..=5,
         Class::Cavalry => 5..=5,
         Class::Air => 3..=3,
@@ -163,11 +164,11 @@ fn rosters_follow_the_design_rules() {
                     "{at}: only workers build"
                 );
             }
-            // Only the Concord's Caravan trades, for 37 Grub and 1.1 a tile.
+            // Only the Concord's Caravan trades, for 50 Grub and 0.6 a tile.
             let caravan = faction == FactionDef::CarrionConcord && u.stats.name == "Caravan";
             assert_eq!(
                 u.trade.as_ref().map(|t| (t.base, t.per_tile_tenths)),
-                caravan.then_some((37, 11)),
+                caravan.then_some((50, 6)),
                 "{at}: trade"
             );
             assert!(!u.abilities.is_empty(), "{at}: no abilities");
@@ -340,7 +341,8 @@ const SUPPLY: [(&str, u8); 6] = [
 /// Grub, Marrow, seconds.
 const TIER_UPGRADES: [(u16, u16, f64); 2] = [(300, 100, 60.0), (600, 250, 90.0)];
 
-/// Every faction starts Conquest on this supply cap (docs/04-economy.md).
+/// Every faction starts Conquest on this supply cap (docs/04-economy.md), the
+/// Choir four above it.
 const STARTING_SUPPLY: u8 = 12;
 
 #[test]
@@ -382,7 +384,13 @@ fn buildings_follow_the_design_rules() {
             let (across, deep) = b.footprint;
             if matches!(
                 b.role,
-                Role::Bridge | Role::Dam | Role::Ramp | Role::Stakes | Role::Barricade
+                Role::Bridge
+                    | Role::Dam
+                    | Role::Ramp
+                    | Role::Stakes
+                    | Role::Barricade
+                    | Role::Bank
+                    | Role::Channel
             ) {
                 assert_eq!(
                     b.footprint,
@@ -493,6 +501,8 @@ fn buildings_follow_the_design_rules() {
                             | Role::Ramp
                             | Role::Stakes
                             | Role::Barricade
+                            | Role::Bank
+                            | Role::Channel
                             | Role::Trap
                     ),
                 "{at}: needs power"
@@ -597,7 +607,9 @@ fn buildings_follow_the_design_rules() {
                     .supply
             })
             .sum();
-        assert_eq!(start, STARTING_SUPPLY, "{file}: starting supply");
+        // The Choir's second Resonator houses four more (docs/04-economy.md).
+        let more = if file == "choir.ron" { 4 } else { 0 };
+        assert_eq!(start, STARTING_SUPPLY + more, "{file}: starting supply");
         assert!(
             r.starting_buildings.contains(&base.name),
             "{file}: a player starts with the main building"

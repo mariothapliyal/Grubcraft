@@ -11,7 +11,9 @@ use gc_ui::conquest::CampMood;
 use gc_ui::hero::HeroItem;
 use glam::Vec2;
 
+use crate::art::Art;
 use crate::buildings::plural;
+use crate::props::{self, Prop};
 
 /// The creeps' colour: a sickly bone-ochre, none of the four players'.
 pub const CREEP_COLOR: [u8; 3] = [160, 140, 58];
@@ -186,13 +188,24 @@ pub fn push_dashed_ring(
     size: [f32; 3],
     [r, g, b]: [u8; 3],
 ) {
+    // Fine painted strokes in the realistic look, where a block would stand
+    // out as one, and none in a picture without the interface.
+    let real = gc_render::Renderer::realistic();
+    if real && crate::dev_views::bare() {
+        return;
+    }
+    let (size, glow) = if real {
+        ([size[0], 0.02, size[2] * 0.45], 110)
+    } else {
+        (size, 255)
+    };
     for k in 0..dashes {
         let along = Vec2::from_angle(std::f32::consts::TAU * k as f32 / dashes as f32);
         instances.push(BoxInstance {
             pos: (centre + along * radius).to_array(),
             facing: along.to_array(),
             size,
-            color: [r, g, b, 255],
+            color: [r, g, b, glow],
             lift: 0.01,
         });
     }
@@ -213,8 +226,27 @@ pub fn push_camp_ring(instances: &mut Vec<BoxInstance>, at: Vec2, mood: CampMood
 }
 
 /// A small glowing marker where an item lies: a gem that bobs a little
-/// (`time` in seconds) over a flat gold plate.
-pub fn push_item_marker(instances: &mut Vec<BoxInstance>, at: Vec2, time: f32) {
+/// (`time` in seconds) over a flat gold plate. With the item model in
+/// `art` (and the ground's height there) it bobs and turns in their place.
+pub fn push_item_marker(
+    instances: &mut Vec<BoxInstance>,
+    art: Option<(&mut Art, f32)>,
+    at: Vec2,
+    time: f32,
+) {
+    let bob = 0.04 * (time * 2.5 + at.x + at.y).sin();
+    if let Some((art, ground)) = art
+        && let Some(model) = art.props.item
+    {
+        let prop = Prop {
+            facing: Vec2::from_angle(time),
+            lift: 0.05 + bob,
+            ..Prop::at(at)
+        };
+        if props::put(art, model, prop, ground) {
+            return;
+        }
+    }
     instances.push(BoxInstance {
         pos: at.to_array(),
         facing: [1.0, 0.0],
@@ -222,7 +254,6 @@ pub fn push_item_marker(instances: &mut Vec<BoxInstance>, at: Vec2, time: f32) {
         color: [235, 190, 60, 255],
         lift: 0.01,
     });
-    let bob = 0.04 * (time * 2.5 + at.x + at.y).sin();
     // The box's alpha is its glow.
     instances.push(BoxInstance {
         pos: at.to_array(),

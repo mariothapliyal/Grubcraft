@@ -399,6 +399,8 @@ struct Herd {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seen {
     pub kind: Species,
+    /// The first of its herd: a stag among the deer.
+    pub first: bool,
     pub pos: Vec2,
     pub facing: Vec2,
     pub doing: Doing,
@@ -581,9 +583,10 @@ impl Wildlife {
         }
         self.seen.clear();
         for h in self.herds.values() {
-            for d in &h.animals {
+            for (k, d) in h.animals.iter().enumerate() {
                 self.seen.push(Seen {
                     kind: h.kind,
+                    first: k == 0,
                     pos: d.pos,
                     facing: d.facing,
                     doing: d.doing,
@@ -935,10 +938,14 @@ mod tests {
 
     /// A small grown map whose every tile is `h`.
     fn land(h: Habitat) -> Map {
+        land_on(h, 5)
+    }
+
+    fn land_on(h: Habitat, seed: u64) -> Map {
         let mut map = gc_map::FieldMap {
             choice: gc_map::GROWN + 1,
             tiles: 128,
-            seed: 5,
+            seed,
             ring: 0,
         }
         .make();
@@ -1360,7 +1367,8 @@ mod tests {
 
     #[test]
     fn herons_may_wade_the_shallows_but_never_deep_water_and_the_rest_stay_dry() {
-        let map = land(Habitat::PeatBog);
+        // Land with a river through it.
+        let map = land_on(Habitat::PeatBog, 1);
         let (heron, deer) = (Species::Heron.traits(), Species::Deer.traits());
         assert!(heron.floor < 0.0 && heron.floor > -0.6 && deer.floor > 0.0);
         let tiles = map.tiles as i32;

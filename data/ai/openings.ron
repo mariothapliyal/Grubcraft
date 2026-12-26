@@ -44,7 +44,7 @@
         worker_cap: Some(10),
         expand_at: None,
         towers: 0,
-        first_wave: Some(10),
+        first_wave: Some(16),
         minutes: 7,
         against: [Choir],
     ),

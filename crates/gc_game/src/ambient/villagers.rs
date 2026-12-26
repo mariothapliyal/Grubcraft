@@ -1,23 +1,33 @@
-//! Villagers, stage 5b (docs/34-ambient-life.md): the Grubfolk who live in
-//! the hamlets of stage 5a. Farmers, porters, children and a dog or two go
-//! about their day between the doors, stalls and haystacks: they walk,
-//! work, rest, and go in and come out of the cottages. They stop and look
-//! at an army that passes, and when a fight breaks out near their hamlet
-//! they run to the nearest door, shut themselves in and stay there until
-//! it is quiet again. A picture only: not in the simulation, not saved, not
-//! sent, in nobody's way (nothing blocks soldiers and the villagers do not
-//! feel them).
+//! Villagers (docs/34-ambient-life.md, "The people of a hamlet"): the
+//! Grubfolk of `folk::people` about their day between the doors, stalls and
+//! haystacks of their hamlet. Each keeps to a trade and a home: they come
+//! out at dawn, work, stop to talk to each other, gather at the well at
+//! dusk, keep in out of the rain and go home for the night, all but one who
+//! walks the watch. They know the soldiers who come by: friends are waved
+//! at and children run up to them, strangers are looked over, those the
+//! hamlet is wary of are watched while the children are sent in, and from
+//! an enemy or a fight everybody runs home and bars the door. A burnt
+//! hamlet's people pick through what is left and hammer it back together.
+//! They say a few words now and then (`folk::talk`), and one you talk to
+//! stops and turns to you.
 //!
-//! A hamlet's people are made when the camera comes near it (from the
-//! hamlet's own site, so each has the same people) and forgotten when it
-//! goes away again.
+//! A picture only: not in the simulation, not saved, not sent, in nobody's
+//! way (nothing blocks soldiers and the villagers do not feel them). A
+//! hamlet's people are put out when the camera comes near it and forgotten
+//! when it goes away again; who they are never changes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
+use gc_sim::PlayerId;
+use gc_sim::relations::Stance;
+use gc_sim::sky::WeatherKind;
 use glam::Vec2;
 
-use super::hamlets::{Hamlets, Node, Rng, Size, Spot};
+use super::hamlets::{Hamlets, Node, Rng, Spot};
 use super::wildlife::{reach, turn_toward};
+use crate::camp_marks::nearest;
+use crate::folk::people::{self, Job, Temper};
+use crate::folk::talk::{self, Cue, Hour};
 
 /// How far past the camera's reach a hamlet is kept (tiles).
 const KEEP: f32 = 14.0;
@@ -25,80 +35,47 @@ const KEEP: f32 = 14.0;
 /// they come out this many seconds after the last one near.
 const ALARM: f32 = 40.0;
 const CALM: f32 = 10.0;
-/// An army this near a villager (tiles) makes them stop and look.
+/// So does an enemy this near the middle, fighting or not.
+const DREAD: f32 = 20.0;
+/// Soldiers this near a villager (tiles) are noticed.
 const WATCH: f32 = 15.0;
 /// How close to a hamlet's middle (the well, or the ring of stalls) a villager
 /// walks, in tiles: a chord nearer than this bends round it.
 const MIDDLE: f32 = 1.5;
 /// How quickly a villager turns, in radians a second.
 const TURN: f32 = 4.0;
-/// Seconds a villager stands about, the least and how much more at most.
+/// Seconds a villager stands about, the least and the most.
 const REST: (f32, f32) = (1.5, 5.0);
-/// Seconds of work at a haystack, a stall.
+/// Seconds of work at the trade's own place, and at a stop on the way.
 const WORK: (f32, f32) = (6.0, 14.0);
 const PAUSE: (f32, f32) = (3.0, 6.0);
-/// Seconds spent indoors after going in, the least and how much more.
+/// Seconds spent indoors after going in.
 const INDOORS: (f32, f32) = (6.0, 14.0);
-/// How a villager at the door of a cottage that has just opened looks: the
-/// stagger between people coming out when a fight is over, in seconds.
+/// The stagger between people coming out when a fight or the night is over,
+/// in seconds.
 const EMERGE: (f32, f32) = (0.5, 5.0);
-
-/// The sort of person, for the model and the way of going about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Farmer,
-    Porter,
-    Child,
-    Dog,
-}
-
-impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Farmer, Kind::Porter, Kind::Child, Kind::Dog];
-
-    /// The model's name in the pack.
-    pub fn model(self) -> &'static str {
-        match self {
-            Kind::Farmer => "FolkFarmer",
-            Kind::Porter => "FolkPorter",
-            Kind::Child => "FolkChild",
-            Kind::Dog => "Dog",
-        }
-    }
-
-    /// Where the kind is in [`Kind::ALL`].
-    pub fn index(self) -> usize {
-        self as usize
-    }
-
-    /// Tiles a second, walking and running (these match the clips' strides).
-    pub(super) fn pace(self) -> (f32, f32) {
-        match self {
-            Kind::Farmer | Kind::Porter => (0.9, 2.1),
-            Kind::Child => (0.65, 1.5),
-            Kind::Dog => (1.1, 3.0),
-        }
-    }
-
-    /// The chance of going in at a door rather than walking on.
-    fn homebody(self) -> f32 {
-        match self {
-            Kind::Farmer => 0.5,
-            Kind::Porter => 0.35,
-            Kind::Child => 0.2,
-            Kind::Dog => 0.0,
-        }
-    }
-}
-
-/// The people of a hamlet of this size.
-fn crowd(size: Size) -> &'static [Kind] {
-    use Kind::*;
-    match size {
-        Size::Village => &[Farmer, Porter, Child, Dog],
-        Size::Town => &[Farmer, Farmer, Porter, Porter, Child, Child, Dog],
-        Size::Bazaar => &[Porter, Porter, Porter, Porter, Farmer, Child, Child, Dog],
-    }
-}
+const WAKE: (f32, f32) = (0.5, 25.0);
+/// Seconds of a wave to friends, a look at strangers, a stare at those they
+/// are wary of; and how long after it the soldiers are old news.
+const WAVE: (f32, f32) = (2.0, 3.5);
+const LOOK: (f32, f32) = (3.0, 6.0);
+const STARE: (f32, f32) = (6.0, 10.0);
+const USED: (f32, f32) = (25.0, 40.0);
+const UNEASY: (f32, f32) = (8.0, 14.0);
+/// Two people standing about this near each other (tiles) fall to talking,
+/// for this long, and not again for a while.
+const CHAT: f32 = 2.6;
+const CHATTING: (f32, f32) = (6.0, 12.0);
+const TALKED_OUT: (f32, f32) = (15.0, 35.0);
+/// Seconds before the other one's turn to speak.
+const TURNS: f32 = 2.5;
+/// People keep this far apart where they stand, in tiles.
+const ELBOW: f32 = 0.8;
+/// Seconds words hang over a head, and the quiet after them; then the least
+/// and most before somebody speaks up over nothing.
+const SAID: f32 = 3.5;
+const QUIET: (f32, f32) = (5.0, 9.0);
+const IDLE: (f32, f32) = (9.0, 18.0);
 
 /// What a villager is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,77 +83,204 @@ pub enum Doing {
     Stand,
     Walk,
     Run,
-    /// The kind's work: hoeing, mopping a brow, jumping, sniffing.
+    /// The trade's work: hoeing, mopping a brow, jumping, sniffing.
     Work,
+    Talk,
+    Wave,
+    Point,
+    Cower,
+    Hammer,
+}
+
+/// What to do on getting there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    /// What the place is for.
+    Settle,
+    /// Go in at the door.
+    Enter,
+    /// Wave to the soldiers.
+    Greet,
+}
+
+/// What somebody stands and does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum What {
+    Rest,
+    Work,
+    /// Putting a burnt house back up.
+    Hammer,
+    /// Looking at soldiers, waving to them, shrinking from them.
+    Watch,
+    Wave,
+    Cower,
+    /// Talking with somebody at `with`; `first` opens.
+    Chat {
+        with: Vec2,
+        first: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Task {
-    /// Standing about for `left` seconds.
-    Rest { left: f32 },
+    /// At one thing for `left` seconds.
+    Stay { what: What, left: f32 },
     /// Going to node `hop` on the way to node `goal`.
-    Go { hop: usize, goal: usize, run: bool },
-    /// Working at a node for `left` seconds.
-    Work { left: f32 },
-    /// Looking at an army; `left` seconds until they may go on once it has
-    /// gone.
-    Watch { left: f32 },
+    Go {
+        hop: usize,
+        goal: usize,
+        run: bool,
+        then: Then,
+    },
     /// Out of sight indoors at node `door`: `left` seconds, which stop while
-    /// there is an alarm.
+    /// there is a reason to stay in.
     Inside { door: usize, left: f32 },
 }
 
 #[derive(Clone, Debug)]
-struct Person {
-    kind: Kind,
+struct Villager {
+    job: Job,
+    temper: Temper,
+    /// The door of their home, as a node.
+    home: usize,
+    /// Where they stand at a place, so nobody stands in anybody: steps
+    /// aside and back.
+    aside: Vec2,
+    /// Whether they walk the hamlet at night.
+    watchman: bool,
     pos: Vec2,
     facing: Vec2,
     /// The node it last stood at.
     at: usize,
     task: Task,
+    /// Seconds until soldiers are worth a look again, and until another
+    /// chat.
+    used: f32,
+    talked: f32,
+    /// What just gave them something to say.
+    cue: Option<Cue>,
     rng: Rng,
     phase: f32,
+}
+
+/// What a hamlet's people have round them this frame.
+struct Around<'a> {
+    centre: Vec2,
+    nodes: &'a [Node],
+    /// A fight or an enemy is near.
+    alarm: bool,
+    /// Somebody the hamlet is wary of is on its doorstep.
+    uneasy: bool,
+    /// The soldiers near, and how the hamlet counts whose they are.
+    passing: &'a [(Vec2, Stance)],
+    hour: Hour,
+    weather: WeatherKind,
+    ruin: bool,
+}
+
+impl Around<'_> {
+    /// Raining or snowing.
+    fn wet(&self) -> bool {
+        matches!(self.weather, WeatherKind::Rain | WeatherKind::Snow)
+    }
+}
+
+/// Words over somebody's head.
+#[derive(Clone, Copy, Debug)]
+struct Said {
+    who: usize,
+    text: &'static str,
+    cue: Cue,
+    left: f32,
 }
 
 #[derive(Clone, Debug)]
 struct Group {
     centre: Vec2,
     nodes: Vec<Node>,
-    people: Vec<Person>,
+    people: Vec<Villager>,
     /// Seconds of alarm left.
     alarm: f32,
+    ruin: bool,
+    said: Option<Said>,
+    /// Seconds until somebody may speak again, and until somebody does
+    /// anyway.
+    quiet: f32,
+    idle: f32,
+    rng: Rng,
 }
 
 /// A villager as it is drawn this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seen {
-    pub kind: Kind,
+    /// The hamlet's site, and which of its people (`people::roster`).
+    pub site: usize,
+    pub who: usize,
+    pub job: Job,
     pub pos: Vec2,
     pub facing: Vec2,
     pub doing: Doing,
     pub phase: f32,
+    /// The words over their head.
+    pub says: Option<&'static str>,
+}
+
+/// Somebody the viewer is talking to: they stop and turn to `toward`, and
+/// `point` the way while they tell of trouble.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Held {
+    pub site: usize,
+    pub who: usize,
+    pub toward: Vec2,
+    pub point: bool,
 }
 
 #[derive(Default)]
 pub struct Villagers {
-    groups: HashMap<usize, Group>,
-    /// Sites looked at that have nobody, so they are not looked at every
-    /// frame.
+    groups: BTreeMap<usize, Group>,
+    /// Sites looked at that nobody could live in, so they are not looked at
+    /// every frame.
     bare: HashSet<usize>,
     seen: Vec<Seen>,
+    pub held: Option<Held>,
 }
 
-/// What the viewer sees of the field's soldiers: where every regiment is, and
-/// where the ones in melee are.
+/// A regiment in view, and whose it is.
+#[derive(Clone, Copy, Debug)]
+pub struct Army {
+    pub at: Vec2,
+    pub owner: PlayerId,
+}
+
+/// The day as the villagers live it.
 #[derive(Clone, Copy)]
-pub struct Eyes<'a> {
-    pub armies: &'a [Vec2],
+pub struct Day<'a> {
+    pub armies: &'a [Army],
+    /// Where fighting is going on.
     pub fights: &'a [Vec2],
+    pub hour: Hour,
+    pub weather: WeatherKind,
+    /// How the hamlet at a site counts an owner's soldiers; nothing for
+    /// its own guard, whom nobody minds.
+    pub stance: &'a dyn Fn(usize, PlayerId) -> Option<Stance>,
+    /// Whether the site is empty for good (a Bazaar razed).
+    pub gone: &'a dyn Fn(usize) -> bool,
 }
 
-impl Person {
+impl Villager {
     fn pick(&mut self, range: (f32, f32)) -> f32 {
-        range.0 + (range.1 - range.0) * self.rng.unit()
+        self.rng.between(range)
+    }
+
+    fn rest(&mut self) -> Task {
+        Task::Stay {
+            what: What::Rest,
+            left: self.pick(REST),
+        }
+    }
+
+    fn indoors(&self) -> bool {
+        matches!(self.task, Task::Inside { .. })
     }
 
     /// The next node on the way from `from` to `goal`: the one next in
@@ -190,297 +294,604 @@ impl Person {
         }
     }
 
-    /// Choose where to go from node `at`: a node that suits the kind.
-    fn choose(&mut self, nodes: &[Node]) -> Task {
-        let n = nodes.len();
-        if n < 2 {
-            return Task::Rest {
-                left: self.pick(REST),
-            };
-        }
-        // Weighted by what the kind likes: farmers the haystacks, porters
-        // the stalls, children and dogs anywhere.
-        let mut weights: Vec<f32> = nodes
-            .iter()
-            .enumerate()
-            .map(|(i, node)| {
-                if i == self.at {
-                    return 0.0;
-                }
-                match (self.kind, node.spot) {
-                    (Kind::Farmer, Spot::Haystack) => 4.0,
-                    (Kind::Porter, Spot::Stall) => 4.0,
-                    (Kind::Porter, Spot::Door) => 2.0,
-                    (Kind::Farmer, Spot::Door) => 2.0,
-                    (_, Spot::Well) => 2.0,
-                    _ => 1.0,
-                }
-            })
-            .collect();
-        let total: f32 = weights.iter().sum();
-        let mut roll = self.rng.unit() * total;
-        let mut goal = (self.at + 1) % n;
-        for (i, w) in weights.iter_mut().enumerate() {
-            if *w > 0.0 && roll < *w {
-                goal = i;
-                break;
-            }
-            roll -= *w;
-        }
-        let run = self.kind == Kind::Child || (self.kind == Kind::Dog && self.rng.unit() < 0.4);
+    /// Off to node `goal`, round by the others.
+    fn go(&self, goal: usize, n: usize, run: bool, then: Then) -> Task {
+        let hop = if goal == self.at {
+            goal
+        } else {
+            Villager::next_hop(self.at, goal, n)
+        };
         Task::Go {
-            hop: Person::next_hop(self.at, goal, n),
+            hop,
             goal,
             run,
+            then,
         }
     }
 
+    /// Where this one stands at `node`: a little aside and back from it, or
+    /// right at a door to go in.
+    fn place(&self, node: Node, then: Then) -> Vec2 {
+        if then == Then::Enter {
+            return node.at;
+        }
+        node.at + node.look.perp() * self.aside.x - node.look * self.aside.y
+    }
+
+    /// Whether they keep in, or go in as soon as they may.
+    fn keeps_in(&self, a: &Around) -> bool {
+        a.alarm
+            || (a.uneasy && self.job.shy())
+            || (!a.ruin
+                && self.job != Job::Dog
+                && ((a.hour == Hour::Night && !self.watchman) || (a.wet() && self.job.shy())))
+    }
+
+    /// How much this one likes to go to `node` (number `i`) now.
+    fn likes(&self, i: usize, node: &Node, a: &Around) -> f32 {
+        if i == self.at {
+            return 0.0;
+        }
+        let own = i == self.home;
+        if a.ruin {
+            return match node.spot {
+                Spot::Door => 3.0,
+                _ => 1.0,
+            };
+        }
+        let trade = match (self.job, node.spot) {
+            (Job::Farmer, Spot::Haystack) | (Job::Porter, Spot::Stall) => 5.0,
+            (Job::Trader, Spot::Stall) => 8.0,
+            (Job::Smith | Job::Granny, Spot::Door) if own => 8.0,
+            (Job::Porter | Job::Steward, Spot::Door) => 1.5,
+            (Job::Steward, Spot::Stall) => 2.0,
+            (_, Spot::Well) => 2.0,
+            (_, Spot::Door) if own => 2.0,
+            _ => 0.7,
+        };
+        match (a.hour, node.spot) {
+            // The day's work done, they gather where the others are.
+            (Hour::Dusk, Spot::Well) => trade + 6.0,
+            (Hour::Dusk, Spot::Stall) => trade + 2.0,
+            (_, Spot::Door) if a.wet() => trade + 4.0,
+            _ => trade,
+        }
+    }
+
+    /// The chance of going in at a door rather than stopping at it.
+    fn homebody(&self, a: &Around) -> f32 {
+        // Only the watchman chooses a way at night, and they keep out.
+        if a.ruin || a.hour == Hour::Night {
+            return 0.0;
+        }
+        let wet = if a.wet() { 0.4 } else { 0.0 };
+        match self.job {
+            Job::Farmer | Job::Trader => 0.5 + wet,
+            Job::Child | Job::Smith | Job::Granny | Job::Steward => 0.25 + wet,
+            Job::Porter => 0.35 + wet,
+            Job::Dog => 0.0,
+        }
+    }
+
+    /// What next, from node `at`.
+    fn choose(&mut self, a: &Around) -> Task {
+        let n = a.nodes.len();
+        if n < 2 {
+            return self.rest();
+        }
+        if self.keeps_in(a) {
+            return self.go(self.home, n, false, Then::Enter);
+        }
+        let likes: Vec<f32> = (a.nodes.iter().enumerate())
+            .map(|(i, node)| self.likes(i, node, a))
+            .collect();
+        let mut roll = self.rng.unit() * likes.iter().sum::<f32>();
+        let mut goal = (self.at + 1) % n;
+        for (i, &w) in likes.iter().enumerate() {
+            if w > 0.0 && roll < w {
+                goal = i;
+                break;
+            }
+            roll -= w;
+        }
+        let run = match self.job {
+            Job::Child => !a.ruin,
+            Job::Dog => self.rng.unit() < 0.4,
+            _ => false,
+        };
+        let enter = a.nodes[goal].spot == Spot::Door && self.rng.unit() < self.homebody(a);
+        let then = if enter { Then::Enter } else { Then::Settle };
+        self.go(goal, n, run, then)
+    }
+
     /// What it does on getting to node `node`.
-    fn arrive(&mut self, nodes: &[Node], node: usize) -> Task {
-        let place = nodes[node];
+    fn arrive(&mut self, a: &Around, node: usize, then: Then) -> Task {
         self.at = node;
-        self.facing = place.look;
-        match place.spot {
-            Spot::Door if self.rng.unit() < self.kind.homebody() => Task::Inside {
-                door: node,
-                left: self.pick(INDOORS),
-            },
-            Spot::Haystack if self.kind == Kind::Farmer => Task::Work {
+        self.facing = a.nodes[node].look;
+        match then {
+            Then::Enter => {
+                return Task::Inside {
+                    door: node,
+                    left: self.pick(INDOORS),
+                };
+            }
+            Then::Greet => {
+                return Task::Stay {
+                    what: What::Wave,
+                    left: self.pick(WAVE),
+                };
+            }
+            Then::Settle => {}
+        }
+        if a.ruin && self.job.grown() && self.job != Job::Granny {
+            return Task::Stay {
+                what: What::Hammer,
+                left: self.pick(WORK),
+            };
+        }
+        if a.ruin {
+            return self.rest();
+        }
+        match (self.job, a.nodes[node].spot) {
+            (Job::Farmer, Spot::Haystack) | (Job::Trader, Spot::Stall) => Task::Stay {
+                what: What::Work,
                 left: self.pick(WORK),
             },
-            Spot::Stall if self.kind == Kind::Porter => Task::Work {
+            (Job::Smith, Spot::Door) if node == self.home => Task::Stay {
+                what: What::Work,
+                left: self.pick(WORK),
+            },
+            (Job::Granny, Spot::Door) | (Job::Porter, Spot::Stall) => Task::Stay {
+                what: What::Work,
                 left: self.pick(PAUSE),
             },
-            _ if self.kind == Kind::Child || self.kind == Kind::Dog => Task::Work {
+            (Job::Child | Job::Dog, _) => Task::Stay {
+                what: What::Work,
                 left: self.pick((1.5, 4.0)),
             },
-            _ => Task::Rest {
-                left: self.pick(REST),
-            },
+            _ => self.rest(),
         }
     }
 
     /// The door nearest the person: where to run in an alarm.
     fn nearest_door(&self, nodes: &[Node]) -> Option<usize> {
-        nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.spot == Spot::Door)
-            .min_by(|a, b| {
-                a.1.at
-                    .distance_squared(self.pos)
-                    .total_cmp(&b.1.at.distance_squared(self.pos))
-            })
-            .map(|(i, _)| i)
+        let doors = (nodes.iter().enumerate()).filter(|(_, n)| n.spot == Spot::Door);
+        nearest(doors.map(|(i, n)| (i, n.at)), self.pos, f32::INFINITY)
     }
 
-    fn step(&mut self, dt: f32, centre: Vec2, nodes: &[Node], alarm: bool, armies: &[Vec2]) {
-        let n = nodes.len();
-        if n == 0 {
+    /// Fear first: in an alarm everybody out of doors makes for the nearest
+    /// door, and the young and old go home from those the hamlet is wary
+    /// of.
+    fn flee(&mut self, a: &Around) {
+        let going_in = matches!(
+            self.task,
+            Task::Inside { .. }
+                | Task::Go {
+                    run: true,
+                    then: Then::Enter,
+                    ..
+                }
+        );
+        if going_in {
             return;
         }
-        // Fear first: everybody out of doors heads for the nearest door.
-        if alarm {
-            match self.task {
-                Task::Inside { .. } => {}
-                Task::Go {
-                    goal, run: true, ..
-                } if Some(goal) == self.nearest_door(nodes) => {}
-                _ => {
-                    if let Some(door) = self.nearest_door(nodes) {
-                        // From where it stands: straight to that door, then in.
-                        self.task = Task::Go {
-                            hop: door,
-                            goal: door,
-                            run: true,
-                        };
-                    }
-                }
+        if a.alarm {
+            // From where it stands: straight to that door, then in.
+            if let Some(door) = self.nearest_door(a.nodes) {
+                self.task = Task::Go {
+                    hop: door,
+                    goal: door,
+                    run: true,
+                    then: Then::Enter,
+                };
+                self.cue = Some(Cue::Alarm);
             }
-        }
-        let watching = !alarm
-            && !matches!(self.task, Task::Inside { .. })
-            && self.kind != Kind::Dog
-            && armies.iter().any(|a| a.distance(self.pos) < WATCH);
-        if watching && !matches!(self.task, Task::Watch { .. }) {
-            self.task = Task::Watch { left: 0.0 };
-        }
-        match self.task {
-            Task::Rest { left } | Task::Work { left } => {
-                if left <= dt {
-                    self.task = self.choose(nodes);
-                } else {
-                    let left = left - dt;
-                    self.task = match self.task {
-                        Task::Work { .. } => Task::Work { left },
-                        _ => Task::Rest { left },
-                    };
-                }
-            }
-            Task::Watch { left } => {
-                if let Some(a) = armies
-                    .iter()
-                    .min_by(|a, b| {
-                        a.distance_squared(self.pos)
-                            .total_cmp(&b.distance_squared(self.pos))
-                    })
-                    .filter(|a| a.distance(self.pos) < WATCH)
-                {
-                    self.facing = turn_toward(self.facing, *a - self.pos, TURN * dt);
-                    self.task = Task::Watch {
-                        left: self.pick((1.0, 2.5)),
-                    };
-                } else if left <= dt {
-                    self.task = Task::Rest {
-                        left: self.pick((0.5, 2.0)),
-                    };
-                } else {
-                    self.task = Task::Watch { left: left - dt };
-                }
-            }
-            Task::Inside { door, left } => {
-                if alarm {
-                    // Keep the door shut.
-                    self.task = Task::Inside {
-                        door,
-                        left: self.pick(EMERGE),
-                    };
-                } else if left <= dt {
-                    self.at = door;
-                    self.pos = nodes[door].at;
-                    self.facing = -nodes[door].look;
-                    self.task = Task::Rest {
-                        left: self.pick((0.5, 2.0)),
-                    };
-                } else {
-                    self.task = Task::Inside {
-                        door,
-                        left: left - dt,
-                    };
-                }
-            }
-            Task::Go { hop, goal, run } => {
-                let (walk, dash) = self.kind.pace();
-                let speed = if run { dash } else { walk };
-                let mut aim = nodes[hop].at;
-                // A chord that would cut through the well, or the ring of
-                // stalls, bends round it.
-                let line = aim - self.pos;
-                let along = ((centre - self.pos).dot(line) / line.length_squared().max(1e-6))
-                    .clamp(0.0, 1.0);
-                let nearest = self.pos + line * along;
-                if nearest.distance(centre) < MIDDLE && along > 0.0 && along < 1.0 {
-                    let off = (nearest - centre)
-                        .try_normalize()
-                        .unwrap_or_else(|| line.perp().normalize_or(Vec2::X));
-                    aim = centre + off * (MIDDLE + 0.4);
-                }
-                let to = aim - self.pos;
-                let dist = to.length();
-                if dist > 1e-3 {
-                    self.facing = turn_toward(self.facing, to, TURN * dt);
-                }
-                if dist <= speed * dt && aim != nodes[hop].at {
-                    // Round the middle; on to the node next time.
-                    self.pos = aim;
-                } else if dist <= speed * dt {
-                    self.pos = nodes[hop].at;
-                    self.at = hop;
-                    if hop == goal {
-                        self.task = if alarm && nodes[hop].spot == Spot::Door {
-                            Task::Inside {
-                                door: hop,
-                                left: self.pick(EMERGE),
-                            }
-                        } else {
-                            self.arrive(nodes, hop)
-                        };
-                    } else {
-                        self.task = Task::Go {
-                            hop: Person::next_hop(hop, goal, n),
-                            goal,
-                            run,
-                        };
-                    }
-                } else {
-                    self.pos += to / dist * speed * dt;
-                }
-            }
+        } else if a.uneasy && self.job.shy() {
+            self.task = self.go(self.home, a.nodes.len(), true, Then::Enter);
         }
     }
 
-    fn seen(&self) -> Option<Seen> {
-        let doing = match self.task {
+    /// Take notice of soldiers near who are not old news.
+    fn notice(&mut self, a: &Around) {
+        if self.used > 0.0
+            || a.alarm
+            || self.job == Job::Dog
+            || matches!(
+                self.task,
+                Task::Inside { .. }
+                    | Task::Go {
+                        then: Then::Enter | Then::Greet,
+                        ..
+                    }
+            )
+        {
+            return;
+        }
+        let Some((at, stance)) = self.soldiers(a) else {
+            return;
+        };
+        self.cue = Some(Cue::Soldiers(stance));
+        self.used = self.pick(if stance == Stance::Wary { UNEASY } else { USED });
+        self.task = match stance {
+            Stance::Friendly if self.job == Job::Child => {
+                let nodes = (a.nodes.iter().enumerate()).map(|(i, n)| (i, n.at));
+                let near = nearest(nodes, at, f32::INFINITY);
+                self.go(near.unwrap_or(self.at), a.nodes.len(), true, Then::Greet)
+            }
+            Stance::Friendly => Task::Stay {
+                what: What::Wave,
+                left: self.pick(WAVE),
+            },
+            Stance::Neutral => Task::Stay {
+                what: What::Watch,
+                left: self.pick(LOOK),
+            },
+            Stance::Wary | Stance::Hostile if self.temper == Temper::Anxious => Task::Stay {
+                what: What::Cower,
+                left: self.pick(STARE),
+            },
+            Stance::Wary | Stance::Hostile => Task::Stay {
+                what: What::Watch,
+                left: self.pick(STARE),
+            },
+        };
+    }
+
+    /// The nearest soldiers this one can see.
+    fn soldiers(&self, a: &Around) -> Option<(Vec2, Stance)> {
+        let near = (a.passing.iter().enumerate()).map(|(i, p)| (i, p.0));
+        Some(a.passing[nearest(near, self.pos, WATCH)?])
+    }
+
+    fn step(&mut self, dt: f32, a: &Around) {
+        if a.nodes.is_empty() {
+            return;
+        }
+        self.used = (self.used - dt).max(0.0);
+        self.talked = (self.talked - dt).max(0.0);
+        self.flee(a);
+        self.notice(a);
+        let left = |left: f32| (left > dt).then_some(left - dt);
+        match self.task {
+            Task::Stay { what, left: l } => {
+                let toward = match what {
+                    What::Chat { with, .. } => Some(with),
+                    What::Watch | What::Wave | What::Cower => self.soldiers(a).map(|s| s.0),
+                    _ => None,
+                };
+                if let Some(at) = toward {
+                    self.facing = turn_toward(self.facing, at - self.pos, TURN * dt);
+                }
+                self.task = match left(l) {
+                    Some(left) if what != What::Hammer || a.ruin => Task::Stay { what, left },
+                    _ => self.choose(a),
+                };
+            }
+            Task::Inside { door, left: l } => {
+                if self.keeps_in(a) {
+                    // Keep the door shut. The night's sleepers wake in
+                    // their own time.
+                    let stagger = if a.alarm || a.uneasy { EMERGE } else { WAKE };
+                    self.task = Task::Inside {
+                        door,
+                        left: self.pick(stagger),
+                    };
+                } else if let Some(left) = left(l) {
+                    self.task = Task::Inside { door, left };
+                } else {
+                    self.at = door;
+                    self.pos = a.nodes[door].at;
+                    self.facing = -a.nodes[door].look;
+                    self.task = Task::Stay {
+                        what: What::Rest,
+                        left: self.pick((0.5, 2.0)),
+                    };
+                }
+            }
+            Task::Go {
+                hop,
+                goal,
+                run,
+                then,
+            } => self.walk(dt, a, (hop, goal), run, then),
+        }
+    }
+
+    /// A step of the way to node `goal` by node `hop`.
+    fn walk(&mut self, dt: f32, a: &Around, (hop, goal): (usize, usize), run: bool, then: Then) {
+        let (walk, dash) = self.job.pace();
+        let speed = if run { dash } else { walk };
+        let node = a.nodes[hop];
+        let end = if hop == goal {
+            self.place(node, then)
+        } else {
+            node.at
+        };
+        let mut aim = end;
+        // A chord that would cut through the well, or the ring of stalls,
+        // bends round it.
+        let line = aim - self.pos;
+        let along =
+            ((a.centre - self.pos).dot(line) / line.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        let nearest = self.pos + line * along;
+        if nearest.distance(a.centre) < MIDDLE && along > 0.0 && along < 1.0 {
+            let off = (nearest - a.centre)
+                .try_normalize()
+                .unwrap_or_else(|| line.perp().normalize_or(Vec2::X));
+            aim = a.centre + off * (MIDDLE + 0.4);
+        }
+        let to = aim - self.pos;
+        let dist = to.length();
+        if dist > 1e-3 {
+            self.facing = turn_toward(self.facing, to, TURN * dt);
+        }
+        if dist > speed * dt {
+            self.pos += to / dist * speed * dt;
+            return;
+        }
+        // There, or round the middle; on to the node next time.
+        self.pos = aim;
+        if aim != end {
+            return;
+        }
+        self.at = hop;
+        self.task = if hop == goal {
+            self.arrive(a, hop, then)
+        } else {
+            Task::Go {
+                hop: Villager::next_hop(hop, goal, a.nodes.len()),
+                goal,
+                run,
+                then,
+            }
+        };
+    }
+
+    fn doing(&self) -> Option<Doing> {
+        Some(match self.task {
             Task::Inside { .. } => return None,
-            Task::Rest { .. } | Task::Watch { .. } => Doing::Stand,
-            Task::Work { .. } => Doing::Work,
+            Task::Stay { what, left } => match what {
+                What::Rest | What::Watch => Doing::Stand,
+                What::Work => Doing::Work,
+                What::Hammer => Doing::Hammer,
+                What::Wave if self.job == Job::Child => Doing::Work,
+                What::Wave => Doing::Wave,
+                What::Cower => Doing::Cower,
+                // Turn and turn about.
+                What::Chat { first, .. } if (left / TURNS) as u32 % 2 == u32::from(first) => {
+                    Doing::Talk
+                }
+                What::Chat { .. } => Doing::Stand,
+            },
             Task::Go { run: false, .. } => Doing::Walk,
             Task::Go { run: true, .. } => Doing::Run,
-        };
-        Some(Seen {
-            kind: self.kind,
-            pos: self.pos,
-            facing: self.facing,
-            doing,
-            phase: self.phase,
         })
     }
 }
 
-/// The people of site `i` of `hamlets`, standing at their places.
-fn found(
-    hamlets: &Hamlets,
-    i: usize,
-    alarm: bool,
-    occupied: impl Fn((i32, i32)) -> bool,
-) -> Option<Group> {
-    let nodes = hamlets.nodes(i, occupied);
-    let doors: Vec<usize> = (0..nodes.len())
-        .filter(|&k| nodes[k].spot == Spot::Door)
-        .collect();
-    if nodes.len() < 3 || doors.is_empty() {
-        return None;
+/// How much a cue wants saying: the greater goes over the lesser.
+fn weight(cue: Cue) -> u8 {
+    match cue {
+        Cue::Idle => 0,
+        Cue::Chat => 1,
+        Cue::Ruin => 2,
+        Cue::Soldiers(_) => 3,
+        Cue::Traded => 4,
+        Cue::Gift | Cue::Creeps | Cue::Rebuilt => 5,
+        Cue::Alarm => 6,
     }
-    let centre = hamlets.centre(i);
-    let seed = (centre.x as u32).wrapping_mul(7919) ^ (centre.y as u32).wrapping_mul(104_729);
-    let people = crowd(hamlets.size(i))
-        .iter()
-        .enumerate()
-        .map(|(k, &kind)| {
-            let mut rng = Rng::seeded(seed.wrapping_add(k as u32 * 0x9e37));
-            // Made in a fight, a person is indoors behind a door of its own.
-            let at = if alarm {
-                doors[(rng.unit() * doors.len() as f32) as usize % doors.len()]
-            } else {
-                (rng.unit() * nodes.len() as f32) as usize % nodes.len()
-            };
-            let task = if alarm {
-                Task::Inside {
-                    door: at,
-                    left: 0.0,
+}
+
+impl Group {
+    /// The people of site `i` of `hamlets`, at their places.
+    fn found(
+        hamlets: &Hamlets,
+        i: usize,
+        (alarm, hour): (bool, Hour),
+        occupied: impl Fn((i32, i32)) -> bool,
+    ) -> Option<Group> {
+        let nodes = hamlets.nodes(i, occupied);
+        let doors: Vec<usize> = (0..nodes.len())
+            .filter(|&k| nodes[k].spot == Spot::Door)
+            .collect();
+        if nodes.len() < 3 || doors.is_empty() {
+            return None;
+        }
+        let centre = hamlets.centre(i);
+        let site = (centre.x as i32, centre.y as i32);
+        let seed = people::seed_of(site);
+        let roster = people::roster(site, hamlets.size(i));
+        let watchman = roster.iter().position(|p| p.job == Job::Porter);
+        let people = (roster.iter().enumerate())
+            .map(|(k, p)| {
+                let mut rng = Rng::seeded(seed.wrapping_add(k as u32 * 0x9e37));
+                let home = doors[p.home % doors.len()];
+                let watchman = watchman == Some(k);
+                let asleep =
+                    hour == Hour::Night && !watchman && p.job != Job::Dog && !hamlets.mending(i);
+                let inside = alarm || asleep;
+                let at = if inside {
+                    home
+                } else {
+                    (rng.unit() * nodes.len() as f32) as usize % nodes.len()
+                };
+                let task = if inside {
+                    Task::Inside {
+                        door: at,
+                        left: 0.0,
+                    }
+                } else {
+                    Task::Stay {
+                        what: What::Rest,
+                        left: 0.5 + 4.0 * rng.unit(),
+                    }
+                };
+                let mut v = Villager {
+                    job: p.job,
+                    temper: p.temper,
+                    home,
+                    aside: Vec2::new((k % 3) as f32 - 1.0, (k / 3 % 2) as f32 * 0.6) * ELBOW,
+                    watchman,
+                    pos: nodes[at].at,
+                    facing: nodes[at].look,
+                    at,
+                    task,
+                    used: 0.0,
+                    talked: 0.0,
+                    cue: None,
+                    rng,
+                    phase: k as f32 * 0.37,
+                };
+                if !inside {
+                    v.pos = v.place(nodes[at], Then::Settle);
                 }
-            } else {
-                Task::Rest {
-                    left: 0.5 + 4.0 * rng.unit(),
-                }
-            };
-            Person {
-                kind,
-                pos: nodes[at].at,
-                facing: nodes[at].look,
-                at,
-                task,
-                rng,
-                phase: k as f32 * 0.37,
-            }
+                v
+            })
+            .collect();
+        Some(Group {
+            centre,
+            nodes,
+            people,
+            alarm: 0.0,
+            ruin: hamlets.mending(i),
+            said: None,
+            quiet: 0.0,
+            idle: 3.0,
+            rng: Rng::seeded(seed ^ 0x51ed),
         })
-        .collect();
-    Some(Group {
-        centre,
-        nodes,
-        people,
-        alarm: 0.0,
-    })
+    }
+
+    /// `dt` seconds of everybody's day; `held` is who the viewer is talking
+    /// to.
+    fn step(&mut self, dt: f32, a: &Around, held: Option<Held>) {
+        for (k, p) in self.people.iter_mut().enumerate() {
+            match held.filter(|h| h.who == k) {
+                Some(h) if !a.alarm && !p.indoors() => {
+                    p.facing = turn_toward(p.facing, h.toward - p.pos, TURN * dt);
+                }
+                _ => p.step(dt, a),
+            }
+        }
+        self.chat(held.map(|h| h.who));
+        self.speak(dt, a);
+    }
+
+    /// Two people standing about near each other fall to talking.
+    fn chat(&mut self, held: Option<usize>) {
+        let free = |k: usize, p: &Villager| {
+            matches!(
+                p.task,
+                Task::Stay {
+                    what: What::Rest,
+                    ..
+                }
+            ) && p.talked <= 0.0
+                && p.job.talks()
+                && held != Some(k)
+        };
+        for i in 0..self.people.len() {
+            if !free(i, &self.people[i]) {
+                continue;
+            }
+            let from = self.people[i].pos;
+            let Some(j) = (i + 1..self.people.len())
+                .find(|&j| free(j, &self.people[j]) && self.people[j].pos.distance(from) < CHAT)
+            else {
+                continue;
+            };
+            let (to, left) = (self.people[j].pos, self.people[i].pick(CHATTING));
+            for (k, with, first) in [(i, to, true), (j, from, false)] {
+                let p = &mut self.people[k];
+                p.talked = left + p.pick(TALKED_OUT);
+                p.task = Task::Stay {
+                    what: What::Chat { with, first },
+                    left,
+                };
+            }
+            self.people[i].cue = Some(Cue::Chat);
+        }
+    }
+
+    /// At most one of them speaks at a time: whoever has most cause.
+    fn speak(&mut self, dt: f32, a: &Around) {
+        self.quiet = (self.quiet - dt).max(0.0);
+        self.idle = (self.idle - dt).max(0.0);
+        if let Some(s) = &mut self.said {
+            s.left -= dt;
+            if s.left <= 0.0 || self.people[s.who].indoors() {
+                self.said = None;
+            }
+        }
+        let wants = (self.people.iter_mut().enumerate())
+            .filter_map(|(k, p)| {
+                let cue = p.cue.take()?;
+                (!p.indoors()).then_some((k, cue))
+            })
+            .max_by_key(|&(k, cue)| (weight(cue), std::cmp::Reverse(k)));
+        let wants = wants.or_else(|| {
+            // Nothing doing: a word about the day.
+            let idle = self.idle <= 0.0 && a.hour != Hour::Night && !a.alarm;
+            let k = idle.then(|| (self.rng.unit() * self.people.len() as f32) as usize)?;
+            let cue = if a.ruin { Cue::Ruin } else { Cue::Idle };
+            let p = self.people.get(k)?;
+            let standing = matches!(
+                p.task,
+                Task::Stay {
+                    what: What::Rest | What::Work | What::Hammer,
+                    ..
+                }
+            );
+            standing.then_some((k, cue))
+        });
+        let Some((who, cue)) = wants else {
+            return;
+        };
+        let louder = (self.said).is_none_or(|s| weight(cue) > weight(s.cue).max(2));
+        if !louder || (self.quiet > 0.0 && weight(cue) < 3) {
+            return;
+        }
+        let pick = (self.rng.unit() * 997.0) as u32;
+        let text = talk::bark(self.people[who].job, cue, a.hour, a.weather, pick);
+        if text.is_empty() {
+            return;
+        }
+        self.said = Some(Said {
+            who,
+            text,
+            cue,
+            left: SAID,
+        });
+        self.quiet = SAID + self.rng.between(QUIET);
+        self.idle = SAID + self.rng.between(IDLE);
+    }
+
+    /// Something good happened: whoever is out cheers it, or for a trade
+    /// only whoever dealt.
+    fn moment(&mut self, cue: Cue) {
+        let one = cue == Cue::Traded;
+        let mut out: Vec<usize> = (0..self.people.len())
+            .filter(|&k| {
+                let p = &self.people[k];
+                !p.indoors() && if one { p.job.grown() } else { p.job.talks() }
+            })
+            .collect();
+        if one {
+            out.sort_by_key(|&k| match self.people[k].job {
+                Job::Trader => 0,
+                Job::Steward => 1,
+                _ => 2,
+            });
+            out.truncate(1);
+        }
+        for k in out {
+            let p = &mut self.people[k];
+            p.cue = Some(cue);
+            p.task = Task::Stay {
+                what: What::Wave,
+                left: p.pick(WAVE),
+            };
+        }
+    }
 }
 
 impl Villagers {
@@ -489,6 +900,7 @@ impl Villagers {
         self.groups.clear();
         self.bare.clear();
         self.seen.clear();
+        self.held = None;
     }
 
     /// Draw no villagers (the game is behind a menu, or the view is not the
@@ -502,40 +914,57 @@ impl Villagers {
         &self.seen
     }
 
+    /// Something good happened at `site`: the people there show it.
+    pub fn moment(&mut self, site: usize, cue: Cue) {
+        if let Some(g) = self.groups.get_mut(&site) {
+            g.moment(cue);
+        }
+    }
+
     /// Move the villagers of the hamlets near `focus` (the camera, `distance`
-    /// away) on by `dt` seconds of effects time. `armies` are the places of
-    /// the regiments the viewer sees and `fights` those of them in melee, as
-    /// `eyes`; a hamlet's people are made without the cottages and stalls
-    /// `occupied` says a player has built on.
+    /// away) on by `dt` seconds of effects time through `day`; a hamlet's
+    /// people are put out without the cottages and stalls `occupied` says a
+    /// player has built on.
     pub fn advance(
         &mut self,
         dt: f32,
         focus: Vec2,
         distance: f32,
         hamlets: &Hamlets,
-        eyes: Eyes,
+        day: Day,
         occupied: impl Fn((i32, i32)) -> bool,
     ) {
-        let fights = eyes.fights;
         let dt = dt.min(0.25);
         let near = reach(distance) + super::hamlets::SPREAD;
         self.groups
-            .retain(|_, g| g.centre.distance(focus) <= near + KEEP);
-        for i in 0..hamlets.len() {
+            .retain(|&i, g| g.centre.distance(focus) <= near + KEEP && !(day.gone)(i));
+        // The soldiers near site `i`, as its people count them.
+        let passing = |i: usize| -> Vec<(Vec2, Stance)> {
             let centre = hamlets.centre(i);
-            if centre.distance(focus) > near
+            (day.armies.iter())
+                .filter(|r| r.at.distance(centre) < DREAD + WATCH)
+                .filter_map(|r| Some((r.at, (day.stance)(i, r.owner)?)))
+                .collect()
+        };
+        let close = |i: usize, passing: &[(Vec2, Stance)], stance: Stance| {
+            (passing.iter()).any(|&(at, s)| s == stance && at.distance(hamlets.centre(i)) < DREAD)
+        };
+        let alarmed = |i: usize, passing: &[(Vec2, Stance)]| {
+            // Nobody comes out again where a battle ruined the houses.
+            (hamlets.ruined(i) && !hamlets.mending(i))
+                || close(i, passing, Stance::Hostile)
+                || (day.fights.iter()).any(|f| f.distance(hamlets.centre(i)) < ALARM)
+        };
+        for i in 0..hamlets.len() {
+            if hamlets.centre(i).distance(focus) > near
                 || self.groups.contains_key(&i)
                 || self.bare.contains(&i)
+                || (day.gone)(i)
             {
                 continue;
             }
-            // A ruin has nobody left to come out.
-            if hamlets.ruined(i) {
-                self.bare.insert(i);
-                continue;
-            }
-            let alarm = fights.iter().any(|f| f.distance(centre) < ALARM);
-            match found(hamlets, i, alarm, &occupied) {
+            let start = (alarmed(i, &passing(i)), day.hour);
+            match Group::found(hamlets, i, start, &occupied) {
                 Some(g) => {
                     self.groups.insert(i, g);
                 }
@@ -547,23 +976,58 @@ impl Villagers {
             }
         }
         for (&i, g) in &mut self.groups {
-            // The people of a hamlet ruined while they were about hide
-            // indoors and stay there.
-            if hamlets.ruined(i) || fights.iter().any(|f| f.distance(g.centre) < ALARM) {
-                g.alarm = CALM;
+            let passing = passing(i);
+            g.alarm = if alarmed(i, &passing) {
+                CALM
             } else {
-                g.alarm = (g.alarm - dt).max(0.0);
+                (g.alarm - dt).max(0.0)
+            };
+            let ruin = hamlets.mending(i);
+            if g.ruin && !ruin {
+                g.moment(Cue::Rebuilt);
             }
+            g.ruin = ruin;
             if dt > 0.0 {
-                let (nodes, alarm) = (&g.nodes, g.alarm > 0.0);
-                for p in &mut g.people {
-                    p.step(dt, g.centre, nodes, alarm, eyes.armies);
-                }
+                let nodes = std::mem::take(&mut g.nodes);
+                let around = Around {
+                    centre: g.centre,
+                    nodes: &nodes,
+                    alarm: g.alarm > 0.0,
+                    uneasy: close(i, &passing, Stance::Wary),
+                    passing: &passing,
+                    hour: day.hour,
+                    weather: day.weather,
+                    ruin,
+                };
+                let held = self.held.filter(|h| h.site == i);
+                g.step(dt, &around, held);
+                g.nodes = nodes;
             }
         }
         self.seen.clear();
-        for g in self.groups.values() {
-            self.seen.extend(g.people.iter().filter_map(Person::seen));
+        for (&site, g) in &self.groups {
+            let held = self.held.filter(|h| h.site == site && g.alarm <= 0.0);
+            for (who, p) in g.people.iter().enumerate() {
+                let Some(doing) = p.doing() else { continue };
+                let held = held.filter(|h| h.who == who);
+                self.seen.push(Seen {
+                    site,
+                    who,
+                    job: p.job,
+                    pos: p.pos,
+                    facing: p.facing,
+                    doing: match held {
+                        Some(h) if h.point => Doing::Point,
+                        Some(_) => Doing::Talk,
+                        None => doing,
+                    },
+                    phase: p.phase,
+                    // Whoever talks to you says it in the panel.
+                    says: (g.said)
+                        .filter(|s| s.who == who && held.is_none())
+                        .map(|s| s.text),
+                });
+            }
         }
     }
 }
@@ -574,9 +1038,29 @@ mod tests {
     use super::*;
     use crate::ambient::hamlets::tests::flat;
 
-    const NOBODY: Eyes = Eyes {
+    /// Whose soldiers the hamlets of these tests count how.
+    fn by_owner(_: usize, owner: PlayerId) -> Option<Stance> {
+        Some(match owner {
+            0 => Stance::Friendly,
+            1 => Stance::Neutral,
+            2 => Stance::Wary,
+            3 => Stance::Hostile,
+            _ => return None,
+        })
+    }
+
+    fn nobody_gone(_: usize) -> bool {
+        false
+    }
+
+    /// A clear day with nobody about.
+    const QUIET_DAY: Day = Day {
         armies: &[],
         fights: &[],
+        hour: Hour::Day,
+        weather: WeatherKind::Clear,
+        stance: &by_owner,
+        gone: &nobody_gone,
     };
 
     /// The flat test map's village, town and bazaar, with their middles.
@@ -591,264 +1075,312 @@ mod tests {
     }
 
     /// The group whose hamlet is at `at`.
-    fn village(v: &Villagers, at: Vec2) -> &Group {
+    fn hamlet(v: &Villagers, at: Vec2) -> &Group {
         v.groups.values().find(|g| g.centre == at).unwrap()
     }
 
-    /// The villagers seen of the group at `at`.
-    fn count_seen(v: &Villagers, at: Vec2) -> usize {
-        village(v, at)
-            .people
-            .iter()
-            .filter_map(Person::seen)
-            .count()
-    }
-
-    /// Run `n` steps of 0.1 s with the camera at `focus`.
-    fn run(v: &mut Villagers, h: &Hamlets, focus: Vec2, n: usize, eyes: Eyes) {
-        for _ in 0..n {
-            v.advance(0.1, focus, 30.0, h, eyes, free);
-        }
-    }
-
-    fn door_spots(g: &Group) -> Vec<Vec2> {
-        g.nodes
-            .iter()
-            .filter(|n| n.spot == Spot::Door)
-            .map(|n| n.at)
+    /// The villagers out of doors at `at`.
+    fn out(v: &Villagers, at: Vec2) -> Vec<&Villager> {
+        (hamlet(v, at).people.iter())
+            .filter(|p| !p.indoors())
             .collect()
     }
 
+    /// Run `seconds` in steps of 0.1 s with the camera at `focus`.
+    fn run(v: &mut Villagers, h: &Hamlets, focus: Vec2, seconds: u32, day: Day) {
+        for _ in 0..seconds * 10 {
+            v.advance(0.1, focus, 30.0, h, day, free);
+        }
+    }
+
     #[test]
-    fn each_size_has_its_people_and_only_near_the_camera() {
+    fn each_hamlet_has_its_roster_and_only_near_the_camera() {
         let (h, at) = world();
-        let want = [
-            vec![Kind::Farmer, Kind::Porter, Kind::Child, Kind::Dog],
-            vec![
-                Kind::Farmer,
-                Kind::Farmer,
-                Kind::Porter,
-                Kind::Porter,
-                Kind::Child,
-                Kind::Child,
-                Kind::Dog,
-            ],
-            vec![
-                Kind::Porter,
-                Kind::Porter,
-                Kind::Porter,
-                Kind::Porter,
-                Kind::Farmer,
-                Kind::Child,
-                Kind::Child,
-                Kind::Dog,
-            ],
-        ];
-        for (k, kinds) in want.iter().enumerate() {
+        for k in 0..3 {
             let mut v = Villagers::default();
-            v.advance(0.1, at[k], 30.0, &h, NOBODY, free);
-            let g = village(&v, at[k]);
-            assert_eq!(&g.people.iter().map(|p| p.kind).collect::<Vec<_>>(), kinds);
-            assert_eq!(count_seen(&v, at[k]), kinds.len());
+            v.advance(0.1, at[k], 30.0, &h, QUIET_DAY, free);
+            let jobs: Vec<Job> = hamlet(&v, at[k]).people.iter().map(|p| p.job).collect();
+            assert_eq!(jobs, people::jobs(h.size(k)));
+            assert_eq!(out(&v, at[k]).len(), jobs.len());
             // Far off: nobody is kept.
-            v.advance(0.1, Vec2::splat(-1.0e5), 30.0, &h, NOBODY, free);
+            v.advance(0.1, Vec2::splat(-1.0e5), 30.0, &h, QUIET_DAY, free);
             assert!(v.groups.is_empty() && v.seen().is_empty());
         }
     }
 
     #[test]
-    fn people_go_about_among_the_places_and_stay_in_the_hamlet() {
+    fn by_day_they_walk_work_talk_and_go_in_without_leaving_the_hamlet() {
         let (h, at) = world();
         for k in 0..3 {
             let mut v = Villagers::default();
-            let (mut walked, mut worked, mut went_in) = (false, false, false);
-            for _ in 0..1800 {
-                v.advance(0.1, at[k], 30.0, &h, NOBODY, free);
-                let g = village(&v, at[k]);
-                for p in &g.people {
-                    assert!(p.pos.distance(at[k]) < 11.0, "{p:?} wandered off");
+            let mut did = HashSet::new();
+            let (mut went_in, mut spoke) = (false, false);
+            for _ in 0..3000 {
+                v.advance(0.1, at[k], 30.0, &h, QUIET_DAY, free);
+                for p in out(&v, at[k]) {
+                    assert!(p.pos.distance(at[k]) < 12.0, "{p:?} wandered off");
                     // And never into the well or the middle of the stalls.
-                    assert!(p.pos.distance(at[k]) > 1.2, "{p:?} is on the well");
+                    assert!(p.pos.distance(at[k]) > 1.1, "{p:?} is on the well");
                 }
-                let seen: Vec<Seen> = g.people.iter().filter_map(Person::seen).collect();
-                walked |= seen.iter().any(|s| s.doing == Doing::Walk);
-                worked |= seen.iter().any(|s| s.doing == Doing::Work);
-                went_in |= seen.len() < g.people.len();
-            }
-            assert!(walked, "nobody walked at {k}");
-            assert!(worked, "nobody worked at {k}");
-            assert!(went_in, "nobody went in at {k}");
-        }
-    }
-
-    #[test]
-    fn the_places_to_stand_run_round_the_hamlet_by_bearing() {
-        let (h, at) = world();
-        let spots = |k: usize| -> Vec<Spot> {
-            let nodes = h.nodes(k, free);
-            let bearings: Vec<f32> = nodes.iter().map(|n| (n.at - at[k]).to_angle()).collect();
-            assert!(bearings.windows(2).all(|w| w[0] <= w[1]));
-            nodes.iter().map(|n| n.spot).collect()
-        };
-        let count = |s: &[Spot], spot: Spot| s.iter().filter(|&&x| x == spot).count();
-        let (village, town, bazaar) = (spots(0), spots(1), spots(2));
-        assert_eq!(count(&village, Spot::Door), 5);
-        assert_eq!(count(&village, Spot::Well), 1);
-        assert_eq!(count(&town, Spot::Stall), 3);
-        assert_eq!(count(&town, Spot::Well), 0);
-        assert_eq!(count(&bazaar, Spot::Stall), 7);
-        assert!(count(&bazaar, Spot::Door) >= 4);
-        // A player's building over the green hides the doors on it.
-        let built = |t: (i32, i32)| t == (at[0].x as i32, at[0].y as i32);
-        assert!(h.nodes(0, built).len() < h.nodes(0, free).len());
-    }
-
-    #[test]
-    fn a_fight_sends_everyone_indoors_and_they_come_out_at_doors_when_it_is_quiet() {
-        let (h, at) = world();
-        for k in 0..3 {
-            let mut v = Villagers::default();
-            run(&mut v, &h, at[k], 50, NOBODY);
-            let fight = at[k] + Vec2::new(25.0, 0.0);
-            let fighting = Eyes {
-                armies: &[fight],
-                fights: &[fight],
-            };
-            run(&mut v, &h, at[k], 300, fighting);
-            assert_eq!(count_seen(&v, at[k]), 0, "site {k}");
-            // Still shut in a while after the fight has gone.
-            run(&mut v, &h, at[k], 50, NOBODY);
-            assert_eq!(count_seen(&v, at[k]), 0);
-            // They come out one at a time, at their doors.
-            let doors = door_spots(village(&v, at[k]));
-            let mut was_out = vec![false; village(&v, at[k]).people.len()];
-            for _ in 0..200 {
-                v.advance(0.1, at[k], 30.0, &h, NOBODY, free);
-                for (out, p) in was_out.iter_mut().zip(&village(&v, at[k]).people) {
-                    if !*out && !matches!(p.task, Task::Inside { .. }) {
-                        *out = true;
-                        assert!(doors.contains(&p.pos), "{p:?} came out away from a door");
-                    }
-                }
-            }
-            assert!(was_out.iter().all(|&o| o), "somebody never came out");
-        }
-    }
-
-    #[test]
-    fn people_made_in_a_fight_start_indoors_behind_a_door() {
-        let (h, at) = world();
-        for k in 0..3 {
-            let mut v = Villagers::default();
-            let fight = at[k] + Vec2::new(10.0, 0.0);
-            let eyes = Eyes {
-                armies: &[fight],
-                fights: &[fight],
-            };
-            v.advance(0.1, at[k], 30.0, &h, eyes, free);
-            assert_eq!(count_seen(&v, at[k]), 0);
-            let g = village(&v, at[k]);
-            for p in &g.people {
-                let Task::Inside { door, .. } = p.task else {
-                    panic!("{p:?} is out");
+                did.extend(v.seen().iter().map(|s| format!("{:?}", s.doing)));
+                went_in |= out(&v, at[k]).len() < hamlet(&v, at[k]).people.len();
+                // One speaks at a time.
+                let words = |site| {
+                    let of = |s: &&Seen| s.site == site && s.says.is_some();
+                    v.seen().iter().filter(of).count()
                 };
-                assert_eq!(g.nodes[door].spot, Spot::Door);
+                assert!((0..3).all(|site| words(site) <= 1));
+                spoke |= words(k) == 1;
             }
+            for what in ["Walk", "Work", "Talk", "Stand"] {
+                assert!(did.contains(what), "nobody did {what} at {k}: {did:?}");
+            }
+            assert!(went_in && spoke, "{k}: went in {went_in}, spoke {spoke}");
         }
     }
 
     #[test]
-    fn a_runner_goes_to_the_nearest_door() {
+    fn people_standing_about_do_not_stand_in_each_other() {
         let (h, at) = world();
         let mut v = Villagers::default();
-        run(&mut v, &h, at[0], 20, NOBODY);
-        let fight = at[0] + Vec2::new(25.0, 0.0);
-        run(
-            &mut v,
-            &h,
-            at[0],
-            1,
-            Eyes {
-                armies: &[],
-                fights: &[fight],
-            },
-        );
-        let g = village(&v, at[0]);
-        for p in g
-            .people
-            .iter()
-            .filter(|p| !matches!(p.task, Task::Inside { .. }))
-        {
-            let Task::Go { goal, run, .. } = p.task else {
-                panic!("{p:?}");
+        let (mut close, mut pairs) = (0, 0);
+        for _ in 0..3000 {
+            v.advance(0.1, at[2], 30.0, &h, QUIET_DAY, free);
+            let still: Vec<Vec2> = (v.seen().iter())
+                .filter(|s| !matches!(s.doing, Doing::Walk | Doing::Run))
+                .map(|s| s.pos)
+                .collect();
+            for (i, a) in still.iter().enumerate() {
+                for b in &still[i + 1..] {
+                    pairs += 1;
+                    close += usize::from(a.distance(*b) < 0.4);
+                }
+            }
+        }
+        assert!(close * 100 < pairs, "{close} of {pairs} stood in another");
+    }
+
+    #[test]
+    fn at_night_all_but_the_watchman_and_the_dog_sleep_and_dawn_wakes_them() {
+        let (h, at) = world();
+        let night = Day {
+            hour: Hour::Night,
+            ..QUIET_DAY
+        };
+        for k in 0..3 {
+            let mut v = Villagers::default();
+            run(&mut v, &h, at[k], 20, QUIET_DAY);
+            assert!(out(&v, at[k]).len() > 2);
+            run(&mut v, &h, at[k], 120, night);
+            for p in out(&v, at[k]) {
+                assert!(p.watchman || p.job == Job::Dog, "{k}: {p:?} is up");
+            }
+            assert!(out(&v, at[k]).iter().any(|p| p.watchman));
+            let dawn = Day {
+                hour: Hour::Dawn,
+                ..QUIET_DAY
             };
-            assert!(run);
-            assert_eq!(Some(goal), p.nearest_door(&g.nodes));
+            run(&mut v, &h, at[k], 28, dawn);
+            assert!(out(&v, at[k]).len() > 2, "nobody got up at {k}");
         }
     }
 
     #[test]
-    fn an_army_passing_makes_them_stop_and_look() {
+    fn rain_keeps_the_children_and_the_old_in() {
         let (h, at) = world();
         let mut v = Villagers::default();
-        run(&mut v, &h, at[0], 20, NOBODY);
-        let army = at[0] + Vec2::new(5.0, 0.0);
-        run(
-            &mut v,
-            &h,
-            at[0],
-            80,
-            Eyes {
-                armies: &[army],
-                fights: &[],
-            },
-        );
-        for p in village(&v, at[0])
-            .people
-            .iter()
-            .filter(|p| p.kind != Kind::Dog)
-        {
-            if matches!(p.task, Task::Inside { .. }) {
-                continue;
+        let rain = Day {
+            weather: WeatherKind::Rain,
+            ..QUIET_DAY
+        };
+        run(&mut v, &h, at[1], 90, rain);
+        assert!(out(&v, at[1]).iter().all(|p| !p.job.shy()));
+    }
+
+    #[test]
+    fn a_fight_or_an_enemy_sends_everyone_indoors_and_they_come_out_when_it_is_quiet() {
+        let (h, at) = world();
+        for k in 0..3 {
+            let foe = [Army {
+                at: at[k] + Vec2::new(16.0, 0.0),
+                owner: 3,
+            }];
+            let fight = [at[k] + Vec2::new(25.0, 0.0)];
+            for day in [
+                Day {
+                    fights: &fight,
+                    ..QUIET_DAY
+                },
+                Day {
+                    armies: &foe,
+                    ..QUIET_DAY
+                },
+            ] {
+                let mut v = Villagers::default();
+                run(&mut v, &h, at[k], 5, QUIET_DAY);
+                run(&mut v, &h, at[k], 30, day);
+                assert_eq!(out(&v, at[k]).len(), 0, "site {k}");
+                // Still shut in a while after it has gone.
+                run(&mut v, &h, at[k], 5, QUIET_DAY);
+                assert_eq!(out(&v, at[k]).len(), 0);
+                run(&mut v, &h, at[k], 12, QUIET_DAY);
+                assert!(!out(&v, at[k]).is_empty(), "nobody came out at {k}");
+                // Put out in the middle of it, they are indoors already.
+                let mut fresh = Villagers::default();
+                fresh.advance(0.1, at[k], 30.0, &h, day, free);
+                assert_eq!(out(&fresh, at[k]).len(), 0);
             }
-            assert!(matches!(p.task, Task::Watch { .. }), "{p:?}");
-            let to = (army - p.pos).normalize();
-            assert!(p.facing.dot(to) > 0.95, "{p:?}");
         }
-        // And they go on again once it has gone by.
-        run(&mut v, &h, at[0], 200, NOBODY);
-        assert!(
-            village(&v, at[0])
-                .people
-                .iter()
-                .all(|p| !matches!(p.task, Task::Watch { .. }))
-        );
+    }
+
+    #[test]
+    fn they_know_friends_from_strangers_and_neither_stops_their_day_for_good() {
+        let (h, at) = world();
+        for (owner, want) in [(0, Doing::Wave), (1, Doing::Stand)] {
+            let mut v = Villagers::default();
+            run(&mut v, &h, at[1], 3, QUIET_DAY);
+            let army = [Army {
+                at: at[1] + Vec2::new(6.0, 0.0),
+                owner,
+            }];
+            let day = Day {
+                armies: &army,
+                ..QUIET_DAY
+            };
+            run(&mut v, &h, at[1], 1, day);
+            let looking = (v.seen().iter())
+                .filter(|s| s.doing == want && s.facing.dot((army[0].at - s.pos).normalize()) > 0.9)
+                .count();
+            assert!(looking >= 3, "owner {owner}: only {looking} noticed");
+            assert!(v.seen().iter().any(|s| s.says.is_some()));
+            // An army camped there is soon old news.
+            run(&mut v, &h, at[1], 14, day);
+            assert!(
+                (v.seen().iter()).any(|s| matches!(s.doing, Doing::Walk | Doing::Work)),
+                "they stare for ever at {owner}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_children_run_up_to_friends_and_home_from_those_they_are_wary_of() {
+        let (h, at) = world();
+        let by = |owner| {
+            [Army {
+                at: at[1] + Vec2::new(12.0, 0.0),
+                owner,
+            }]
+        };
+        let mut v = Villagers::default();
+        run(&mut v, &h, at[1], 3, QUIET_DAY);
+        let wary = by(2);
+        let day = Day {
+            armies: &wary,
+            ..QUIET_DAY
+        };
+        run(&mut v, &h, at[1], 25, day);
+        assert!(out(&v, at[1]).iter().all(|p| !p.job.shy()));
+        assert!(out(&v, at[1]).iter().any(|p| p.job.grown()));
+        let friends = by(0);
+        let day = Day {
+            armies: &friends,
+            ..QUIET_DAY
+        };
+        let mut greeted = false;
+        for _ in 0..600 {
+            v.advance(0.1, at[1], 30.0, &h, day, free);
+            greeted |= (out(&v, at[1]).iter()).any(|p| {
+                p.job == Job::Child
+                    && matches!(
+                        p.task,
+                        Task::Stay {
+                            what: What::Wave,
+                            ..
+                        }
+                    )
+            });
+        }
+        assert!(greeted);
+    }
+
+    #[test]
+    fn the_hamlets_own_guard_worries_nobody() {
+        let (h, at) = world();
+        let guard = [Army {
+            at: at[0],
+            owner: gc_sim::GRUBFOLK,
+        }];
+        let day = Day {
+            armies: &guard,
+            ..QUIET_DAY
+        };
+        let (mut a, mut b) = (Villagers::default(), Villagers::default());
+        run(&mut a, &h, at[0], 30, day);
+        run(&mut b, &h, at[0], 30, QUIET_DAY);
+        assert_eq!(a.seen(), b.seen());
+    }
+
+    #[test]
+    fn one_you_talk_to_stops_and_turns_to_you() {
+        let (h, at) = world();
+        let mut v = Villagers::default();
+        run(&mut v, &h, at[0], 3, QUIET_DAY);
+        let site = v.seen()[0].site;
+        let me = at[0] + Vec2::new(0.0, 9.0);
+        let who = (v.seen().iter())
+            .find(|s| s.job == Job::Farmer)
+            .unwrap()
+            .who;
+        v.held = Some(Held {
+            site,
+            who,
+            toward: me,
+            point: false,
+        });
+        run(&mut v, &h, at[0], 2, QUIET_DAY);
+        let one = |v: &Villagers| *v.seen().iter().find(|s| s.who == who).unwrap();
+        let was = one(&v);
+        run(&mut v, &h, at[0], 20, QUIET_DAY);
+        let now = one(&v);
+        assert_eq!((was.pos, now.doing), (now.pos, Doing::Talk));
+        assert!(now.facing.dot((me - now.pos).normalize()) > 0.95);
+        v.held = None;
+        run(&mut v, &h, at[0], 20, QUIET_DAY);
+        assert!((v.seen().iter().find(|s| s.who == who)).is_none_or(|s| s.pos != was.pos));
     }
 
     #[test]
     fn nobody_cuts_through_the_well() {
         let (h, at) = world();
+        let mut v = Villagers::default();
+        v.advance(0.0, at[0], 30.0, &h, QUIET_DAY, free);
         // A long chord across a green: from one door to the one opposite.
-        let nodes = h.nodes(0, free);
-        let (a, b) = (0, nodes.len() / 2);
-        let mut p = Person {
-            kind: Kind::Farmer,
-            pos: nodes[a].at,
-            facing: Vec2::X,
-            at: a,
-            task: Task::Go {
-                hop: b,
-                goal: b,
-                run: false,
-            },
-            rng: Rng::seeded(5),
-            phase: 0.0,
+        let mut g = hamlet(&v, at[0]).clone();
+        let (a, b) = (0, g.nodes.len() / 2);
+        let p = &mut g.people[1];
+        p.pos = g.nodes[a].at;
+        p.at = a;
+        p.task = Task::Go {
+            hop: b,
+            goal: b,
+            run: false,
+            then: Then::Settle,
+        };
+        let around = Around {
+            centre: at[0],
+            nodes: &g.nodes,
+            alarm: false,
+            uneasy: false,
+            passing: &[],
+            hour: Hour::Day,
+            weather: WeatherKind::Clear,
+            ruin: false,
         };
         let mut reached = false;
         for _ in 0..600 {
-            p.step(0.1, at[0], &nodes, false, &[]);
+            p.step(0.1, &around);
             reached |= p.at == b;
-            assert!(p.pos.distance(at[0]) >= MIDDLE - 0.05, "{:?}", p.pos);
+            assert!(p.pos.distance(at[0]) >= 1.1, "{:?}", p.pos);
         }
         assert!(reached);
     }
@@ -857,33 +1389,39 @@ mod tests {
     fn the_same_hamlet_has_the_same_days() {
         let (h, at) = world();
         let (mut a, mut b) = (Villagers::default(), Villagers::default());
-        run(&mut a, &h, at[0], 300, NOBODY);
-        run(&mut b, &h, at[0], 300, NOBODY);
-        let seen = |v: &Villagers| {
-            village(v, at[0])
-                .people
-                .iter()
-                .filter_map(Person::seen)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(seen(&a), seen(&b));
+        run(&mut a, &h, at[0], 60, QUIET_DAY);
+        run(&mut b, &h, at[0], 60, QUIET_DAY);
+        assert_eq!(a.seen(), b.seen());
     }
 
     #[test]
-    fn the_people_of_a_ruined_hamlet_hide_for_good_and_none_are_made_in_a_ruin() {
-        let (map, sites) = crate::ambient::hamlets::tests::flat();
-        let mut h = Hamlets::new(&map);
-        let at = |k: usize| Vec2::new(sites[k].1.0 as f32 + 0.5, sites[k].1.1 as f32 + 0.5);
+    fn a_burnt_hamlets_people_hammer_at_it_and_have_their_day_back_once_it_stands() {
+        let (h0, at) = world();
+        let mut h = h0;
         let mut v = Villagers::default();
-        run(&mut v, &h, at(0), 50, NOBODY);
-        assert!(count_seen(&v, at(0)) > 0);
-        let dead = vec![at(0); crate::ambient::hamlets::RUIN_DEAD];
-        assert_eq!(h.ruin_where(&dead), vec![0]);
-        run(&mut v, &h, at(0), 600, NOBODY);
-        assert_eq!(count_seen(&v, at(0)), 0, "still out in the ruin");
-        // Made afresh (the camera came back), a ruin has nobody.
-        let mut fresh = Villagers::default();
-        run(&mut fresh, &h, at(0), 10, NOBODY);
-        assert!(fresh.groups.values().all(|g| g.centre != at(0)));
+        run(&mut v, &h, at[1], 5, QUIET_DAY);
+        assert!(h.follow_sim(1, true));
+        let mut hammered = false;
+        for _ in 0..600 {
+            v.advance(0.1, at[1], 30.0, &h, QUIET_DAY, free);
+            hammered |= v.seen().iter().any(|s| s.doing == Doing::Hammer);
+        }
+        assert!(hammered, "nobody is putting it back up");
+        // The camera away and back: they are still there.
+        v.advance(0.1, Vec2::splat(-1.0e5), 30.0, &h, QUIET_DAY, free);
+        run(&mut v, &h, at[1], 2, QUIET_DAY);
+        assert!(!out(&v, at[1]).is_empty());
+        h.follow_sim(1, false);
+        run(&mut v, &h, at[1], 1, QUIET_DAY);
+        assert!(v.seen().iter().any(|s| s.doing == Doing::Wave), "no cheer");
+        run(&mut v, &h, at[1], 60, QUIET_DAY);
+        assert!(v.seen().iter().all(|s| s.doing != Doing::Hammer));
+        // A place razed for good is empty.
+        let razed = Day {
+            gone: &|_| true,
+            ..QUIET_DAY
+        };
+        run(&mut v, &h, at[1], 1, razed);
+        assert!(v.seen().is_empty());
     }
 }

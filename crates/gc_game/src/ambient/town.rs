@@ -16,10 +16,10 @@ use glam::{Vec2, Vec3};
 use crate::effects::Field;
 use crate::siege::{Look, SMOKES_BELOW, Style};
 
+use super::Eyes;
 use super::bases::{MOST_DT, RESONANCE, WINDOW, hash, hash_of, lamp_fade};
 use super::caravans::{Piece, Route, Seen, Train, near_segment};
 use super::hamlets::route_clear;
-use super::villagers::Eyes;
 
 /// What a building is for in the life of a town, as the game reads it from
 /// its type (`buildings::Table::town_part`).
@@ -569,6 +569,8 @@ mod tests {
             role: Role::Production,
             finished: true,
             hp: 1.0,
+            building: 0,
+            takes_fire: true,
             part,
         }
     }

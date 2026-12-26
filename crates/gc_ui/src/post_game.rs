@@ -14,14 +14,19 @@
 //! overlap it. Escape is "Back to the field".
 
 pub use crate::conquest::clock;
-use crate::draw::{LINE_H, Rect, fit, mix, text_width, wrap};
+use crate::draw::{HEAD, HEAD_H, LINE_H, Rect, fit, text_width, wrap};
 use crate::hud::rgb;
+use crate::skin::Fade;
 use crate::ui::{ButtonStyle, Press, Ui, theme};
 
 /// Battles listed at most.
 pub const MAX_BATTLES: usize = 5;
 /// The graph tabs, in the order of [`PostGame::graphs`].
 pub const GRAPH_NAMES: [&str; 3] = ["Income", "Army value", "Supply"];
+/// The tab a Siege's retelling has, after the graphs' own numbers; it
+/// stands first and opens first.
+pub const TALE_TAB: usize = 3;
+const TALE_NAME: &str = "The siege";
 /// What each graph's vertical axis counts, shown over the chart.
 const GRAPH_CAPTIONS: [&str; 3] = [
     "Grub and Marrow banked a minute",
@@ -76,6 +81,9 @@ impl BattleRow {
 pub struct PostGame {
     /// "Victory", "Defeat" or "<Side> wins".
     pub headline: String,
+    /// Whether the player won, once their match is won or lost: the head of
+    /// the screen is lit gold or red for it.
+    pub won: Option<bool>,
     /// Match length in seconds.
     pub length_secs: u32,
     /// The players, in the order of each graph's lines.
@@ -93,6 +101,18 @@ pub struct PostGame {
     pub funny: Option<String>,
     /// A Siege played on both sides: how the rounds went.
     pub rounds: Option<RoundsCard>,
+    /// A Siege retold.
+    pub tale: Option<SiegeTale>,
+    /// The match is over, so its war scroll can be unrolled.
+    pub scroll: bool,
+}
+
+/// A Siege retold on its own tab: how it went in a line, and its moments.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SiegeTale {
+    pub verdict: String,
+    /// Each moment's seconds into the match and its sentence, in order.
+    pub moments: Vec<(u32, String)>,
 }
 
 /// What a Siege's Play both sides adds to the screen.
@@ -118,6 +138,8 @@ pub enum PostGameEvent {
     Back,
     /// Leave for the main menu.
     MainMenu,
+    /// Unroll the match's war scroll.
+    Scroll,
     /// Go on to the next round of Play both sides, the sides swapped.
     NextRound,
 }
@@ -155,7 +177,12 @@ pub struct Layout {
     pub menu: Rect,
     /// The next round's button, left of Back to the field.
     pub next: Rect,
+    /// The War scroll button's place.
+    pub scroll: Rect,
 }
+
+/// The head of the panel where the window has the height for a great title.
+const TALL_HEAD: i32 = 68;
 
 /// The layout for `rows` battle rows (as many as fit are kept).
 pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
@@ -170,9 +197,10 @@ pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
     let menu = Rect::new(right - 140, buttons_y, 140, BUTTON_H);
     let back = Rect::new(menu.x - 12 - 200, buttons_y, 200, BUTTON_H);
     let next = Rect::new(back.x - 12 - 220, buttons_y, 220, BUTTON_H);
+    let scroll = Rect::new(x0, buttons_y, (next.x - 12 - x0).min(140), BUTTON_H);
     let stats = Rect::new(x0, buttons_y - 10 - STATS_H, inner_w, STATS_H);
 
-    let top = panel.y + 52;
+    let top = panel.y + if h >= 640 { TALL_HEAD } else { 52 };
     let bottom = stats.y - 10;
     let col_h = (bottom - top).max(0);
     let left_w = (inner_w - GAP) * 45 / 100;
@@ -219,6 +247,7 @@ pub fn layout(screen: (i32, i32), rows: usize) -> Layout {
         back,
         menu,
         next,
+        scroll,
     }
 }
 
@@ -231,10 +260,20 @@ pub struct PostGameScreen {
 
 impl PostGameScreen {
     pub fn new(data: PostGame) -> PostGameScreen {
+        let tab = if data.tale.is_some() { TALE_TAB } else { 0 };
         PostGameScreen {
             data,
-            tab: 0,
+            tab,
             press: Press::default(),
+        }
+    }
+
+    /// The tabs there are, left to right.
+    fn tabs(&self) -> &'static [usize] {
+        if self.data.tale.is_some() {
+            &[TALE_TAB, 0, 1, 2]
+        } else {
+            &[0, 1, 2]
         }
     }
 
@@ -242,13 +281,16 @@ impl PostGameScreen {
         &self.data
     }
 
-    /// The graph showing (0 income, 1 army value, 2 supply).
+    /// The tab showing (0 income, 1 army value, 2 supply, or
+    /// [`TALE_TAB`]).
     pub fn tab(&self) -> usize {
         self.tab
     }
 
     pub fn select_tab(&mut self, tab: usize) {
-        self.tab = tab.min(2);
+        if self.tabs().contains(&tab) {
+            self.tab = tab;
+        }
     }
 
     /// Draw the screen and handle this frame's input (`ui.input`).
@@ -259,45 +301,82 @@ impl PostGameScreen {
         if ui.input.escape {
             event = PostGameEvent::Back;
         }
+        let tabs = self.tabs();
+        let at = tabs.iter().position(|&t| t == self.tab).unwrap_or(0);
         if ui.input.left {
-            self.tab = (self.tab + 2) % 3;
+            self.tab = tabs[(at + tabs.len() - 1) % tabs.len()];
         } else if ui.input.right {
-            self.tab = (self.tab + 1) % 3;
+            self.tab = tabs[(at + 1) % tabs.len()];
         }
 
         ui.draw
             .rect(Rect::new(0, 0, ui.screen.0, ui.screen.1), theme::SCRIM);
         ui.panel(l.panel);
-        // Room for the banner: the panel less the length text on the right.
-        let room = (l.panel.w - 48 - 160 - 40).max(64);
-        ui.banner(
-            l.panel.x + 24,
-            l.panel.y - 10,
-            2,
-            &fit(&self.data.headline, 2, room),
-        );
+        let p = l.panel;
+        let ink = match self.data.won {
+            Some(won) => {
+                let light = if won {
+                    [128, 78, 18, 120]
+                } else {
+                    [120, 20, 10, 170]
+                };
+                let head = Rect::new(p.x + 4, p.y + 4, p.w - 8, l.tabs[0].y - p.y + 40);
+                ui.draw.fade(head, Fade::Down, light);
+                if won { theme::GOLD } else { theme::LINEN }
+            }
+            None => theme::GOLD,
+        };
+        // Room for the title: the panel less the length text on the right.
+        let room = (p.w - 48 - 160 - 40).max(64);
+        let great = l.tabs[0].y - p.y >= TALL_HEAD;
+        let scale = if great && text_width(&self.data.headline, 3) <= room {
+            3
+        } else {
+            2
+        };
+        let title = fit(&self.data.headline, scale, room);
+        ui.banner_in(p.x + 8, p.y + 6, scale, &title, ink);
         let length = format!("Match length {}", clock(self.data.length_secs));
         let room = (l.panel.w - 48) / 3;
         ui.label_right(
             l.panel.right() - 24,
             l.panel.y + 14,
             1,
-            theme::INK_MUTED,
+            if self.data.won.is_some() {
+                theme::INK
+            } else {
+                theme::INK_MUTED
+            },
             &fit(&length, 1, room),
         );
 
-        for (i, r) in l.tabs.iter().enumerate() {
+        let left = Rect::new(l.tabs[0].x, l.tabs[0].y, l.legend.w, l.tabs[0].h);
+        let n = tabs.len() as i32;
+        let tab_w = (left.w - (n - 1) * 6) / n;
+        for (k, &i) in tabs.iter().enumerate() {
             let style = if self.tab == i {
                 ButtonStyle::Primary
             } else {
                 ButtonStyle::Normal
             };
-            if ui.button(*r, GRAPH_NAMES[i], style, true) {
+            let r = Rect::new(left.x + k as i32 * (tab_w + 6), left.y, tab_w, left.h);
+            let name = GRAPH_NAMES.get(i).copied().unwrap_or(TALE_NAME);
+            if ui.button(r, &fit(name, 1, tab_w - 8), style, true) {
                 self.tab = i;
             }
         }
-        self.chart(ui, l.chart);
-        self.legend(ui, l.legend);
+        if let (TALE_TAB, Some(tale)) = (self.tab, &self.data.tale) {
+            let area = Rect::new(
+                l.chart.x,
+                l.chart.y,
+                l.chart.w,
+                l.legend.bottom() - l.chart.y,
+            );
+            retelling(ui, area, tale);
+        } else {
+            self.chart(ui, l.chart);
+            self.legend(ui, l.legend);
+        }
         if let Some(e) = self.battles(ui, &l) {
             event = e;
         }
@@ -308,6 +387,9 @@ impl PostGameScreen {
         }
         if ui.button(l.menu, "Main menu", ButtonStyle::Normal, true) {
             event = PostGameEvent::MainMenu;
+        }
+        if self.data.scroll && ui.button(l.scroll, "War scroll", ButtonStyle::Normal, true) {
+            event = PostGameEvent::Scroll;
         }
         if let Some(label) = self.data.rounds.as_ref().and_then(|r| r.next.as_ref())
             && ui.button(l.next, label, ButtonStyle::Primary, true)
@@ -349,15 +431,17 @@ impl PostGameScreen {
 
         // Grid: top, middle and bottom lines, and a tick for each step of
         // minutes along the bottom.
-        let grid = mix(theme::LINEN, theme::INK, 0.12);
+        let grid = theme::LINE;
         for k in 0..=2 {
             let y = plot.y + (plot.h - 1) * k / 2;
             ui.draw.rect(Rect::new(plot.x, y, plot.w, 1), grid);
         }
         ui.draw
-            .rect(Rect::new(plot.x, plot.y, 1, plot.h), theme::INK);
-        ui.draw
-            .rect(Rect::new(plot.x, plot.bottom() - 1, plot.w, 1), theme::INK);
+            .rect(Rect::new(plot.x, plot.y, 1, plot.h), theme::INK_MUTED);
+        ui.draw.rect(
+            Rect::new(plot.x, plot.bottom() - 1, plot.w, 1),
+            theme::INK_MUTED,
+        );
         ui.label_right(
             plot.x - 4,
             plot.y - 4,
@@ -374,7 +458,8 @@ impl PostGameScreen {
         let mut m = 0;
         while m * 60 <= total {
             let x = plot.x + (m * 60) as i32 * (plot.w - 1) / total as i32;
-            ui.draw.rect(Rect::new(x, plot.bottom(), 1, 4), theme::INK);
+            ui.draw
+                .rect(Rect::new(x, plot.bottom(), 1, 4), theme::INK_MUTED);
             let label = format!("{m}m");
             let lw = text_width(&label, 1);
             let lx = (x - lw / 2).clamp(area.x + 2, area.right() - 2 - lw);
@@ -446,7 +531,7 @@ impl PostGameScreen {
             if y + LINE_H > area.bottom() {
                 break;
             }
-            ui.draw.rect(Rect::new(x, y + 3, 10, 10), theme::INK);
+            ui.draw.rect(Rect::new(x, y + 3, 10, 10), theme::EDGE);
             ui.draw.rect(Rect::new(x + 1, y + 4, 8, 8), rgb(p.color));
             ui.label(x + 14, y, 1, theme::INK, &name);
             x += w;
@@ -459,7 +544,7 @@ impl PostGameScreen {
             l.battles.x,
             l.battles.y + 2,
             1,
-            theme::MADDER,
+            theme::GOLD,
             "Biggest battles",
         );
         let mut event = None;
@@ -523,7 +608,7 @@ impl PostGameScreen {
         // Play both sides: the rounds take the room of the two stats.
         if let Some(rounds) = &self.data.rounds {
             ui.draw
-                .text_bold(area.x, area.y, 1, theme::MADDER, "Both sides");
+                .text_bold(area.x, area.y, 1, theme::GOLD, "Both sides");
             for (k, line) in rounds.lines.iter().take(3).enumerate() {
                 let y = area.y + LINE_H + 4 + k as i32 * (LINE_H + 4);
                 ui.label(area.x, y, 1, theme::INK, &fit(line, 1, area.w));
@@ -544,9 +629,79 @@ impl PostGameScreen {
         ];
         for (k, (title, text)) in stats.into_iter().enumerate() {
             let y = area.y + k as i32 * (STATS_H / 2);
-            ui.draw.text_bold(area.x, y, 1, theme::MADDER, title);
+            ui.draw.text_bold(area.x, y, 1, theme::GOLD, title);
             ui.label(area.x, y + LINE_H + 2, 1, theme::INK, &fit(text, 1, area.w));
         }
+    }
+}
+
+/// The Siege's verdict and under it its moments down a thread of bronze,
+/// each with its time, the ending in gold.
+fn retelling(ui: &mut Ui, area: Rect, tale: &SiegeTale) {
+    const THREAD: i32 = 18;
+    ui.draw.sunk(area, false);
+    let x = area.x + 12;
+    let room = (area.w - 24).max(0);
+    let mut y = area.y + 8;
+    // The headline's size where it fits on a line, else body text on two.
+    if text_width(&tale.verdict, HEAD) <= room {
+        ui.label(x, y, HEAD, theme::GOLD, &tale.verdict);
+        y += HEAD_H + 4;
+    } else {
+        for line in wrap(&tale.verdict, 1, room).iter().take(2) {
+            ui.draw.text_bold(x, y, 1, theme::GOLD, line);
+            y += LINE_H + 2;
+        }
+    }
+    let rule = Rect::new(x, y, room, 1);
+    ui.draw.fade(rule, Fade::Right, theme::BRONZE);
+    y += 8;
+    if tale.moments.is_empty() {
+        ui.label(x, y, 1, theme::INK_MUTED, "Nothing to tell yet.");
+        return;
+    }
+    let time_w = (tale.moments.iter())
+        .map(|(secs, _)| text_width(&clock(*secs), 1))
+        .max()
+        .unwrap_or(0);
+    let words_x = x + time_w + THREAD;
+    let words = (x + room - words_x).max(0);
+    // Sentences wrap where all of them have the room to; else each is cut
+    // to its line.
+    let wrapped: Vec<Vec<String>> = (tale.moments.iter())
+        .map(|(_, text)| wrap(text, 1, words))
+        .collect();
+    let lines: usize = wrapped.iter().map(Vec::len).sum();
+    let count = tale.moments.len() as i32;
+    let spare = area.bottom() - 6 - y - lines as i32 * LINE_H;
+    let fits = spare >= count * 3;
+    let gap = if fits { (spare / count).min(8) } else { 3 };
+    let mut above: Option<i32> = None;
+    for (k, ((secs, text), parts)) in tale.moments.iter().zip(wrapped).enumerate() {
+        let parts = if fits {
+            parts
+        } else {
+            vec![fit(text, 1, words)]
+        };
+        if y + parts.len() as i32 * LINE_H > area.bottom() - 2 {
+            break;
+        }
+        let last = k + 1 == tale.moments.len();
+        let ink = if last { theme::GOLD } else { theme::INK };
+        ui.label_right(x + time_w, y, 1, theme::INK_MUTED, &clock(*secs));
+        let bead = Rect::new(x + time_w + THREAD / 2 - 3, y + 5, 7, 7);
+        if let Some(from) = above {
+            let thread = Rect::new(bead.x + 3, from, 1, bead.y - from);
+            ui.draw.rect(thread, theme::LINE);
+        }
+        above = Some(bead.bottom());
+        let fill = if last { theme::WELD_HI } else { theme::BRONZE };
+        ui.draw.fill(bead, 3, 0, fill);
+        for part in parts {
+            ui.label(words_x, y, 1, ink, &part);
+            y += LINE_H;
+        }
+        y += gap;
     }
 }
 
@@ -583,6 +738,7 @@ mod tests {
         };
         PostGame {
             headline: "Victory".into(),
+            won: Some(true),
             length_secs: 905,
             players,
             sample_secs,
@@ -603,7 +759,38 @@ mod tests {
             deadliest: Some("Ashigaru of Mario: 51 kills".into()),
             funny: Some("The Skitterlings of Brood broke and ran 4 times and lived.".into()),
             rounds: None,
+            tale: None,
+            scroll: true,
         }
+    }
+
+    #[test]
+    fn a_sieges_screen_opens_on_its_retelling() {
+        let mut d = data();
+        d.tale = Some(SiegeTale {
+            verdict: "Held to the last minute".into(),
+            moments: (0..12)
+                .map(|i| (i * 70, format!("The holding {i} fell.")))
+                .collect(),
+        });
+        let mut s = PostGameScreen::new(d);
+        let mut ui = Ui::new();
+        assert_eq!(s.tab(), TALE_TAB);
+        for screen in SCREENS {
+            frame(&mut s, &mut ui, screen, UiInput::default());
+            let t = text_of(&ui);
+            for want in [
+                "The siege",
+                "Held to the last minute",
+                "The holding 11 fell.",
+            ] {
+                assert!(t.contains(want), "missing {want:?} at {screen:?} in\n{t}");
+            }
+        }
+        key(&mut s, &mut ui, |i| i.right = true);
+        assert_eq!(s.tab(), 0);
+        key(&mut s, &mut ui, |i| i.left = true);
+        assert_eq!(s.tab(), TALE_TAB);
     }
 
     fn frame(
@@ -643,7 +830,7 @@ mod tests {
     /// The glyphs drawn, bold and shadowed text counted once.
     fn glyphs(ui: &Ui) -> Vec<Quad> {
         let mut out: Vec<Quad> = Vec::new();
-        for q in ui.draw.quads.iter().filter(|q| q.glyph != SOLID) {
+        for q in ui.draw.quads.iter().filter(|q| q.ch().is_some()) {
             let again = out.iter().any(|o| {
                 o.ch() == q.ch()
                     && o.size[1] == q.size[1]
@@ -786,7 +973,7 @@ mod tests {
             assert!(inside(l.panel, whole), "{screen:?}");
             assert_eq!(l.rows.len(), 5, "{screen:?}");
             let mut parts = vec![
-                l.chart, l.legend, l.battles, l.stats, l.back, l.menu, l.next,
+                l.chart, l.legend, l.battles, l.stats, l.back, l.menu, l.next, l.scroll,
             ];
             parts.extend(l.tabs);
             for p in &parts {
@@ -821,8 +1008,8 @@ mod tests {
                 s.select_tab(tab);
                 frame(&mut s, &mut ui, screen, UiInput::default());
                 let l = layout(screen, 5);
-                let banner_w = text_width("Victory", 2) + 40;
-                let banner = Rect::new(l.panel.x + 24 - 3, 0, banner_w + 6, l.panel.y + 60);
+                let banner_w = text_width("Victory", 3) + 40;
+                let banner = Rect::new(l.panel.x + 8, 0, banner_w, l.tabs[0].y - 2);
                 let g: Vec<Rect> = glyphs(&ui)
                     .iter()
                     .map(quad_rect)
@@ -838,6 +1025,18 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_long_headline_is_smaller_rather_than_cut() {
+        for headline in ["Victory", "Victory - The attackers held the keep"] {
+            let mut d = data();
+            d.headline = headline.into();
+            let mut s = PostGameScreen::new(d);
+            let mut ui = Ui::new();
+            frame(&mut s, &mut ui, (1024, 768), UiInput::default());
+            assert!(text_of(&ui).contains(headline), "{headline}");
         }
     }
 

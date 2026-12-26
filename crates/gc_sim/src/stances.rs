@@ -158,6 +158,14 @@ impl Stances {
         }
     }
 
+    /// The players who can meet a hamlet or be asked by one: never the
+    /// world's parties.
+    pub(crate) fn real_players(&self) -> u8 {
+        (0..MAX_PARTIES as PlayerId)
+            .filter(|&p| self.players_mask() >> p & 1 == 1 && !self.is_world(p))
+            .fold(0, |m, p| m | 1 << p)
+    }
+
     /// The party whose orders `party`'s regiments take: itself, unless it
     /// handed them to an ally.
     pub fn commander(&self, party: PlayerId) -> PlayerId {

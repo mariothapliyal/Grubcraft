@@ -9,6 +9,7 @@
 //! from the same file.
 
 use crate::def::{CoverKind, MapDef, Mode, Noise, Pos, Shape, Symmetry, TerrainOp};
+use crate::grown::Habitat;
 use crate::map::{Map, Placed, SAMPLES_PER_TILE, sample_of_sim};
 use gc_fixed::isqrt_u64;
 use gc_sim::terrain::HEIGHT_UNITS;
@@ -334,11 +335,12 @@ impl Map {
             map.lake_levels = w.lake_levels;
             crate::waters::shore(&mut map, def.symmetry);
         }
+        map.objects = place_objects(def, tiles);
+        open_glades(&mut map, def.symmetry);
         map.settle_growth();
         map.name.clone_from(&def.name);
         map.size = Some(def.size);
         map.players = def.players;
-        map.objects = place_objects(def, tiles);
         map.set_pieces.clone_from(&def.set_pieces);
         map.siege.clone_from(&def.siege);
         // Grown land's trails are worn between its sites once they stand.
@@ -414,6 +416,46 @@ fn roll(field: &mut [i32], noise: Noise, symmetry: Symmetry, side: i64) {
             let v = sum / copies - one / 2;
             let rise = i64::from(noise.amplitude * SIXTEENTH) * v / one;
             field[(y * side + x) as usize] += rise as i32;
+        }
+    }
+}
+
+/// Open the woods and thicket round the sites that stand in a glade (see
+/// [`Kind::glade`]), and the scrub there. Tall grass stays.
+fn open_glades(map: &mut Map, symmetry: Symmetry) {
+    let n = map.tiles as i32;
+    let sites: Vec<(Pos, i32)> = (map.objects.iter())
+        .filter_map(|o| Some((o.at, o.kind.glade()?)))
+        .collect();
+    for (at, r) in sites {
+        for (dx, dy) in (-r..=r).flat_map(|dy| (-r..=r).map(move |dx| (dx, dy))) {
+            let (x, y) = (at.0 + dx, at.1 + dy);
+            if dx * dx + dy * dy > r * r || !(0..n).contains(&x) || !(0..n).contains(&y) {
+                continue;
+            }
+            // (Each tile's turned copies too: the Heart's own tile, by the
+            // middle, isn't its own copy.)
+            for (x, y) in tile_copies((x, y), symmetry, n) {
+                clear_growth(map, (y * n + x) as usize);
+            }
+        }
+    }
+}
+
+/// Take the wood, thicket or scrub off tile `i`.
+fn clear_growth(map: &mut Map, i: usize) {
+    let wood = map.cover[i] == gc_sim::Cover::Wood as u8;
+    if wood {
+        map.cover[i] = gc_sim::Cover::Open as u8;
+    }
+    if let Some(t) = map.thicket.get_mut(i) {
+        *t = false;
+    }
+    // What grew there on a grown map goes with it, scrub too.
+    if let Some(h) = map.habitat.get_mut(i) {
+        let was = Habitat::from_u8(*h);
+        if wood || was == Habitat::ScrubEdge {
+            *h = was.cleared() as u8;
         }
     }
 }
@@ -530,6 +572,54 @@ mod tests {
         }
         assert_eq!(map.starts(), vec![(20, 20), (107, 107)]);
         assert_eq!(map.objects_of(Kind::Heart).count(), 1);
+    }
+
+    #[test]
+    fn no_wood_stands_round_a_camp_a_shrine_or_a_site() {
+        let hand = MapDef::parse(
+            "MapDef(name: \"Glade\", size: Duel, tiles: 128, players: 2, symmetry: Rot2, base: 40,
+              water: 0, terrain: [],
+              cover: [(shape: Rect(min: (0, 0), max: (128, 128)), kind: Thicket)],
+              objects: [(kind: Start, at: (20, 20), owner: Some(0)), (kind: Shrine, at: (60, 30)),
+                        (kind: CreepCamp, at: (2, 90)), (kind: FrontierSlot, at: (90, 20)), (kind: Heart, at: (64, 64), once: true)])",
+        )
+        .unwrap();
+        let mut maps = vec![("hand".to_string(), Map::from_def(&hand))];
+        for seed in 1..=4 {
+            let wild = crate::wilds::Wildness::ALL[seed as usize % 3];
+            if let Some(d) = crate::grown::describe_conquest(448, seed, wild) {
+                maps.push((format!("grown {seed}"), Map::from_def(&d)));
+            }
+        }
+        assert!(maps.len() > 2, "no grown land to look at");
+        for (name, map) in &maps {
+            let n = map.tiles as i32;
+            let mut seen = 0;
+            for o in &map.objects {
+                let Some(r) = o.kind.glade() else { continue };
+                for y in (o.at.1 - r).max(0)..=(o.at.1 + r).min(n - 1) {
+                    for x in (o.at.0 - r).max(0)..=(o.at.0 + r).min(n - 1) {
+                        if (x - o.at.0).pow(2) + (y - o.at.1).pow(2) <= r * r {
+                            let i = (y * n + x) as usize;
+                            assert_eq!(
+                                map.growth[i],
+                                gc_sim::Growth::Open as u8,
+                                "{name}: {:?} at {:?}, tile {x} {y}",
+                                o.kind,
+                                o.at
+                            );
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+            assert!(seen > 0, "{name} has no such site");
+        }
+        // The woods stand as they were a step outside it.
+        let hand = &maps[0].1;
+        assert!(hand.is_thicket(30 * 128 + 65));
+        // And lie the same turned round, about the middle too.
+        assert!(hand.growth.iter().eq(hand.growth.iter().rev()));
     }
 
     #[test]

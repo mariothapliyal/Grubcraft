@@ -177,7 +177,7 @@ impl Online {
         ));
         if let Some(w) = waiting {
             lines.push(if self.host && w.starts_with("Paused") {
-                format!("{w}   P: carry on without them")
+                format!("{w}   {{Pause}}: carry on without them")
             } else {
                 w
             });

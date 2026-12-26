@@ -16,6 +16,7 @@
 
 use alloc::vec::Vec;
 
+use crate::brigades::Brigades;
 use crate::conquest::{Conquest, overlaps};
 use crate::drawn::DrawnPath;
 use crate::nav::Nav;
@@ -34,10 +35,6 @@ pub const MAX_RAMPS: usize = 4;
 /// How near a drawn ramp's two ends must come to a site's foot and top,
 /// in tiles (the larger of across and down).
 pub const SNAP_TILES: i32 = 4;
-
-/// Hit points each soldier on a ramp tile that falls loses: as for a
-/// bridge tile.
-pub const DROP_HP: u32 = crate::bridges::DROP_HP;
 
 /// A ramp site the map writes: a sloped apron from `foot` up to `top`
 /// ([`RAMP_WIDTH`] tiles across), shut until a ramp is built on it.
@@ -131,7 +128,7 @@ impl RampSetup {
 }
 
 /// The middle of tile `t`.
-fn centre(t: (i32, i32)) -> FxVec2 {
+pub(crate) fn centre(t: (i32, i32)) -> FxVec2 {
     let half = |v: i32| gc_fixed::Fx::from_ratio(2 * v + 1, 2);
     FxVec2::new(half(t.0), half(t.1))
 }
@@ -219,6 +216,7 @@ pub(crate) fn settle_ramps(
     changes: &mut Vec<([i32; 4], bool)>,
     structures: &Structures,
     nav: &mut Nav,
+    brigades: &mut Brigades,
     regs: &mut Regiments,
     units: &[UnitStats],
 ) {
@@ -235,7 +233,7 @@ pub(crate) fn settle_ramps(
     }
     if !fallen.is_empty() {
         nav.set_built_all(&fallen, true, regs);
-        crate::bridges::drop_from(&fallen, nav, regs, units, |p| {
+        crate::bridges::drop_from(&fallen, nav, brigades, regs, units, |p| {
             let at = (p.x.floor_int(), p.y.floor_int());
             structures.ramp_site_at(at).map_or(p, RampSetup::foot_point)
         });

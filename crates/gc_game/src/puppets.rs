@@ -39,6 +39,10 @@ const SLOT_JITTER: f32 = 0.07;
 const CATCH_UP: f32 = 1.35;
 /// Extra speed per tile of distance from the slot, so stragglers close gaps.
 const PULL_PER_TILE: f32 = 1.5;
+/// A block this far from where it was a frame ago, over what it can walk in
+/// that time, was set down there (Phase Shift): its men go with it. Past the
+/// longest dash.
+pub(crate) const SET_DOWN: f32 = 11.0;
 /// Below this distance a soldier is standing in its slot.
 const SETTLED: f32 = 0.03;
 /// Turn speed for a soldier's facing, radians per second.
@@ -105,9 +109,9 @@ const DUEL_LEASH: f32 = 0.6;
 const LEASH_BOLD: f32 = 0.6;
 /// A matched kill plays only when the two stand within the leash of its
 /// reach, as the killer is warped onto it; a big body (cavalry, monsters)
-/// lunges forward onto it as far as the boldest man strays, since one
-/// alone, a beast among men, keeps its foes further off than the length
-/// of its kill. It steps back no further than a man does.
+/// and a hero on his own lunge forward onto it as far as the boldest man
+/// strays, since one alone, a beast among men, keeps its foes further off
+/// than the length of its kill. They step back no further than a man does.
 const HEAVY_LUNGE: f32 = DUEL_LEASH + LEASH_BOLD;
 /// Choosing a new man, the soldiers already fighting him make him seem
 /// further away by this much times their number squared, in tiles squared,
@@ -167,6 +171,15 @@ const DUEL_REGIMENT_RANGE: f32 = 24.0;
 /// How finely a soldier off firm ground looks for it on the way in to the
 /// middle of his block, in tiles.
 const GROUND_STEP: f32 = 0.25;
+/// The points kept of where each regiment came, a tile apart: enough to lead
+/// a man [`LEFT_BEHIND`] round a bend.
+const TRAIL: usize = 16;
+/// A man this far from his place, in tiles, takes the straight way to it
+/// whatever lies between.
+const LEFT_BEHIND: f32 = 12.0;
+/// One this far from it hurries, whatever his rank, so it doesn't come to
+/// that.
+const STRAGGLING: f32 = 3.0;
 /// A regiment not updated for this long, in seconds, is gone.
 const STALE: f32 = 0.5;
 /// How long a blow the simulation told waits for the striker's next swing
@@ -1287,6 +1300,12 @@ pub struct Puppets {
     /// Per regiment, the wall tiles it stands on (empty: in its block), set
     /// by [`Puppets::stand_on_wall`]; and per puppet how high he stands.
     wall: Vec<Vec<WallSlot>>,
+    /// Per regiment, where its middle came along, newest first, a tile
+    /// apart: how its men can walk after it.
+    trail: Vec<[Vec2; TRAIL]>,
+    /// Per regiment, the middle line of the winding bridge it is on (empty:
+    /// none), set by [`Puppets::wind_along`].
+    winding: Vec<Vec<Vec2>>,
     lift: Vec<f32>,
     /// How far the simulation has each soldier pushed off his slot (see
     /// `gc_sim::bodies`), by regiment slot and soldier: his slot moves by
@@ -1311,6 +1330,9 @@ pub struct Puppets {
     /// update.
     watched: Vec<bool>,
     away: Vec<bool>,
+    /// Whether the match has been hurried on in this frame, and since it.
+    hurried: bool,
+    hurry: bool,
     /// Per regiment, whether its men may hold partners, to clear them only
     /// once when it stops fighting.
     paired: Vec<bool>,
@@ -1329,6 +1351,30 @@ pub struct Puppets {
     /// then, in ticks (interpolated).
     generals: Vec<General>,
     general_now: f32,
+}
+
+/// Where a soldier is drawn on what is under his feet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stand {
+    /// Where he stands, off the rail of a bridge.
+    pub at: Vec2,
+    /// How high over the ground there.
+    pub lift: f32,
+    /// It meets the ground without a step (a bridge's deck,
+    /// a bank, a ditch): he is as high
+    /// as it is at once. Onto the rest (a dam) he climbs.
+    pub joined: bool,
+}
+
+impl Stand {
+    /// On the ground at `at`.
+    pub fn ground(at: Vec2) -> Stand {
+        Stand {
+            at,
+            lift: 0.0,
+            joined: false,
+        }
+    }
 }
 
 impl Puppets {
@@ -1375,6 +1421,8 @@ impl Puppets {
             time: 0.0,
             dt: 0.0,
             wall: vec![Vec::new(); regiment_capacity],
+            trail: vec![[Vec2::ZERO; TRAIL]; regiment_capacity],
+            winding: vec![Vec::new(); regiment_capacity],
             ladder: vec![0.0; regiment_capacity],
             lift: vec![0.0; regiment_capacity * SLOTS],
             body: vec![Vec2::ZERO; regiment_capacity * SLOTS],
@@ -1385,6 +1433,8 @@ impl Puppets {
             stance: vec![(Stance::None, Stance::None, f32::NEG_INFINITY); regiment_capacity],
             watched: vec![true; regiment_capacity],
             away: vec![false; regiment_capacity],
+            hurried: false,
+            hurry: false,
             paired: vec![false; regiment_capacity],
             general: vec![NO_GENERAL; regiment_capacity],
             abouts: vec![0; regiment_capacity],
@@ -1478,6 +1528,21 @@ impl Puppets {
         }
     }
 
+    /// The match has been hurried on by more than its men could keep up
+    /// with: in the next frame they are put where they would be, and
+    /// whatever blows they were trading are long over.
+    pub fn hurried(&mut self) {
+        self.hurry = true;
+    }
+
+    /// Regiment `r`'s men are no longer where they were fighting.
+    fn break_off(&mut self, r: usize) {
+        let men = r * SLOTS..(r + 1) * SLOTS;
+        self.partner[men.clone()].fill(NONE);
+        self.act[men.clone()].fill((Act::None, 0.0));
+        self.brandish[men].fill(f32::NEG_INFINITY);
+    }
+
     /// How far from its centre the men of `block` may be: its ranks and
     /// files as they may spread, or where any of its men stands now if that
     /// is farther (a champion out between the lines, men along a wall or
@@ -1512,6 +1577,16 @@ impl Puppets {
         held.clear();
         held.extend(slots);
         self.ladder[handle.index as usize] = 0.0;
+    }
+
+    /// Bend regiment `handle`'s block along `line`, the middle of the bridge
+    /// it is on, from now on; an empty line keeps it square. Call it every
+    /// frame before the regiment's update.
+    pub fn wind_along(&mut self, handle: RegimentHandle, line: impl Iterator<Item = Vec2>) {
+        if let Some(held) = self.winding.get_mut(handle.index as usize) {
+            held.clear();
+            held.extend(line);
+        }
     }
 
     /// Where the simulation has regiment `handle`'s soldiers off their
@@ -1551,6 +1626,14 @@ impl Puppets {
         self.wall
             .get(handle.index as usize)
             .is_some_and(|w| !w.is_empty())
+    }
+
+    /// How far over the ground the first man of regiment `handle` was last
+    /// drawn: he is on a bridge's deck, or a wall.
+    pub fn lift_of(&self, handle: RegimentHandle) -> f32 {
+        let r = handle.index as usize;
+        let known = self.owner.get(r).is_some_and(|&o| o == Some(handle));
+        if known { self.lift[r * SLOTS] } else { 0.0 }
     }
 
     /// How high the top of the wall regiment `handle` stands on is (the
@@ -1606,6 +1689,7 @@ impl Puppets {
     pub fn advance(&mut self, dt: f32) {
         self.time += dt;
         self.dt = dt;
+        self.hurried = std::mem::take(&mut self.hurry);
         let time = self.time;
         self.sinking
             .retain(|&(_, from)| time - from < CORPSE_SINK_SECONDS);
@@ -2318,23 +2402,24 @@ impl Puppets {
     #[cfg(test)]
     pub fn update(&mut self, block: &Block, owner: u8, dt: f32, out: impl FnMut(Soldier)) {
         let mut out = out;
-        self.update_on(block, owner, dt, |_| true, |_| 0.0, |s, _| out(s));
+        self.update_on(block, owner, dt, |_| true, Stand::ground, |s, _| out(s));
     }
 
     /// [`Puppets::update`] on a map where soldiers may stand only where
-    /// `firm` says (off deep water and cliffs): a soldier whose place in
+    /// `ground` says (off deep water and cliffs): a soldier whose place in
     /// the block falls off firm ground stands at the nearest firm ground on
     /// the way in toward the middle of his block instead, so a block
-    /// brushing the bank crowds along it rather than wading off the edge.
-    /// `deck` is how high a soldier standing at a point is lifted off the
-    /// ground by a bridge under him (0 off any).
+    /// brushing the bank crowds along it rather than wading off the edge,
+    /// and a man catching up with it goes along the bank, not over the water.
+    /// `deck` is where a soldier standing at a point is drawn on what
+    /// carries him over the ground there ([`Stand::ground`] off any).
     pub fn update_on(
         &mut self,
         block: &Block,
         owner: u8,
         dt: f32,
-        firm: impl Fn(Vec2) -> bool,
-        deck: impl Fn(Vec2) -> f32,
+        ground: impl Footing,
+        deck: impl Fn(Vec2) -> Stand,
         mut out: impl FnMut(Soldier, &mut Motion),
     ) {
         let r = block.handle.index as usize;
@@ -2342,15 +2427,13 @@ impl Puppets {
         let fresh = self.owner[r] != Some(block.handle);
         self.owner[r] = Some(block.handle);
         if fresh {
-            self.partner[r * SLOTS..(r + 1) * SLOTS].fill(NONE);
-            self.act[r * SLOTS..(r + 1) * SLOTS].fill((Act::None, 0.0));
+            self.break_off(r);
             self.reeling[r * SLOTS..(r + 1) * SLOTS].fill(f32::NEG_INFINITY);
             self.told[r * SLOTS..(r + 1) * SLOTS].fill(None);
             self.filled[r * SLOTS..(r + 1) * SLOTS].fill(self.time);
             self.lift[r * SLOTS..(r + 1) * SLOTS].fill(0.0);
             self.last_fall[r] = (Vec2::ZERO, f32::NEG_INFINITY);
             self.glance[r * SLOTS..(r + 1) * SLOTS].fill(Head::default());
-            self.brandish[r * SLOTS..(r + 1) * SLOTS].fill(f32::NEG_INFINITY);
             for k in 0..SLOTS {
                 self.looks[r * SLOTS + k] = look_of(block.handle, k);
                 self.consts[r * SLOTS + k] = SlotConst::of(block.handle, k);
@@ -2365,9 +2448,15 @@ impl Puppets {
             self.stance[r] = (self.stance[r].1, block.stance, self.time);
         }
         let watched = self.watched[r];
-        // Coming back into sight: place them as if they were first seen,
-        // but walking.
-        let back_in_sight = !fresh && watched && self.away[r];
+        let walked = block.speed * CATCH_UP * dt.max(0.0);
+        let set_down =
+            !fresh && (self.hurried || self.centre[r].distance(block.centre) > SET_DOWN + walked);
+        if set_down {
+            self.break_off(r);
+        }
+        // Coming back into sight, or set down elsewhere: place them as if
+        // they were first seen, but walking.
+        let back_in_sight = !fresh && watched && (self.away[r] || set_down);
         let placed = fresh || back_in_sight;
         self.away[r] = !watched;
         self.unit[r] = block.unit;
@@ -2375,7 +2464,7 @@ impl Puppets {
         self.ploughed_by[r] = block.ploughed_by.filter(|_| block.ploughed > 0.0);
         self.fighter[r] = block.fighter;
         self.models[r] = models as u16;
-        self.drift[r] = if fresh {
+        self.drift[r] = if fresh || set_down {
             Vec2::ZERO
         } else if dt <= 0.0 {
             // Paused: men the camera comes to meanwhile are caught in stride.
@@ -2421,6 +2510,14 @@ impl Puppets {
         let band = self.band(r);
         let pressing = block.engaged && !block.routing;
         let dent = self.dent(r, block, right);
+        let bend = Bend::of(&self.winding[r], block.centre, block.facing);
+        let gone = self.trail[r][0].distance_squared(block.centre);
+        if fresh || gone > LEFT_BEHIND * LEFT_BEHIND {
+            self.trail[r] = [block.centre; TRAIL];
+        } else if gone >= 1.0 {
+            self.trail[r].rotate_right(1);
+            self.trail[r][0] = block.centre;
+        }
         for k in 0..models {
             let i = r * SLOTS + k;
             let rank = f32::from(k as u16 / files);
@@ -2449,20 +2546,32 @@ impl Puppets {
                 local += d.push * (d.depth * (1.0 - off * off).max(0.0) * fade);
             }
             // Where the simulation's body for him stands, off his slot.
-            let mut slot = block.centre + right * local.x + back * local.y + self.body[i];
+            let square = block.centre + right * local.x + back * local.y;
+            let mut slot = bend.as_ref().map_or(square, |b| b.put(square, local)) + self.body[i];
             if mess > 0.0 {
                 // Jostled about: each soldier wanders round his slot.
                 let wander = Vec2::from_angle(self.time * DISORDER_RATE * tau + man.wander);
                 slot += wander * (DISORDER_DRIFT * mess * man.drift);
             }
-            let slot = match held {
-                Some((spot, _)) => spot,
-                None => onto_ground(slot, block.centre, &firm),
+            let stand = held
+                .is_none()
+                .then(|| deck(onto_ground(slot, block.centre, &ground)));
+            let slot = stand.map_or_else(|| held.map_or(slot, |(spot, _)| spot), |f| f.at);
+            // Up to the top of the wall or ladder, or as high as the deck is
+            // under his own feet, wherever his place in the block is.
+            let footing = if placed || !watched {
+                stand
+            } else {
+                stand.map(|_| deck(self.pos[i]))
             };
-            // Up to the top of the wall or ladder, or onto a bridge's deck.
-            let up = held.map_or_else(|| self.ladder[r].max(deck(slot)), |(_, lift)| lift);
+            let up = held.map_or(0.0, |(_, lift)| lift);
+            let up = footing.map_or(up, |f| match self.ladder[r] {
+                l if l > 0.0 => l.max(f.lift),
+                _ => f.lift,
+            });
+            let joined = footing.is_some_and(|f| f.joined) && self.ladder[r] <= 0.0;
             let climb = CLIMB_RATE * dt.max(0.0);
-            self.lift[i] = if placed || !watched {
+            self.lift[i] = if placed || !watched || joined {
                 up
             } else {
                 self.lift[i] + (up - self.lift[i]).clamp(-climb, climb)
@@ -2535,7 +2644,12 @@ impl Puppets {
                         self.duel_gap(j as usize / SLOTS, block)
                     };
                     let spot = f + (self.pos[i] - f).normalize_or(back) * gap;
-                    slot + (spot - slot).clamp_length_max(man.leash)
+                    let spot = slot + (spot - slot).clamp_length_max(man.leash);
+                    // (Not off the bank or the deck to get at him.)
+                    match held {
+                        Some(_) => spot,
+                        None => onto_ground(spot, slot, &ground),
+                    }
                 }
                 (None, None) => slot,
             };
@@ -2550,20 +2664,39 @@ impl Puppets {
                     (Vec2::ZERO, block.facing)
                 };
             } else if dt > 0.0 {
-                let to = target - self.pos[i];
-                let dist = to.length();
+                let dist = (target - self.pos[i]).length();
+                let way = if held.is_some() || self.ladder[r] > 0.0 {
+                    // On a wall or a ladder he goes by his place on it.
+                    Way::Across
+                } else if dist <= GROUND_STEP {
+                    Way::Clear
+                } else {
+                    let (from, trail) = (self.pos[i], &self.trail[r]);
+                    way_to(from, target, block.centre, trail, &ground)
+                };
+                let round = matches!(way, Way::Round(_));
+                let to = match way {
+                    Way::Round(p) => p,
+                    _ => target,
+                } - self.pos[i];
                 let pace = man.pace;
                 let top = if champion.is_some() {
                     CHAMPION_RUN
                 } else {
                     (block.speed * CATCH_UP + dist * PULL_PER_TILE) * pace
                 };
-                let accel = ACCEL * pace / (1.0 + rank * ACCEL_FALLOFF_PER_RANK);
+                // (One going round, or well behind, has nobody in front to
+                // wait for.)
+                let hurries = round || dist > STRAGGLING;
+                let behind = if hurries { 0.0 } else { rank };
+                let accel = ACCEL * pace / (1.0 + behind * ACCEL_FALLOFF_PER_RANK);
                 let accel = if block.routing { accel * 1.5 } else { accel };
                 let v = self.vel[i];
                 let pull = if dist > SETTLED { to } else { Vec2::ZERO };
                 let carry = if down || champion.is_some() {
                     Vec2::ZERO
+                } else if round {
+                    to.normalize_or_zero() * self.drift[r].length()
                 } else {
                     self.drift[r] * LEAD
                 };
@@ -2582,7 +2715,15 @@ impl Puppets {
                     }
                     None => {
                         self.vel[i] = (v + push.clamp_length_max(accel) * dt).clamp_length_max(top);
-                        self.pos[i] += self.vel[i] * dt;
+                        let to = self.pos[i] + self.vel[i] * dt;
+                        let went = match way {
+                            Way::Across => to,
+                            _ => keep_dry(self.pos[i], to, &ground),
+                        };
+                        if went != to {
+                            self.vel[i] = (went - self.pos[i]) / dt;
+                        }
+                        self.pos[i] = went;
                     }
                 }
                 // Face your man, or where you walk when it's more than a
@@ -2784,6 +2925,9 @@ impl Puppets {
                 .unwrap_or(gone);
             let (victim, last) = (base + pick, base + gone);
             let killer = match (slain, blow) {
+                // No blow of a hurried match is seen: its men are not yet
+                // where they fell.
+                _ if self.hurried => NONE as usize,
                 (Some((_, killer)), _) => killer,
                 (None, Some((.., by))) if by != NONE => by as usize,
                 _ => self.partner[victim] as usize,
@@ -2875,6 +3019,7 @@ impl Puppets {
                         let front = hero.is_some() || killer % SLOTS < self.front(kr);
                         let lunge = match self.fighter[kr].mass {
                             Mass::Heavy => HEAVY_LUNGE,
+                            _ if self.models[kr] == 1 => HEAVY_LUNGE,
                             _ => DUEL_LEASH,
                         };
                         let pair = match hero {
@@ -3111,6 +3256,101 @@ fn slot_offset(k: u16, files: u16, models: u16, file_spacing: f32, rank_spacing:
     )
 }
 
+/// How far past the end of a winding bridge a block still bends with it in
+/// full, in tiles; it is square twice as far out.
+const BEND_REACH: f32 = 3.0;
+
+/// Where a man of a block standing square at `square` is drawn while his
+/// regiment is on the bridge whose middle is `line` (empty: it doesn't
+/// bend), for the stress suite.
+#[cfg(test)]
+pub(crate) fn drawn_on_bend(line: &[Vec2], centre: Vec2, facing: Vec2, square: Vec2) -> Vec2 {
+    let from = square - centre;
+    let right = Vec2::new(-facing.y, facing.x);
+    let local = Vec2::new(from.dot(right), -from.dot(facing));
+    Bend::of(line, centre, facing).map_or(square, |b| b.put(square, local))
+}
+
+/// How a block's ranks follow a winding bridge, so a deep column goes round
+/// the bend with it rather than sticking out over the water.
+struct Bend {
+    /// The bridge's middle line: where each leg of it starts, the way it
+    /// runs and how far along the line that is.
+    legs: Vec<(Vec2, Vec2, f32)>,
+    /// How far along the line its middle is, and how far to its own right.
+    at: f32,
+    off: f32,
+    /// 1 going the way the line runs, -1 the other way.
+    way: f32,
+    /// How far it follows: 0 (square, facing across the bridge) to 1.
+    share: f32,
+}
+
+impl Bend {
+    fn of(line: &[Vec2], centre: Vec2, facing: Vec2) -> Option<Bend> {
+        if line.len() < 2 {
+            return None;
+        }
+        let mut legs = Vec::with_capacity(line.len() - 1);
+        let mut best = (f32::INFINITY, 0.0, 0.0, Vec2::ZERO);
+        let mut walked = 0.0;
+        for (k, leg) in line.windows(2).enumerate() {
+            let along = leg[1] - leg[0];
+            let long = along.length().max(1e-3);
+            let dir = along / long;
+            legs.push((leg[0], dir, walked));
+            // (Straight on past its ends.)
+            let from = if k == 0 { f32::NEG_INFINITY } else { 0.0 };
+            let to = if k + 2 == line.len() {
+                f32::INFINITY
+            } else {
+                long
+            };
+            let t = (centre - leg[0]).dot(dir).clamp(from, to);
+            let off = centre - (leg[0] + dir * t);
+            if off.length_squared() < best.0 {
+                let right = off.dot(Vec2::new(-dir.y, dir.x));
+                best = (off.length_squared(), walked + t, right, dir);
+            }
+            walked += long;
+        }
+        let (_, at, right, dir) = best;
+        let along = facing.dot(dir);
+        let way = along.signum();
+        // Out beyond its ends the block squares up again.
+        let past = (-at).max(at - walked).max(0.0);
+        let share =
+            ((along.abs() - 0.7) / 0.2).clamp(0.0, 1.0) * (2.0 - past / BEND_REACH).clamp(0.0, 1.0);
+        (share > 0.0).then_some(Bend {
+            legs,
+            at,
+            off: right * way,
+            way,
+            share,
+        })
+    }
+
+    /// The point `at` along the line (straight on past its ends) and the
+    /// way it runs there.
+    fn point(&self, at: f32) -> (Vec2, Vec2) {
+        let k = self.legs.partition_point(|leg| leg.2 <= at).max(1) - 1;
+        let (from, dir, walked) = self.legs[k];
+        (from + dir * (at - walked), dir)
+    }
+
+    /// Where the man who would stand at `square` in a square block stands:
+    /// `local` is his place in it (to its right, and back).
+    fn put(&self, square: Vec2, local: Vec2) -> Vec2 {
+        let at = self.at - local.y * self.way;
+        // Rounding the corners of the line off.
+        let bent = [-0.5, 0.0, 0.5].map(|d| {
+            let (p, dir) = self.point(at + d);
+            p + Vec2::new(-dir.y, dir.x) * self.way * (local.x + self.off)
+        });
+        square.lerp((bent[0] + bent[1] + bent[2]) / 3.0, self.share)
+    }
+}
+
 /// A stable pseudo-random value in [0, 1) per soldier and purpose.
 fn unit_hash(h: RegimentHandle, k: usize, salt: u32) -> f32 {
     mix(h.index, u32::from(h.generation), k as u32, salt)
@@ -3155,18 +3395,97 @@ fn turn_toward(from: Vec2, to: Vec2, max_angle: f32) -> Vec2 {
     }
 }
 
-/// `slot`, or if that is off `firm` ground, the first firm ground on the
-/// way from it to `centre` (in quarter tiles); `slot` itself if there is
-/// none (the whole block is in the water).
-fn onto_ground(slot: Vec2, centre: Vec2, firm: &impl Fn(Vec2) -> bool) -> Vec2 {
-    if firm(slot) {
+/// What a block's soldiers may stand on and walk over.
+pub trait Footing {
+    /// Whether `p` is a place for a man of the block: firm ground he can
+    /// reach from its middle.
+    fn firm(&self, p: Vec2) -> bool;
+    /// Whether a man may walk at `p` on his way there.
+    fn dry(&self, p: Vec2) -> bool {
+        self.firm(p)
+    }
+}
+
+impl<F: Fn(Vec2) -> bool> Footing for F {
+    fn firm(&self, p: Vec2) -> bool {
+        self(p)
+    }
+}
+
+/// Whether a man could walk straight from `from` to `to`.
+fn way_is_dry(from: Vec2, to: Vec2, ground: &impl Footing) -> bool {
+    let way = to - from;
+    let steps = (way.length() / GROUND_STEP).ceil() as i32;
+    (1..=steps).all(|k| ground.dry(from + way * (k as f32 / steps as f32)))
+}
+
+/// How a man gets to his place.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Way {
+    /// Straight there, keeping off the water's edge.
+    Clear,
+    /// By this point first: something lies between him and his place.
+    Round(Vec2),
+    /// Nobody could walk there (the bridge is gone, the gate is shut, the
+    /// regiment was carried off by a power), or he is too far behind to go
+    /// round: straight there, whatever lies between.
+    Across,
+}
+
+/// How a man at `from` gets to his place at `to`. When water, a cliff or a
+/// wall lies between, he goes after his regiment: to its middle `centre`
+/// if he can walk straight there, or else to the last point he can of the
+/// `trail` it came by (newest first).
+fn way_to(from: Vec2, to: Vec2, centre: Vec2, trail: &[Vec2], ground: &impl Footing) -> Way {
+    if way_is_dry(from, to, ground) {
+        return Way::Clear;
+    }
+    if from.distance_squared(to) > LEFT_BEHIND * LEFT_BEHIND
+        || !ground.dry(from)
+        || !ground.dry(to)
+        || from.distance_squared(centre) < GROUND_STEP * GROUND_STEP
+    {
+        return Way::Across;
+    }
+    let mut newer = centre;
+    for p in core::iter::once(centre).chain(trail.iter().copied()) {
+        // (It must still lead on: a gate may have shut since.)
+        if !way_is_dry(p, newer, ground) {
+            break;
+        }
+        if way_is_dry(from, p, ground) {
+            return Way::Round(p);
+        }
+        newer = p;
+    }
+    Way::Across
+}
+
+/// Where a man stepping from `from` to `to` gets: along the edge of the
+/// water or the cliff rather than over it. One in the water goes on, out of
+/// it.
+fn keep_dry(from: Vec2, to: Vec2, ground: &impl Footing) -> Vec2 {
+    if ground.dry(to) || !ground.dry(from) {
+        return to;
+    }
+    [Vec2::new(to.x, from.y), Vec2::new(from.x, to.y)]
+        .into_iter()
+        .find(|&p| ground.dry(p))
+        .unwrap_or(from)
+}
+
+/// `slot`, or if that is off firm ground, the first firm ground on the way
+/// from it to `centre` (in quarter tiles); `slot` itself if there is none
+/// (the whole block is in the water).
+fn onto_ground(slot: Vec2, centre: Vec2, ground: &impl Footing) -> Vec2 {
+    if ground.firm(slot) {
         return slot;
     }
     let to = centre - slot;
     let steps = (to.length() / GROUND_STEP).ceil() as i32;
     (1..=steps)
         .map(|k| slot + to * (k as f32 / steps as f32))
-        .find(|&p| firm(p))
+        .find(|&p| ground.firm(p))
         .unwrap_or(slot)
 }
 
@@ -3181,6 +3500,30 @@ mod tests {
             lift,
             half: Vec2::ZERO,
         }
+    }
+
+    /// On a bridge that bends, a deep column's ranks keep to its middle.
+    #[test]
+    fn a_column_bends_with_its_bridge() {
+        let line: Vec<Vec2> = (0..=20)
+            .map(|k| Vec2::from_angle(k as f32 * 0.08) * 12.0)
+            .collect();
+        let dir = (line[11] - line[9]).normalize();
+        for facing in [dir, -dir] {
+            let bend = Bend::of(&line, line[10], facing).expect("along the bridge");
+            for back in [-5.0, -2.0, 0.0, 2.0, 5.0] {
+                let square = line[10] - facing * back;
+                let man = bend.put(square, Vec2::new(0.0, back));
+                assert!((man.length() - 12.0).abs() < 0.2, "{back}: {man}");
+                assert!((man.distance(line[10]) - f32::abs(back)).abs() < 0.3);
+            }
+            // The man on the right of the front rank stays there.
+            let right = Vec2::new(-facing.y, facing.x);
+            let man = bend.put(line[10] + right, Vec2::new(1.0, 0.0));
+            assert!(man.distance(line[10] + right) < 0.1);
+        }
+        // Facing across it, the block stays square.
+        assert!(Bend::of(&line, line[10], Vec2::new(-dir.y, dir.x)).is_none());
     }
 
     #[test]
@@ -3447,6 +3790,77 @@ mod tests {
         }
     }
 
+    /// A column that turns off the bank onto a bridge: those behind follow
+    /// it over the deck, and none cuts the corner over the water.
+    #[test]
+    fn men_catching_up_go_by_the_deck_not_over_the_water() {
+        // A river from x = 10 to 20, a deck over it from y = 4 to 8.
+        let ground = |p: Vec2| !(10.0..20.0).contains(&p.x) || (4.0..8.0).contains(&p.y);
+        let mut p = Puppets::new(1, 0);
+        // Along the bank from the south to the deck, and over.
+        let way = |walked: f32| match walked - 10.0 {
+            up if up < 0.0 => (Vec2::new(8.0, 6.0 - up), Vec2::NEG_Y),
+            over => (Vec2::new(8.0 + over, 6.0), Vec2::X),
+        };
+        let mut last = Vec::new();
+        let (dt, frames) = (1.0 / 60.0, 660);
+        for f in 0..frames {
+            let (at, facing) = way((3.0 * dt * f as f32).min(30.0));
+            let mut b = block(0, at, facing, false);
+            (b.files, b.models) = (2, 16);
+            last.clear();
+            p.advance(dt);
+            p.update_on(&b, 0, dt, ground, Stand::ground, |s, _| last.push(s.pos));
+            for m in &last {
+                let shore = [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y];
+                assert!(
+                    shore.iter().any(|&d| ground(*m + d * 0.25)),
+                    "a man over the water at {m}, frame {f}"
+                );
+            }
+        }
+        // And everyone got over.
+        assert!(last.iter().all(|m| m.x > 19.0), "{last:?}");
+    }
+
+    /// Whoever comes up last reaches his place though the regiment stops
+    /// just off the bridge, where the way to it from behind is over water;
+    /// and when there is no way at all he comes straight.
+    #[test]
+    fn nobody_is_left_behind_by_a_regiment_that_stands() {
+        let deck = |p: Vec2| !(10.0..20.0).contains(&p.x) || (4.0..8.0).contains(&p.y);
+        let none = |p: Vec2| !(10.0..20.0).contains(&p.x);
+        let settled = |jump: Vec2, march: f32, ground: &dyn Fn(Vec2) -> bool| {
+            let mut p = Puppets::new(1, 0);
+            let dt = 1.0 / 60.0;
+            let mut last = Vec::new();
+            for f in 0..1200 {
+                let walked = (3.0 * dt * f as f32).min(march);
+                let jumped = if f > 30 { jump } else { Vec2::ZERO };
+                let mut b = block(0, Vec2::new(8.0 + walked, 6.0) + jumped, Vec2::X, false);
+                (b.files, b.models) = (8, 16);
+                last.clear();
+                p.advance(dt);
+                p.update_on(&b, 0, dt, ground, Stand::ground, |s, _| {
+                    last.push((s.pos, b.centre));
+                });
+            }
+            last
+        };
+        for (jump, march, ground) in [
+            (Vec2::ZERO, 12.6, &deck as &dyn Fn(Vec2) -> bool),
+            // Carried over by a power, with no bridge.
+            (Vec2::new(14.0, 0.0), 0.0, &none),
+            (Vec2::new(30.0, 0.0), 0.0, &none),
+        ] {
+            let men = settled(jump, march, ground);
+            for (man, centre) in men {
+                let off = (man - centre).abs();
+                assert!(off.x < 1.5 && off.y < 4.5, "{man} of the block at {centre}");
+            }
+        }
+    }
+
     /// The men of `block` as an update hands them out.
     fn handed(p: &mut Puppets, block: &Block) -> Vec<Soldier> {
         let mut men = Vec::new();
@@ -3527,6 +3941,66 @@ mod tests {
         }
     }
 
+    /// A block sent across the map by a power takes its men with it, and a
+    /// man dealing a killing blow is not held where he dealt it.
+    #[test]
+    fn a_block_set_down_elsewhere_brings_its_men() {
+        for hurried in [false, true] {
+            let mut p = Puppets::new(2, 64);
+            let mut b = block(1, Vec2::new(20.0, 20.0), Vec2::NEG_Y, false);
+            for _ in 0..30 {
+                p.advance(0.016);
+                handed(&mut p, &b);
+            }
+            let man = b.handle.index as usize * SLOTS;
+            p.act[man] = (Act::Kill, p.time);
+            p.killing[man].spot = b.centre;
+            p.killing[man].front = true;
+            // Hurried on, a few tiles are as far out of place as many.
+            b.centre.x += if hurried { 3.0 } else { 90.0 };
+            if hurried {
+                p.hurried();
+            }
+            p.advance(0.016);
+            let men = handed(&mut p, &b);
+            assert_eq!(men.len(), 8);
+            for (k, s) in men.iter().enumerate() {
+                let at = b.centre + slot_offset(k as u16, b.files, b.models, 1.0, 1.0);
+                assert!(s.pos.distance(at) < 0.3, "{k}: {} for {at}", s.pos);
+                assert!(s.fight.is_none(), "{:?}", s.fight);
+                assert!(s.speed < 0.5, "{}", s.speed);
+            }
+        }
+    }
+
+    /// In a match hurried on, a man is not sent after one who fell where his
+    /// regiment stood long before.
+    #[test]
+    fn nobody_goes_back_for_a_blow_of_a_hurried_match() {
+        let mut p = Puppets::new(2, 64);
+        let mut a = block(0, Vec2::new(20.0, 20.0), Vec2::NEG_Y, true);
+        let mut b = block(1, Vec2::new(20.3, 16.8), Vec2::Y, true);
+        for _ in 0..60 {
+            p.advance(0.016);
+            p.pair(|a, b| a != b);
+            p.update(&a, 0, 0.016, |_| {});
+            p.update(&b, 1, 0.016, |_| {});
+        }
+        a.centre.x += 9.0;
+        b.centre.x += 9.0;
+        b.models -= 1;
+        p.hurried();
+        for _ in 0..30 {
+            p.advance(0.016);
+            p.pair(|a, b| a != b);
+            let mut men = Vec::new();
+            p.update(&a, 0, 0.016, |s| men.push(s.pos));
+            p.update(&b, 1, 0.016, |_| {});
+            assert!(men.iter().all(|m| m.distance(a.centre) < 5.0), "{men:?}");
+        }
+        assert_eq!(p.corpse_count(), 1);
+    }
+
     #[test]
     fn a_block_first_met_out_of_sight_stands_in_its_places() {
         let mut p = Puppets::new(1, 8);
@@ -3566,7 +4040,7 @@ mod tests {
         let mut p = Puppets::new(1, 4);
         let mut b = block(0, Vec2::ZERO, Vec2::NEG_Y, false);
         p.update(&b, 0, 0.016, |_| {});
-        b.centre.y -= 10.0;
+        b.centre.y -= 2.5;
         let mut speeds = Vec::new();
         p.update(&b, 0, 0.016, |s| speeds.push(s.speed));
         // One frame in, nobody is near marching pace.

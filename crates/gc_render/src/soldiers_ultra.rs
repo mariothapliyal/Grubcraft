@@ -22,7 +22,10 @@ use crate::{Hdr, Target, rock};
 /// file's into CRLF).
 fn ultra() -> &'static str {
     static LF: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    LF.get_or_init(|| include_str!("shaders/soldier_ultra.wgsl").replace("\r\n", "\n"))
+    LF.get_or_init(|| {
+        let built_in = include_str!("shaders/soldier_ultra.wgsl");
+        crate::real::text("soldier_ultra.wgsl", built_in).replace("\r\n", "\n")
+    })
 }
 
 /// Anisotropy of the Ultra detail sampler: close walls and arms are seen at a
@@ -75,12 +78,13 @@ pub(crate) fn shader_source(params: &[ClassParams]) -> Result<String, String> {
     if params.len() != CLASSES {
         return Err(format!("{} class parameters, not {CLASSES}", params.len()));
     }
-    Ok(format!(
+    let text = format!(
         "{}\n{}{}",
         rock::world_source_ultra()?,
         class_table(params),
         ultra()
-    ))
+    );
+    Ok(rock::at_tier(&text, crate::Tier::Ultra))
 }
 
 /// The Ultra detail's textures, the group layout and the textured pipeline.

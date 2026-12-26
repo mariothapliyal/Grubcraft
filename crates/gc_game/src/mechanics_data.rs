@@ -9,13 +9,16 @@
 //! [`GuideEntry`]: a summary, a "Numbers" table and a "See also" row.
 
 use crate::buildings::price_text;
-use crate::guide_data::{fact, num, secs, tiles};
+use crate::guide_data::{fact, fight_kind_name, kinds_where, num, secs, tiles};
 use gc_fixed::Fx;
 use gc_sim::{
-    TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, morale,
-    prisoners, relations, shrines, siege, siege_kit, sites, terrain, titan, vision,
+    TICKS_PER_SECOND, camps, combat, companies, economy, gut_fog, hamlets, items, lines, morale,
+    pleas, prisoners, relations, shrines, siege, siege_kit, sites, standards, terrain, titan,
+    tricks::{self, Kind},
+    vision,
 };
 use gc_ui::guide::GuideEntry;
+use gc_ui::omens::Omen;
 
 /// The longest label a "Numbers" row can show (the card's label column).
 #[cfg_attr(not(test), allow(dead_code))]
@@ -87,7 +90,10 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         fog_of_war_entry(),
         formations_entry(),
         charges_entry(),
+        counters_entry(),
         morale_entry(),
+        standards_entry(),
+        research_entry(),
         prisoners_entry(),
         creeps_entry(),
         items_entry(),
@@ -97,12 +103,16 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
         companies_entry(),
         raiding_entry(),
         reputation_entry(),
+        pleas_entry(),
         sites_entry(),
         titan_events_entry(),
         shrines_entry(),
         gut_fog_entry(),
+        omens_entry(),
         rivers_entry(),
         siege_entry(),
+        council_entry(),
+        walls_entry(),
         post_game_entry(),
         restage_entry(),
         controls_entry(),
@@ -110,6 +120,91 @@ pub fn entries(tiers: &TierPrices) -> Vec<GuideEntry> {
 }
 
 // ---- the core rules -------------------------------------------------------
+
+fn walls_entry() -> GuideEntry {
+    use gc_sim::breaches;
+    let percent = |permille: u16| permille / 10;
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Cracked",
+        format!(
+            "At {}% hit points: a warning only",
+            percent(breaches::CRACKED_PERMILLE)
+        ),
+    );
+    fact(
+        &mut f,
+        "Parapet gone",
+        format!(
+            "At {}%: arrows do {}% to men on it, not {}%",
+            percent(breaches::BARE_PERMILLE),
+            breaches::BARE_COVER_PERCENT,
+            gc_sim::manning::WALL_COVER_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
+        "Gap",
+        format!(
+            "At {}%: foot squeeze through; heavy cavalry, monsters and engines can't",
+            percent(breaches::GAP_PERMILLE)
+        ),
+    );
+    fact(
+        &mut f,
+        "Patching",
+        format!(
+            "A worker shuts a gap at {}%, at {}% pace under fire. Brood walls heal instead",
+            percent(breaches::SHUT_PERMILLE),
+            breaches::UNDER_FIRE_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
+        "Winching",
+        format!(
+            "{} s unfought on the wall by a gate opens it to all",
+            gc_sim::manning::along::WINCH_SECONDS
+        ),
+    );
+    fact(
+        &mut f,
+        "Stones",
+        format!(
+            "Every {} s, {} damage a man, on the enemies most of them stand over",
+            gc_sim::drops::DROP_TICKS / gc_sim::TICKS_PER_SECOND,
+            gc_sim::drops::DROP_HP
+        ),
+    );
+    fact(
+        &mut f,
+        "Going along",
+        "Foot on a wall go by themselves to where it is climbed. On Hold they stay put",
+    );
+    fact(
+        &mut f,
+        "Two ranks",
+        "On level 3 walls and gatehouses: melee in front, shooters behind",
+    );
+    fact(
+        &mut f,
+        "Leave wall",
+        "{Slot8}: all on it fall back to the next wall in, or the keep",
+    );
+    entry(
+        "Holding a wall",
+        "Rule, Conquest",
+        "core",
+        "Men on a wall drop stones on whoever is at its foot, and go along it to meet a climb. \
+         Foot that climb your wall fight along it and can winch your gate open, so keep men on \
+         it by every gate. A wall fails in steps. Plug a gap with spears on Hold, \
+         archers behind a barricade. When a wall is lost, fall back: the gate shuts \
+         behind the last man.",
+        f,
+        "Siege, Formations and frontage",
+    )
+}
 
 fn tiers_entry(tiers: &TierPrices) -> GuideEntry {
     let mut f = Rows::new();
@@ -178,6 +273,24 @@ fn fog_of_war_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "From above",
+        format!("A War Kite sees {}", fx_tiles(tricks::HIGH_SIGHT)),
+    );
+    fact(
+        &mut f,
+        "Hills",
+        format!(
+            "Nobody sees over one, but hears within {}",
+            fx_tiles(vision::EARSHOT)
+        ),
+    );
+    fact(
+        &mut f,
+        "Thick woods",
+        format!("No sight through {} tiles of trees", lines::WOOD_DEPTH),
+    );
+    fact(
+        &mut f,
         "In a wood",
         format!(
             "Seen within {} standing, {} marching",
@@ -212,6 +325,21 @@ fn fog_of_war_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Scouts",
+        format!("Spot the hidden from {}% as far", tricks::SCOUT_PERCENT),
+    );
+    fact(
+        &mut f,
+        "Stealthy",
+        format!("Spotted from {}% as far", tricks::STEALTHY_PERCENT),
+    );
+    fact(
+        &mut f,
+        "Last seen",
+        format!("The mark stays {}", ticks(crate::last_seen::KEPT)),
+    );
+    fact(
+        &mut f,
         "Ambush",
         format!(
             "Costs the victim {} morale, and its blows deal {}% for {}",
@@ -228,14 +356,19 @@ fn fog_of_war_entry() -> GuideEntry {
             ticks(u32::from(vision::VOLLEY_REVEAL_TICKS))
         ),
     );
+    fact(
+        &mut f,
+        "Tracks",
+        "Marching leaves tracks: rest the mouse on one in sight".to_string(),
+    );
     entry(
         "Fog of war",
         "Rule, Conquest",
         "core",
-        "In Conquest you see only what your regiments and buildings can see. A building you have \
-         seen stays on the map, and so do the dead and the arrows on the ground; a regiment drops \
-         out of view when it leaves your sight. Woods, tall grass and the dark hide regiments, and \
-         springing out of hiding shakes the victim's nerve.",
+        "In Conquest you see only what your regiments and buildings see. Buildings stay as you \
+         last saw them, even once fallen; a regiment out of sight leaves a ring where it was. \
+         In every mode hills, woods, tall grass and the dark hide regiments, and springing out of \
+         hiding or over a crest shakes the victim's nerve.",
         f,
         "Morale, Gut Fog, Shrines",
     )
@@ -268,7 +401,7 @@ fn formations_entry() -> GuideEntry {
             gc_sim::WEDGE_DEFENCE
         ),
     );
-    fact(&mut f, "Keys", "R or F cycles the formation");
+    fact(&mut f, "Keys", "{Slot4} or {Slot8} cycles the formation");
     entry(
         "Formations and frontage",
         "Rule, battle",
@@ -337,6 +470,30 @@ fn charges_entry() -> GuideEntry {
     )
 }
 
+fn counters_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    for kind in Kind::ALL {
+        let beaten = kinds_where(|k| kind.beats(k));
+        if !beaten.is_empty() {
+            fact(&mut f, fight_kind_name(kind), format!("Beat {beaten}"));
+        }
+    }
+    entry(
+        "Who beats whom",
+        "Rule, battle",
+        "core",
+        &format!(
+            "Every fighting regiment has something it beats, and does {}% more damage to it, in \
+             melee and with arrows. Its card in the Guide says what it is strong and weak against. \
+             Artillery beats no troops: it is for walls and buildings. Heroes and workers count as \
+             nothing here. A good position can still win the wrong match-up.",
+            tricks::COUNTER_PERCENT - 100
+        ),
+        f,
+        "Formations and frontage, Charges",
+    )
+}
+
 fn morale_entry() -> GuideEntry {
     let mut f = Rows::new();
     fact(
@@ -385,6 +542,16 @@ fn morale_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Terror",
+        format!(
+            "Enemies who see a monster within {} lose {} a second and recover none; {} when it charges them",
+            tiles(tricks::TERROR_TILES),
+            morale_points(tricks::TERROR_DRAIN as i16),
+            tricks::TERROR_SHOCK
+        ),
+    );
+    fact(
+        &mut f,
         "Rally",
         format!(
             "A router runs for home and rallies after {} with no enemy near, or {} by its general or hall",
@@ -410,6 +577,55 @@ fn morale_entry() -> GuideEntry {
          friends. A hero near it steadies it. The selection panel says why it is shaken.",
         f,
         "Prisoners, Shrines, Charges",
+    )
+}
+
+fn research_entry() -> GuideEntry {
+    use crate::research_words::effect_words;
+    use gc_sim::research::Effect;
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Where",
+        "Forge (Ember Clans), Chrysalis Chamber (Brood), Harmonics Lab (Shard Choir), \
+         Guildhall (Carrion Concord)",
+    );
+    for (label, effect) in [
+        ("Weapons", Effect::Weapons),
+        ("Armour", Effect::Armour),
+        ("Nerve", Effect::Nerve),
+    ] {
+        fact(
+            &mut f,
+            label,
+            format!("A level: {}", effect_words(effect, 1)),
+        );
+    }
+    fact(
+        &mut f,
+        "Levels",
+        format!(
+            "{} in each line, taken in order; then at tier 3 one of two great works",
+            gc_sim::research::MAX_LEVEL
+        ),
+    );
+    fact(
+        &mut f,
+        "Calling off",
+        format!(
+            "Gives {}% back; a building that falls loses the study",
+            gc_sim::structures::CANCEL_REFUND_PERCENT
+        ),
+    );
+    entry(
+        "Research",
+        "Rule, Conquest",
+        "core",
+        "A finished study reaches every regiment you have, and every one you raise later, at once. \
+         One study at a time in a building. A regiment that changes sides fights with what its new \
+         side knows. Each study's price and time are on its building's page.",
+        f,
+        "Tiers, Morale",
     )
 }
 
@@ -454,6 +670,62 @@ fn prisoners_entry() -> GuideEntry {
          your stockade and work for you. Their owner can ransom them back, you can recruit them \
          for less, or you can put them all to death, after which that owner's regiments never \
          surrender to you again. Lose the stockade and they walk free.",
+        f,
+        "Morale",
+    )
+}
+
+fn standards_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    fact(
+        &mut f,
+        "Leaves one",
+        format!(
+            "A regiment of Veteran rank {} or more, not a hero, worker, engine or summoned one",
+            standards::LEAST_RANK
+        ),
+    );
+    fact(
+        &mut f,
+        "Take up",
+        format!(
+            "Stand within {}, out of a fight; one each",
+            tiles(standards::REACH_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Home",
+        format!(
+            "Within {} of a finished main or training building of the bearer's side",
+            tiles(standards::HOME_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Trophy",
+        format!(
+            "Breaking point {}% lower each, up to {}",
+            standards::TROPHY_BREAK,
+            standards::MOST_TROPHIES
+        ),
+    );
+    fact(
+        &mut f,
+        "Rots",
+        format!(
+            "After {} on the ground in all",
+            secs(u32::from(standards::LIES_SECONDS))
+        ),
+    );
+    entry(
+        "Fallen standards",
+        "Rule, Conquest",
+        "core",
+        "A veteran regiment wiped out leaves its standard. Any regiment standing by can take it \
+         up, and drops it if it breaks or dies. Bring your own side's home and the next regiment \
+         of that kind trained by its owner starts with the fallen's rank. Bring an enemy's home \
+         and it hangs as a trophy: your regiments hold out longer.",
         f,
         "Morale",
     )
@@ -623,16 +895,24 @@ fn hamlets_entry() -> GuideEntry {
             tiles(hamlets::CLEAR_TILES)
         ),
     );
+    fact(
+        &mut f,
+        "Talk",
+        format!(
+            "Click a villager with a regiment within {} for news, advice and what they need",
+            tiles(hamlets::MEET_TILES)
+        ),
+    );
     entry(
         "Hamlets",
         "World, Conquest",
         "M4",
-        "Grubfolk hamlets are places, not scenery: a garrison, a store and a mind about you. \
-         Villages are small, Towns bigger, and the Bazaar the richest. They trade, hire out troops, \
-         sell rumours and items, and remember how you treat them. They only fight those they have \
-         turned Hostile to. Select a hamlet to open its parley panel.",
+        "Grubfolk hamlets are places, not scenery: a garrison, a store and a mind about you. They \
+         trade, hire out troops, sell rumours and items, and fight only those they are Hostile to. \
+         Their people wave at friends, look strangers over and run from enemies. Ask one about \
+         trouble, and they mark on the map what you could do for them.",
         f,
-        "The market, Mercenaries, Reputation, Raiding and ruin",
+        "The market, Mercenaries, Reputation, What hamlets ask, Raiding and ruin",
     )
 }
 
@@ -893,6 +1173,7 @@ fn reputation_entry() -> GuideEntry {
     fact(&mut f, "Traded", deed(Deed::Traded));
     fact(&mut f, "Cleared creeps", deed(Deed::Creeps));
     fact(&mut f, "Rescued", deed(Deed::Rescued));
+    fact(&mut f, "Plea answered", deed(Deed::Answered));
     fact(&mut f, "Attacked", deed(Deed::Attacked));
     fact(&mut f, "Robbed", deed(Deed::Robbed));
     fact(&mut f, "Raided", deed(Deed::Raided));
@@ -922,6 +1203,68 @@ fn reputation_entry() -> GuideEntry {
          fights you. Word travels, so a raid in one place is felt in others.",
         f,
         "Hamlets, Raiding and ruin, Mercenary companies",
+    )
+}
+
+fn pleas_entry() -> GuideEntry {
+    use pleas::PleaKind;
+    let mut f = Rows::new();
+    let when = |k: PleaKind| {
+        format!(
+            "From {}, {} to do it",
+            secs(k.from_secs()),
+            secs(k.lasts_secs())
+        )
+    };
+    fact(
+        &mut f,
+        "Seed grain",
+        format!(
+            "{}: clear the camp they name. Leave the grain and Militia come, their first {} paid; \
+             keep it for {} Grub and they count it a robbery",
+            when(PleaKind::SeedGrain),
+            secs(pleas::FREE_SECS),
+            pleas::GRAIN_GRUB
+        ),
+    );
+    fact(
+        &mut f,
+        "Guard",
+        format!(
+            "{}: stand on the green for {} in all. Friendly prices for {}",
+            when(PleaKind::Guard),
+            secs(pleas::GUARD_SECS),
+            secs(pleas::FAVOUR_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Lean winter",
+        format!("{}: a gift counts twice", when(PleaKind::LeanWinter)),
+    );
+    fact(
+        &mut f,
+        "Toll",
+        format!(
+            "{}: be there with no fighter of that rival within {}. They show you the rival's base",
+            when(PleaKind::Toll),
+            tiles(pleas::TOLL_TILES)
+        ),
+    );
+    fact(
+        &mut f,
+        "Last asked",
+        format!("Before {}, one plea at a time", secs(pleas::LAST_SECS)),
+    );
+    entry(
+        "What hamlets ask",
+        "World, Conquest",
+        "M4",
+        "A hamlet that has met you and is not Wary of you may ask for help: to clear a camp that \
+         took its grain, guard its green, feed it, or drive off a rival. Two yellow rings mark the \
+         place. Help and it thanks you and likes you more; ignore it and nothing is lost.",
+        f,
+        "Hamlets, Reputation, Creep camps",
     )
 }
 
@@ -1029,6 +1372,21 @@ fn titan_events_entry() -> GuideEntry {
             morale_points(titan::HEARTBEAT_MORALE)
         ),
     );
+    let [(first, two), (last, one)] = gc_sim::HEART_WAKES;
+    let mins = |t: u32| t / gc_sim::TICKS_PER_SECOND / 60;
+    fact(
+        &mut f,
+        "Waking",
+        format!(
+            "From minute {} holding the Heart for {} wins, from minute {} for {}; whoever is \
+             holding it then has no longer left than before. From then on everyone sees who \
+             stands at the Heart while it beats",
+            mins(first),
+            minutes(mins(two)),
+            mins(last),
+            minutes(mins(one))
+        ),
+    );
     fact(&mut f, "Tempo", "Faster tempos bring every time forward");
     entry(
         "Titan Events",
@@ -1037,8 +1395,8 @@ fn titan_events_entry() -> GuideEntry {
         &format!(
             "The Titan stirs. Tremors open Bloodseeps, rich seeps far from every start, so they \
              are always contested. A Marrow Bloom refills a creep-guarded vein. Every {} the \
-             Titan's Heart beats and heals everyone near it, creeps too. A lobby switch turns all \
-             of it off.",
+             Titan's Heart beats and heals everyone near it, creeps too. Late on the Titan \
+             wakes, and a shorter hold on its Heart wins. A lobby switch turns it all off.",
             minutes(titan::HEARTBEAT_MINUTES)
         ),
         f,
@@ -1121,13 +1479,36 @@ fn gut_fog_entry() -> GuideEntry {
     )
 }
 
+fn omens_entry() -> GuideEntry {
+    let mut f = Rows::new();
+    for omen in Omen::ALL {
+        fact(&mut f, omen.name(), omen.tells());
+    }
+    entry(
+        "Omens",
+        "World, lobby setting",
+        "M4",
+        "A lobby setting for Conquest, None unless the host changes it. An Omen makes one thing \
+         different for the whole match, the same for everyone. The host picks one, or By lot, \
+         which draws one that suits the map. The loading screen says which it is and what it \
+         does, and so does the news as the match begins.",
+        f,
+        "Titan Events, Gut Fog",
+    )
+}
+
 fn rivers_entry() -> GuideEntry {
     use gc_sim::rivers::dams;
     let mut f = Rows::new();
     fact(
         &mut f,
         "Fords",
-        "Wading is slow and stops charges; in flood they shut",
+        "Wading is slow and stops charges; in flood they shut, to siege engines first",
+    );
+    fact(
+        &mut f,
+        "Floods",
+        "Every river floods, with a ford or without",
     );
     fact(
         &mut f,
@@ -1169,8 +1550,33 @@ fn rivers_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Below a dam",
+        "The river runs low, and deep crossings near the dam become fords",
+    );
+    fact(
+        &mut f,
+        "Mending",
+        "Send a worker to a standing tile of a broken dam: the gap is paid for and built again",
+    );
+    fact(
+        &mut f,
         "Burst",
         "Break a tile of a holding dam and the whole reservoir comes down at once",
+    );
+    fact(
+        &mut f,
+        "Hard winter",
+        "The deep rivers freeze: foot and light horse cross anywhere; heavy horse, monsters and engines break the ice",
+    );
+    fact(
+        &mut f,
+        "Against floods",
+        "A line from high ground to high ground keeps the land behind it dry: an earth bank to half a tile deep, a stone wall or gate to a full tile",
+    );
+    fact(
+        &mut f,
+        "Channels",
+        "Fill from a river or lake and bar the way; strike a tile to fill it in, dam upstream to drain it, or cross when it freezes",
     );
     entry(
         "Rivers, floods and dams",
@@ -1196,6 +1602,14 @@ fn siege_entry() -> GuideEntry {
             thousands(siege::CHEST_GRUB_PER_MIN),
             thousands(siege::CHEST_MARROW_PER_MIN),
             siege::ATTACKER_PERCENT
+        ),
+    );
+    fact(
+        &mut f,
+        "Stores",
+        format!(
+            "The defenders' pay and supply cap fall evenly to {}% over the clock the match starts with",
+            siege::STORES_LEAST_PERCENT
         ),
     );
     fact(
@@ -1244,6 +1658,23 @@ fn siege_entry() -> GuideEntry {
         format!(
             "Defenders win when it runs out; the first take of some holdings adds {}",
             secs(siege::ADD_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Extra time",
+        format!(
+            "Attackers in the keep as it runs out fight on, {} at most, until they hold it or are out",
+            secs(siege::EXTRA_SECS)
+        ),
+    );
+    fact(
+        &mut f,
+        "Acts",
+        format!(
+            "Once the attackers hold half an act's ground and the defenders none, it falls: \
+             it can't be retaken. The defenders rally, and none of them rout for {}",
+            secs(siege::FALL_BACK_SECS)
         ),
     );
     fact(
@@ -1315,10 +1746,11 @@ fn siege_entry() -> GuideEntry {
     );
     fact(
         &mut f,
-        "Roofs",
+        "Siege weapons",
         format!(
-            "Rams and siege towers take {}% from volleys",
-            siege_kit::ROOF_PERCENT
+            "Arrows do {}% to them and soldiers' blades {}%, and they never rout; bolts, blasts, monsters, heroes and fire do full damage",
+            gc_sim::tricks::ENGINE_ARROW_PERCENT,
+            gc_sim::tricks::ENGINE_BLADE_PERCENT
         ),
     );
     fact(
@@ -1371,12 +1803,55 @@ fn siege_entry() -> GuideEntry {
     )
 }
 
+/// The war council of a Siege: a row for each side's four moves.
+fn council_entry() -> GuideEntry {
+    use crate::council_ui::{moves, name, tip};
+    use gc_ui::lobby::thousands;
+    let mut f = Rows::new();
+    for m in [true, false].into_iter().flat_map(moves) {
+        let (grub, marrow) = m.cost();
+        fact(
+            &mut f,
+            name(m),
+            format!(
+                "{} Grub, {marrow} Marrow, again after {}. {}",
+                thousands(grub),
+                secs(m.cooldown_secs()),
+                tip(m)
+            ),
+        );
+    }
+    fact(
+        &mut f,
+        "Reach",
+        format!(
+            "A move you aim lands within {} of your side's regiments or holdings",
+            tiles(gc_sim::council::AIM_TILES)
+        ),
+    );
+    entry(
+        "War council",
+        "Siege",
+        "M5",
+        "The great moves of a Siege, bought from the war chest with the buttons under the Siege \
+         panel. The first four are the attackers', the rest the defenders'. Both sides are told \
+         of every call and see its ring on the ground.",
+        f,
+        "Siege",
+    )
+}
+
 fn post_game_entry() -> GuideEntry {
     let mut f = Rows::new();
     fact(
         &mut f,
-        "Opens",
-        "Two seconds after the match is decided, at the end of a replay, or any time with J",
+        "War scroll",
+        "Unrolls two seconds after the match is decided, and at the end of a replay",
+    );
+    fact(
+        &mut f,
+        "Report",
+        "From the scroll's Match report button, or any time with {Report}",
     );
     fact(
         &mut f,
@@ -1409,9 +1884,10 @@ fn post_game_entry() -> GuideEntry {
         "Post-game report",
         "Screen",
         "M4",
-        "When a match ends you get a report: who won, graphs of income, army value and supply, the \
-         biggest battles, the deadliest regiment and one odd stat. Watch jumps to a battle in the \
-         replay. Back to the field returns to the map, and J opens or closes the report any time.",
+        "When a match ends a war scroll unrolls and tells its story, its battles painted from the \
+         match itself. Save picture keeps it as a picture on this computer. Match report shows who \
+         won, graphs of income, army value and supply, the biggest battles and the deadliest \
+         regiment. Watch jumps to a battle in the replay. J opens or closes the report any time.",
         f,
         "Restage",
     )
@@ -1455,7 +1931,7 @@ fn controls_entry() -> GuideEntry {
     fact(
         &mut f,
         "Army",
-        "A box with fighters leaves workers out. Ctrl+A or All takes every fighting regiment",
+        "A box with fighters leaves workers out. {WholeArmy} or All takes every fighting regiment",
     );
     fact(
         &mut f,
@@ -1479,16 +1955,26 @@ fn controls_entry() -> GuideEntry {
     );
     fact(
         &mut f,
+        "Buttons",
+        "Madder on a price is what you're short of; T2 is the tier needed; the tip says why",
+    );
+    fact(
+        &mut f,
+        "Plates",
+        "Over regiments in fights and when selected. Alt shows all; Settings, Interface sets when",
+    );
+    fact(
+        &mut f,
         "Minimap",
-        "Click to look, right-click to order (Shift queues), Alt+click to ping. Shift+M opens a large one",
+        "Click to look, right-click to order (Shift queues), Alt+click to ping. {BigMap} opens a large one",
     );
     entry(
         "Controls",
         "Screen",
         "Keys",
-        "The quick ways to pick and order an army. Filled control groups stand on tabs above the bar, \
-         with their health, a red edge while they fight and a lock on a standing army. Press H for \
-         every key.",
+        "The quick ways to pick and order an army. Filled control groups stand on tabs above the minimap, \
+         with their health, a red edge while they fight and a lock on a standing army. Press {Scroll} for \
+         every key; Settings, Controls changes them.",
         f,
         "Formations and frontage, Restage",
     )
@@ -1509,13 +1995,16 @@ mod tests {
 
     /// Names the Codex must cover: every M4 system and the older rules the
     /// Guide did not explain.
-    const WANTED: [&str; 24] = [
+    const WANTED: [&str; 31] = [
         "Tiers",
         "Upkeep and supply",
         "Fog of war",
         "Formations and frontage",
         "Charges",
+        "Who beats whom",
         "Morale",
+        "Fallen standards",
+        "Research",
         "Prisoners",
         "Creep camps",
         "Hero items",
@@ -1525,12 +2014,16 @@ mod tests {
         "Mercenary companies",
         "Raiding and ruin",
         "Reputation",
+        "What hamlets ask",
         "Frontier sites",
         "Titan Events",
         "Shrines",
         "Gut Fog",
+        "Omens",
         "Rivers, floods and dams",
         "Siege",
+        "War council",
+        "Holding a wall",
         "Post-game report",
         "Restage",
         "Controls",
@@ -1621,6 +2114,18 @@ mod tests {
             &(siege::BEACON_DELAY_SECS / 60).to_string(),
         );
         has("Siege", "Hidden way", &siege::HUT_HOLD_SECS.to_string());
+        has(
+            "Fallen standards",
+            "Take up",
+            &standards::REACH_TILES.to_string(),
+        );
+        has(
+            "Fallen standards",
+            "Home",
+            &standards::HOME_TILES.to_string(),
+        );
+        has("Siege", "Acts", &siege::FALL_BACK_SECS.to_string());
+        has("War council", "Dig a mine", "2,500 Grub");
         has("Morale", "Breaking point", &morale::LINE_BREAK.to_string());
         has("Prisoners", "Stockade", &prisoners::MAIN_HOLDS.to_string());
         has(

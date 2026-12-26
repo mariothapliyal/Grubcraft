@@ -28,6 +28,7 @@ use gc_ui::Rect;
 use gc_ui::ui::theme;
 
 use crate::army_wheel::{self, Release, Slice};
+use crate::bound_keys::is_modifier;
 use crate::camera::{FollowCamera, RideTarget, ViewTrim};
 use crate::person_feel::{self, Fall, Feel, Hit, Lock, Markers, PersonSound};
 use crate::person_hud::{self, Guard, Notice};
@@ -35,12 +36,11 @@ use crate::person_ranged::{self, Shots};
 use crate::selection::Picked;
 use crate::steer_input::{self, Button, Key};
 use crate::steer_predict;
+use crate::view_switch;
 use crate::{Ride, Running, TICK, drawn_position, from_fx_vec, fx_to_f32, fx_vec, to_fx};
 
 /// Radians the view turns for one raw mouse count at the standard speed.
 const LOOK_PER_COUNT: f32 = 0.0022;
-/// How high the eye sits, as a share of the model's height.
-const EYE_OF_HEIGHT: f32 = 0.9;
 /// The eye's height when the hero has no model to measure.
 const EYE_FALLBACK: f32 = 1.4;
 
@@ -82,6 +82,11 @@ pub(crate) struct PersonFx {
     pub eye_target: Option<RideTarget>,
     /// The hero's own volleys (a ranged hero's reload sweep and hit tell).
     pub shots: Shots,
+    /// The card of what the keys do.
+    pub card: view_switch::Card,
+    /// How far back the view last hung, in tiles (0: at the eye): the next
+    /// hero is seen from there too.
+    pub back: f32,
 }
 
 impl PersonFx {
@@ -105,8 +110,9 @@ impl PersonFx {
     }
 }
 
-/// The hint under the top edge, as short phrases that wrap into rows.
-const HINT: [&str; 11] = [
+/// What the keys do, under the view switch, as short phrases that wrap into
+/// rows. The switch has the keys that change the view.
+const HINT: [&str; 10] = [
     "WASD: walk",
     "Shift: sprint",
     "Space: sidestep",
@@ -115,10 +121,13 @@ const HINT: [&str; 11] = [
     "1 and 2: abilities (click to aim)",
     "Hold Q: army wheel",
     "E: to me",
-    "Wheel: third person",
+    "Wheel: nearer, farther",
     "Tab: orders",
-    "F6: leave",
 ];
+
+/// Under the switch once the keys are put away, and in the row under them.
+const KEYS_AWAY: &str = "H: show the keys";
+const KEYS_SHOWN: &str = "H: hide the keys";
 
 /// Said in the hint, on a row of its own, while a ranged hero's shot let go
 /// on the move is held back (the sim refuses shots on the move).
@@ -147,9 +156,10 @@ fn hint_rows(room: i32, notice: Option<&str>) -> Vec<String> {
 }
 
 /// How wide a hint row may be on a UI screen `screen_w` wide, with `pad`
-/// inside the panel and a margin of 4 at each edge.
+/// inside the panel and a margin of 4 at each edge: no more than a couple of
+/// short rows' worth, out of the way of the view.
 fn hint_room(screen_w: i32, pad: i32) -> i32 {
-    (screen_w - 2 * pad - 8).max(0)
+    (screen_w - 2 * pad - 8).clamp(0, 720)
 }
 
 /// Whether a mouse event is first person's: a press with the mouse grabbed
@@ -234,6 +244,32 @@ fn sends_allowed(held: bool, catching_up: bool, rejoining: bool, waiting: bool) 
     !(held || catching_up || rejoining || waiting)
 }
 
+/// Whether the game still hears this key (by its default place) in first
+/// person: the menu, the pause, chat, the function keys and the modifiers.
+fn passes(code: KeyCode) -> bool {
+    use KeyCode::*;
+    is_modifier(code)
+        || matches!(
+            code,
+            Escape
+                | KeyP
+                | Pause
+                | Enter
+                | NumpadEnter
+                | F1
+                | F2
+                | F3
+                | F4
+                | F5
+                | F7
+                | F8
+                | F9
+                | F10
+                | F11
+                | F12
+        )
+}
+
 /// Whether 1 and 2 arm the hero's abilities: not with Ctrl (or Cmd) down,
 /// when they are the group-save keys.
 fn arms_ability(command_down: bool) -> bool {
@@ -273,13 +309,13 @@ fn radians_of(a: Angle) -> f32 {
     f32::from(a.0) / 65536.0 * std::f32::consts::TAU
 }
 
-/// A linen line in the middle of the screen, `top` pixels down.
+/// A line in the middle of the screen, `top` pixels down.
 fn draw_hint_at(draw: &mut gc_ui::DrawList, screen: (i32, i32), line: &str, top: i32) {
     let line = gc_ui::draw::fit(line, 1, screen.0 - 32);
     let w = gc_ui::draw::text_width(&line, 1) + 16;
     let r = gc_ui::Rect::new((screen.0 - w) / 2, top, w, gc_ui::draw::LINE_H + 8);
     draw.shadow(r, 3);
-    draw.boxed(r, theme::LINEN, 2);
+    draw.boxed(r, theme::GROUND, 2);
     draw.text_centered(r, 1, theme::INK, &line);
 }
 
@@ -310,8 +346,8 @@ impl Running {
         if self.person_gated() {
             return self.refuse(REJOIN_NOTICE.into());
         }
-        if !self.menu.settings().take_command {
-            return self.refuse("Turn on Take command (preview) in Settings first.".into());
+        if !self.menu.settings().hero_view {
+            return self.refuse("Hero view (F6) is off: turn it on in Settings, Controls.".into());
         }
         self.director.stop();
         if !self.match_started || self.menu_open || self.showroom.is_some() || self.viewer.is_some()
@@ -326,17 +362,32 @@ impl Running {
         let Some(h) = self.hero_selected().or(any) else {
             return self.refuse("Select your hero first, then press F6.".into());
         };
+        self.enter_hero(h);
+    }
+
+    /// How high the feet of the hero `h`, who is at `at`, are drawn: in a
+    /// ford, on a river's ice, or up on a deck.
+    pub(crate) fn hero_feet(&self, h: RegimentHandle, at: Vec2) -> f32 {
+        self.standing().base(at) + self.puppets.lift_of(h)
+    }
+
+    /// Put the view at the eye of the hero `h`.
+    pub(crate) fn enter_hero(&mut self, h: RegimentHandle) {
         let Some(r) = self.world.regiments.get(h) else {
             return;
         };
         let target = self.ride_target(&r);
-        let height = (self.units.models.get(r.unit as usize).copied().flatten())
-            .zip(self.art.as_ref())
-            .map_or(EYE_FALLBACK, |(model, art)| {
-                art.sizes[model].height * EYE_OF_HEIGHT
-            });
+        let height = (self.model_height(r.unit))
+            .map_or(EYE_FALLBACK, |tall| tall * self.head_of_unit(r.unit).up);
         let fov = f32::from(self.menu.settings().eye_fov);
-        let camera = FollowCamera::in_person(target, height, fov, |p| self.ground_at(p));
+        let mut camera = FollowCamera::in_person(target, height, fov, |p| self.ground_at(p));
+        let tall = self.model_height(r.unit).unwrap_or_default();
+        // (A general is drawn bigger, and any hero may become one.)
+        let behind = self.head_of_unit(r.unit).behind * crate::GENERAL_SCALE * 1.03;
+        camera.keep_out_of(tall * behind);
+        camera.stand_at(self.hero_feet(h, target.centre));
+        // As the last one was seen.
+        camera.set_back(self.fx.back);
         self.ride = Some(Ride {
             regiment: h,
             camera,
@@ -372,7 +423,7 @@ impl Running {
             && self.input.focused
             && !self.menu_open
             && self.guide.is_none()
-            && self.post_game.is_none()
+            && !self.report_up()
             && !self.chat_is_open()
             && self.match_started
             // The hero fell: the mouse is let go and the view only waits.
@@ -434,7 +485,9 @@ impl Running {
     /// The wheel while in first person: out pulls the view back into third
     /// person behind the hero, in returns to its eye.
     pub fn person_pull_back(&mut self, notches: f32) {
-        if let Some(ride) = &mut self.ride {
+        if self.fx.fall.is_none()
+            && let Some(ride) = &mut self.ride
+        {
             ride.camera.pull_back(notches);
         }
     }
@@ -521,32 +574,6 @@ impl Running {
             return false;
         }
         match code {
-            // The menu, the pause and chat, the function keys (F1 help and
-            // the faction powers among them) and the modifiers are as ever.
-            KeyCode::Escape
-            | KeyCode::KeyP
-            | KeyCode::Pause
-            | KeyCode::Enter
-            | KeyCode::NumpadEnter
-            | KeyCode::F1
-            | KeyCode::F2
-            | KeyCode::F3
-            | KeyCode::F4
-            | KeyCode::F5
-            | KeyCode::F7
-            | KeyCode::F8
-            | KeyCode::F9
-            | KeyCode::F10
-            | KeyCode::F11
-            | KeyCode::F12 => false,
-            KeyCode::ShiftLeft
-            | KeyCode::ShiftRight
-            | KeyCode::ControlLeft
-            | KeyCode::ControlRight
-            | KeyCode::AltLeft
-            | KeyCode::AltRight
-            | KeyCode::SuperLeft
-            | KeyCode::SuperRight => false,
             // The hero's two abilities, aimed with the crosshair.
             // (with Ctrl they stay the group-save keys)
             KeyCode::Digit1 | KeyCode::Digit2 if !arms_ability(self.input.command) => false,
@@ -563,12 +590,30 @@ impl Running {
                 }
                 true
             }
+            // First person and third.
+            KeyCode::KeyV => {
+                if fresh
+                    && self.fx.fall.is_none()
+                    && let Some(ride) = &mut self.ride
+                {
+                    ride.camera.flip();
+                }
+                true
+            }
+            KeyCode::KeyH => {
+                if fresh {
+                    self.fx.card.toggle();
+                }
+                true
+            }
+            // The menu, the pause and chat, the function keys (F1 help and
+            // the faction powers among them) and the modifiers are as ever,
+            // on whatever keys the player has them.
+            _ if passes(self.bound_code(code)) => false,
             // Every other key is swallowed: no order may leave by accident.
             _ => {
                 if fresh {
-                    self.refuse(
-                        "Orders: Tab frees the mouse. F6 steps out of first person.".into(),
-                    );
+                    self.refuse("Orders: Tab frees the mouse. F6 goes back to the map.".into());
                 }
                 true
             }
@@ -877,10 +922,19 @@ impl Running {
                         self.person_sound(PersonSound::Dodge);
                     }
                 }
-                Command::Strike { power, .. } => {
+                Command::Strike {
+                    regiment, power, ..
+                } => {
                     self.fx
                         .feel
                         .swing(power == gc_sim::steering::Power::Heavy, calm);
+                    // A shot is heard as its volley instead; in melee a
+                    // ranged hero strikes like any other.
+                    let engaged = (self.world.regiments.get(regiment)).is_some_and(|r| r.engaged);
+                    if engaged || self.ranged_of(regiment).is_none() {
+                        let faction = self.faction_of(side).index() as u8;
+                        self.person_sound(PersonSound::Swing { faction });
+                    }
                 }
                 _ => {}
             }
@@ -1041,6 +1095,7 @@ impl Running {
             }
         }
         self.fx.markers.step(dt);
+        self.fx.card.step(dt);
         if walking {
             for _ in 0..frame.footfalls {
                 self.person_sound(PersonSound::Footfall {
@@ -1220,8 +1275,9 @@ impl Running {
         let (cx, cy) = (screen.0 / 2, screen.1 / 2);
         let falling = self.fx.fall.is_some();
         self.draw_edges(screen);
+        self.draw_markers(screen);
         let cross = |draw: &mut gc_ui::DrawList, r: Rect| {
-            draw.rect(Rect::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), theme::INK);
+            draw.rect(Rect::new(r.x - 1, r.y - 1, r.w + 2, r.h + 2), theme::EDGE);
             draw.rect(r, theme::LINEN);
         };
         // The crosshair opens for a moment at a confirmed hit; a fallen
@@ -1249,7 +1305,7 @@ impl Running {
                 cross(&mut self.hud.draw, r);
                 if progress < 1.0 {
                     // Still reloading: the arm greys, and lights as it fills.
-                    self.hud.draw.rect(r, theme::LINEN_DK);
+                    self.hud.draw.rect(r, theme::LINE);
                     let lit = person_ranged::arm_lit(r, i, person_ranged::arm_fill(i, progress));
                     self.hud.draw.rect(lit, theme::LINEN);
                 }
@@ -1258,12 +1314,11 @@ impl Running {
                 let text = person_ranged::aim_text(accuracy, crouch);
                 let r = person_ranged::aim_rect(cx, cy, &text);
                 self.hud.draw.shadow(r, 2);
-                self.hud.draw.boxed(r, theme::INK, 2);
+                self.hud.draw.boxed(r, theme::EDGE, 2);
                 let ink = if crouch { theme::WELD } else { theme::LINEN };
                 self.hud.draw.text(r.x + 4, r.y + 2, 1, ink, &text);
             }
         }
-        self.draw_markers(screen);
         let panel = match (self.embodied(), self.fx.fallen) {
             (Some(h), _) => crate::hud::hero_panel(&self.world, h, &self.units.names, |p| {
                 crate::color_of(&self.parties, p)
@@ -1276,17 +1331,30 @@ impl Running {
             }
             _ => None,
         };
+        // A Siege's title stands over the hero's panel.
+        let mut over = Vec::new();
         if let Some(panel) = panel {
-            let mut over = Vec::new();
             gc_ui::hero::draw(&mut self.hud.draw, screen.1, &panel, &mut over);
         }
+        let foot = over.first().map_or(screen.1 * 88 / 100, |r| r.y - 16);
+        self.titles.draw(&mut self.hud.draw, screen, foot);
         if falling {
             self.draw_alert_text(screen, FALLEN_LINE);
         }
         let pad = 8;
         let gap = 4;
+        let third = (self.ride.as_ref()).is_some_and(|r| r.camera.wants_third_person());
+        view_switch::draw(&mut self.hud.draw, screen.0, third);
         let notice = (self.steer_in.stand_still_hint()).then_some(STAND_STILL);
-        let lines = hint_rows(hint_room(screen.0, pad), notice);
+        let lines = if self.fx.card.open() {
+            let mut rows = hint_rows(hint_room(screen.0, pad), notice);
+            rows.push(KEYS_SHOWN.to_string());
+            rows
+        } else {
+            (notice.into_iter().chain([KEYS_AWAY]))
+                .map(str::to_string)
+                .collect()
+        };
         let w = lines
             .iter()
             .map(|t| gc_ui::draw::text_width(t, 1))
@@ -1296,12 +1364,12 @@ impl Running {
         let rows = lines.len() as i32;
         let panel = Rect::new(
             (screen.0 - w) / 2 - pad,
-            12,
+            view_switch::TOP + view_switch::HEIGHT + 10,
             w + 2 * pad,
             rows * h + (rows - 1) * gap + pad,
         );
         self.hud.draw.shadow(panel, 3);
-        self.hud.draw.boxed(panel, theme::LINEN, 2);
+        self.hud.draw.boxed(panel, theme::GROUND, 2);
         for (i, text) in lines.iter().enumerate() {
             let tw = gc_ui::draw::text_width(text, 1);
             let y = panel.y + pad / 2 + i as i32 * (h + gap);
@@ -1376,24 +1444,24 @@ impl Running {
         let bar = person_hud::stamina_rect(cx, cy);
         let low = person_hud::stamina_low(stamina);
         self.hud.draw.shadow(bar, 2);
-        self.hud.draw.rect(bar, theme::INK);
+        self.hud.draw.rect(bar, theme::EDGE);
         self.hud.draw.meter(
             bar.inset(2),
             f32::from(stamina) / 100.0,
             if low { theme::MADDER } else { theme::WELD },
-            theme::LINEN_DK,
+            theme::LINE,
         );
         // The number as well as the colour, so the warning is not colour alone.
         let text = person_hud::stamina_text(stamina);
         let w = gc_ui::draw::text_width(&text, 1);
         let below = bar.bottom() + 1;
         let back = Rect::new(cx - w / 2 - 3, below, w + 6, gc_ui::draw::text_height(1));
-        self.hud.draw.rect(back, theme::INK);
+        self.hud.draw.rect(back, theme::EDGE);
         self.hud.draw.text(cx - w / 2, below, 1, theme::TEXT, &text);
         if let Some(word) = guard.word() {
             let r = person_hud::guard_rect(cx, cy, word);
             self.hud.draw.shadow(r, 2);
-            self.hud.draw.boxed(r, theme::INK, 2);
+            self.hud.draw.boxed(r, theme::EDGE, 2);
             let ww = gc_ui::draw::text_width(word, 1);
             self.hud
                 .draw
@@ -1452,50 +1520,30 @@ impl Running {
     }
 
     /// The screen's edge: a darkening while the hero is held or has fallen,
-    /// and a grey wash at low health. Drawn first, under the rest.
+    /// and red at low health. Drawn first, under the rest.
     fn draw_edges(&mut self, screen: (i32, i32)) {
-        let mut layers = [(0.0f32, 0.0f32, [0u8; 3]); 3];
-        let mut n = 0;
         if let Some(fall) = &self.fx.fall {
-            // Darker and redder as the body goes down.
+            // Darker and redder as the body goes down, from no less than the
+            // red of a hero about to fall.
             let k = (fall.seconds() / person_feel::FALL_SECS).clamp(0.0, 1.0);
-            layers[n] = (0.4 + 0.5 * k, 220.0, [70, 6, 6]);
-            n += 1;
+            edge(&mut self.hud.draw, screen, 190.0 + 30.0 * k, [96, 8, 6]);
         } else if let Some(h) = self.embodied() {
-            if let Some((hp, max)) = self.world.health_of(h) {
-                let wash = person_feel::low_hp_strength(hp, max);
-                layers[n] = (wash, 140.0, [150, 150, 150]);
-                n += 1;
-            }
-            layers[n] = (self.fx.lock.vignette(), 180.0, [12, 10, 34]);
-            n += 1;
-        }
-        for &(strength, most, [r, g, b]) in &layers[..n] {
+            let (hp, max) = self.world.health_of(h).unwrap_or_default();
+            let wash = person_feel::low_hp_strength(hp, max);
+            let held = self.fx.lock.vignette();
             let draw = &mut self.hud.draw;
-            person_feel::for_each_band(screen, strength, most, |rect, alpha| {
-                draw.rect(rect, [r, g, b, alpha]);
-            });
+            edge(draw, screen, 190.0 * wash, [96, 8, 6]);
+            edge(draw, screen, 180.0 * held, [12, 10, 34]);
         }
     }
 
-    /// Where blows came from: a red box on the screen's ellipse in that
-    /// direction, with a short pointer toward the middle, fading.
+    /// Where blows came from: a glowing red crescent round the crosshair on
+    /// that side, fading.
     fn draw_markers(&mut self, screen: (i32, i32)) {
-        let [r, g, b, _] = theme::MADDER;
+        let ring = person_feel::marker_ring(screen);
         for (rel, strength) in self.fx.markers.iter() {
             let alpha = (255.0 * strength).round() as u8;
-            let box_ = person_feel::marker_rect(screen, rel);
-            self.hud.draw.rect(box_, [20, 12, 6, alpha]);
-            self.hud.draw.rect(box_.inset(2), [r, g, b, alpha]);
-            // A pointer from the box toward the crosshair.
-            let (dx, dy) = (-rel.sin() * 16.0, rel.cos() * 16.0);
-            let tip = Rect::new(
-                box_.x + box_.w / 2 - 3 + dx.round() as i32,
-                box_.y + box_.h / 2 - 3 + dy.round() as i32,
-                6,
-                6,
-            );
-            self.hud.draw.rect(tip, [r, g, b, alpha]);
+            self.hud.draw.arc(ring, rel, [214, 44, 30, alpha]);
         }
     }
 
@@ -1503,7 +1551,7 @@ impl Running {
         let text = person_hud::status_text(message, screen.0);
         let r = person_hud::status_rect(screen, &text);
         self.hud.draw.shadow(r, 2);
-        self.hud.draw.boxed(r, theme::LINEN, 2);
+        self.hud.draw.boxed(r, theme::GROUND, 2);
         self.hud.draw.text(r.x + 8, r.y + 4, 1, theme::INK, &text);
     }
 
@@ -1533,7 +1581,7 @@ impl Running {
         let lit = self.wheel.picked().or(self.last_group_key.map(|(n, _)| n));
         for (t, r) in tiles.iter().zip(rects) {
             self.hud.draw.shadow(r, 2);
-            self.hud.draw.boxed(r, theme::LINEN, 2);
+            self.hud.draw.boxed(r, theme::GROUND, 2);
             if lit == Some(t.label % 10) {
                 self.hud.draw.border(r, 2, theme::WELD);
             }
@@ -1550,11 +1598,11 @@ impl Running {
                 } else {
                     theme::WODE
                 },
-                theme::LINEN_DK,
+                theme::LINE,
             );
             self.hud
                 .draw
-                .meter(bar(y + 7), t.morale, theme::INK_MUTED, theme::LINEN_DK);
+                .meter(bar(y + 7), t.morale, theme::INK_MUTED, theme::LINE);
         }
     }
 
@@ -1569,12 +1617,12 @@ impl Running {
             self.hud.draw.shadow(r, 2);
             self.hud
                 .draw
-                .boxed(r, if lit { theme::WELD } else { theme::LINEN }, 2);
+                .boxed(r, if lit { theme::WELD } else { theme::GROUND }, 2);
             self.hud.draw.text(
                 r.x + person_hud::WHEEL_PAD,
                 r.y + person_hud::WHEEL_PAD / 2,
                 1,
-                theme::INK,
+                if lit { theme::EDGE } else { theme::INK },
                 slice.label(),
             );
         }
@@ -1582,14 +1630,14 @@ impl Running {
         let (dx, dy) = (cx + (k.x * 80.0) as i32, cy + (k.y * 50.0) as i32);
         self.hud
             .draw
-            .rect(Rect::new(dx - 4, dy - 4, 8, 8), theme::INK);
+            .rect(Rect::new(dx - 4, dy - 4, 8, 8), theme::EDGE);
         self.hud
             .draw
             .rect(Rect::new(dx - 3, dy - 3, 6, 6), theme::MADDER);
         let line = person_hud::wheel_line(self.wheel.picked(), screen.0);
         let r = person_hud::wheel_line_rect(screen, &line);
         self.hud.draw.shadow(r, 2);
-        self.hud.draw.boxed(r, theme::LINEN, 2);
+        self.hud.draw.boxed(r, theme::GROUND, 2);
         self.hud
             .draw
             .text(r.x + 8, r.y + (r.h - th) / 2, 1, theme::INK, &line);
@@ -1607,6 +1655,15 @@ fn show_hud_knob() -> bool {
 fn show_wheel_knob() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("GC_SHOW_WHEEL").is_some_and(|v| v != "0"))
+}
+
+/// A soft edge of `color` round the whole `screen`, `alpha` (to 255) at the rim.
+fn edge(draw: &mut gc_ui::draw::DrawList, screen: (i32, i32), alpha: f32, [r, g, b]: [u8; 3]) {
+    let alpha = alpha.clamp(0.0, 255.0).round() as u8;
+    if alpha > 0 {
+        let whole = Rect::new(0, 0, screen.0, screen.1);
+        draw.inner(whole, person_feel::edge_depth(screen), [r, g, b, alpha]);
+    }
 }
 
 #[cfg(test)]
@@ -1662,17 +1719,10 @@ mod tests {
                 }
                 inside(person_hud::status_rect(screen, &text), line);
             }
-            for i in 0..16 {
-                let rel = i as f32 / 16.0 * std::f32::consts::TAU;
-                let r = person_feel::marker_rect(screen, rel);
-                inside(r, "marker");
-                // Never under the hero panel in the bottom-left corner.
-                let panel = Rect::new(0, screen.1 - 126, person_hud::PANEL_W + 8, 126);
-                assert!(r.intersect(panel).is_none(), "marker {i} on the panel");
-            }
-            for (r, _) in person_feel::edge_bands(screen, 1.0, 200.0) {
-                inside(r, "edge band");
-            }
+            let ring = person_feel::marker_ring(screen);
+            inside(ring, "markers");
+            let panel = Rect::new(0, screen.1 - 126, person_hud::PANEL_W + 8, 126);
+            assert!(ring.intersect(panel).is_none(), "markers on the panel");
         }
     }
 

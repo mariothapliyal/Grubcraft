@@ -157,22 +157,24 @@ pub(crate) fn atlas(cell: usize) -> Vec<(u32, u32, Vec<u8>)> {
     for _ in 1..MIPS {
         let (pw, ph, prev) = levels.last().expect("a first level");
         let (pw, ph) = (*pw as usize, *ph as usize);
-        let (nw, nh) = (pw / 2, ph / 2);
-        let mut next = vec![0u8; nw * nh * 4];
-        for y in 0..nh {
-            for x in 0..nw {
-                for k in 0..4 {
-                    let at = |dx: usize, dy: usize| {
-                        u32::from(prev[((2 * y + dy) * pw + 2 * x + dx) * 4 + k])
-                    };
-                    next[(y * nw + x) * 4 + k] =
-                        ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8;
-                }
-            }
-        }
-        levels.push((nw as u32, nh as u32, next));
+        let next = halve(prev, pw, ph);
+        levels.push((pw as u32 / 2, ph as u32 / 2, next));
     }
     levels
+}
+
+/// The next smaller copy of an RGBA picture `w` by `h`.
+pub(crate) fn halve(from: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut to = Vec::with_capacity((w / 2) * (h / 2) * 4);
+    for y in 0..h / 2 {
+        for x in 0..w / 2 {
+            for k in 0..4 {
+                let at = |dx, dy| u32::from(from[((2 * y + dy) * w + 2 * x + dx) * 4 + k]);
+                to.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8);
+            }
+        }
+    }
+    to
 }
 
 #[cfg(test)]

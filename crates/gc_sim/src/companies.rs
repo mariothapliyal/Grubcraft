@@ -52,7 +52,7 @@ use crate::events::Event;
 use crate::generals::near;
 use crate::hamlets::{MAX_HAMLETS, Quote, Refused, nearest_fighting};
 use crate::regiments::{RegimentHandle, hash_handle};
-use crate::relations::{Deed, Ledger, Stance};
+use crate::relations::{Deed, Ledger, START_LIKING, Stance};
 use crate::{GRUBFOLK, MAX_PARTIES, PlayerId, StateHasher, TICKS_PER_SECOND, UnitId};
 
 /// The most companies a match has.
@@ -227,6 +227,9 @@ pub struct Companies {
     pub(crate) kin: Ledger,
     /// What orders did this tick, told with the second's events.
     told: Vec<Event>,
+    /// What they ask, in percent of their prices, when an Omen changed it
+    /// (see [`crate::omens`]).
+    percent: Option<u32>,
 }
 
 impl Companies {
@@ -284,6 +287,9 @@ impl Companies {
             h.u8(c.provoked);
         }
         self.kin.hash_into(h);
+        if let Some(percent) = self.percent {
+            h.u32(percent);
+        }
     }
 }
 
@@ -309,14 +315,15 @@ fn scaled((grub, marrow): (u32, u32), percent: u32) -> Quote {
 
 impl crate::World {
     /// Set out the companies `setups` at their homes, their own (Grubfolk),
-    /// in a match with the world's parties.
-    pub(crate) fn lay_out_companies(&mut self, setups: &[CompanySetup]) {
+    /// in a match with the world's parties, asking `percent` of their prices.
+    pub(crate) fn lay_out_companies(&mut self, setups: &[CompanySetup], percent: u32) {
         if setups.is_empty() || !self.stances.is_world(GRUBFOLK) {
             return;
         }
         let n = setups.len().min(MAX_COMPANIES);
         self.companies.list = Vec::with_capacity(n);
-        self.companies.kin = Ledger::new(n);
+        self.companies.kin = Ledger::new(n, START_LIKING);
+        self.companies.percent = (percent != 100).then_some(percent.min(1000));
         self.companies.told = Vec::with_capacity(4 * MAX_COMPANIES);
         for (k, s) in setups.iter().take(n).enumerate() {
             let mut regiments = [None; 1 + MAX_ROSTER];
@@ -403,6 +410,7 @@ impl crate::World {
         let cheat = kin.remembers(k, player, Deed::BrokeContract)
             || kin.remembers(k, player, Deed::KinBroke);
         let mark = if cheat { CHEAT_PERCENT } else { 100 };
+        let mark = mark * self.companies.percent.unwrap_or(100) / 100;
         let fee = scaled(rule.fee, percent * mark / 100);
         let upkeep = scaled(rule.upkeep, mark);
         CompanyQuote {
@@ -427,7 +435,7 @@ impl crate::World {
         // All of it: its units' own supply is counted once they are the
         // player's.
         let supply = u32::from(self.companies.list[k].setup.kind.rule().supply);
-        if c.supply_used(&self.regiments, player) + supply > c.structures.supply_cap(player) {
+        if !c.has_supply(&self.regiments, player, supply) {
             return Err(Refused::NoSupply);
         }
         if !c.economy.can_afford(player, q.grub, q.marrow) {

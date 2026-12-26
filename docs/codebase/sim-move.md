@@ -24,6 +24,7 @@ near a fight by `bodies.rs`. A regiment is a rectangle: centre, facing, files wi
 | `nav.rs` | The walking grid (`Grid`), searches (`Search`), routes per regiment (`Nav`), smoothing |
 | `nav_cells.rs` | `Cells<T>`: a grid layer in runs of 4,096 cells shared by `Arc` until written |
 | `nav_reblock.rs` | Changing the grid in a match: buildings, gates, floods, bridges, frost, burnt woods |
+| `nav_sector.rs` | The costs between a sector's portals (`SectorSearch`), which the links are made of: straight off over plain ground, else a search with a ring of buckets |
 | `gates.rs` | Gate settings, and opening and shutting doors each tick |
 | `brigades.rs` | Regiments ordered together marching as one body along one track |
 | `formation.rs` | Block sizes, soldier slots, plain group moves (`group_move`) |
@@ -170,8 +171,15 @@ player has used all of them a Shift order is refused and an attack-move marches 
 - Fog of war (Conquest): 32 tiles edge to edge, each regiment and building every `SIGHT_EVERY` 4
   ticks. A sighting lingers 3 seconds. Fog banks halve it.
 - Buildings watch as `Post`s, collected and counting-sorted into cells every tick.
-- Sight is by distance only. Hills do not block it (planned in docs 20 and 10, not built).
-- The game's fog picture is separate: `World::sight` gives circles, `gc_game/src/fog.rs` paints them
+- Enemy buildings stay as last seen (`remembered.rs`): one that goes out of a party's sight is kept
+  for it till it sees the spot. Show and order by `Structures::known`, `recall` and `missed_on`; plain
+  `iter` and `get` tell the truth. `World::sees_building` is sight at this moment.
+- Hills and thick woods block it (`lines.rs`): `Terrain::clear_line` from eye to eye, at most 64
+  looks along a line, the same both ways. `Vision::behind` marks who has somebody in reach but the
+  ground between; with no fog a regiment is looked at every `LINES_EVERY` 8 ticks.
+- The traits Scout, Stealthy, Antennae and Tall (`tricks.rs`) scale the spotting distances.
+- The game's fog picture is separate: `World::looks` gives where each side looks from,
+  `gc_game/src/fog.rs` paints what they see (`Terrain::survey`)
   four times a second. It can differ a little from the simulation at a block's corners.
 - `Regiments` never read sight directly. Ask `sees`, `faces` (also heard in the dark) or `hidden`.
 
@@ -245,7 +253,7 @@ player has used all of them a Shift order is refused and an attack-move marches 
 | `steer_tests.rs` | the hand-steered hero |
 | `tests/determinism.rs`, `gc_replay/tests/goldens.rs` | hashes on every platform and across versions |
 | `tests/no_alloc_in_tick.rs`, `tests/no_floats.rs` | no heap in a tick, no floats |
-| `tests/fork.rs` | a copied world plays on exactly like the original |
+| `tests/fork.rs` | a cloned world plays on exactly like the original; scratch worlds |
 | `gc_map/tests/marches.rs` | a report, not a gate: march times over 42 marches (`--ignored --nocapture`) |
 | `gc_map/tests/ford_crossing.rs` | ten regiments over a ford, nobody on deep water |
 | stress `gated-towns`, `brigade-*`, `rally-point`, `make-way` | real roster and buildings; run with `STRESS=name scripts/pre-pr-check.sh` |

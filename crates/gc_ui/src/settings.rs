@@ -1,5 +1,6 @@
 //! Player settings, saved as RON in the user's config folder.
 
+use crate::keys::Bindings;
 use std::path::{Path, PathBuf};
 
 use gc_platform::logln;
@@ -88,7 +89,10 @@ impl GraphicsPreset {
 
     /// One line for the Settings screen: what the preset costs and what it is
     /// for (at most about 100 characters, the screen's width).
-    pub fn describe(self) -> &'static str {
+    pub fn describe(self, realistic: bool) -> &'static str {
+        if realistic {
+            return self.describe_realistic();
+        }
         match self {
             GraphicsPreset::Battery => {
                 "Battery: half the GPU left idle; the world may draw as low as half size, a third of the effects."
@@ -101,6 +105,25 @@ impl GraphicsPreset {
             }
             GraphicsPreset::Ultra => {
                 "Ultra: High plus relief, bark, rain rings, lens ghosts. For a recent GPU; it eases off if frames lag."
+            }
+        }
+    }
+
+    /// The same for the realistic look, which every preset draws. How fine the
+    /// textures are follows the preset the game was started at.
+    fn describe_realistic(self) -> &'static str {
+        match self {
+            GraphicsPreset::Battery => {
+                "Battery: no grass blades, few plants, plain shadows, softer picture. Finer textures need a restart."
+            }
+            GraphicsPreset::Balanced => {
+                "Balanced: a little grass, fewer plants, plain shadows. Texture detail changes after a restart."
+            }
+            GraphicsPreset::High => {
+                "High: most of the grass and all the plants, full textures. Texture detail changes after a restart."
+            }
+            GraphicsPreset::Ultra => {
+                "Ultra: everything, with soft shadows and sunbeams. For a recent GPU; it eases off if frames lag."
             }
         }
     }
@@ -129,6 +152,8 @@ impl GraphicsPreset {
 /// (the menu cannot know: it has no GPU).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GraphicsStatus {
+    /// The game draws the realistic look, whose presets differ in other ways.
+    pub realistic: bool,
     /// Ultra is in the Graphics stepper: the GPU times its passes and is not
     /// a software renderer, so the governor can hold it to the frame time.
     pub ultra_offered: bool,
@@ -153,6 +178,29 @@ pub fn scale_for(asked: f32, size: (u32, u32)) -> f32 {
 
 /// Frame caps; 0 means uncapped.
 pub const FRAME_CAPS: [u16; 4] = [30, 60, 120, 0];
+
+/// When plates stand over regiments ([`crate::plates`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlateShow {
+    Always,
+    /// In fights, and over what is selected or under the mouse.
+    #[default]
+    InFights,
+    /// Only while Alt is held.
+    OnAlt,
+}
+
+impl PlateShow {
+    pub const ALL: [PlateShow; 3] = [PlateShow::Always, PlateShow::InFights, PlateShow::OnAlt];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PlateShow::Always => "Always",
+            PlateShow::InFights => "In fights",
+            PlateShow::OnAlt => "Holding Alt",
+        }
+    }
+}
 
 /// Contextual hints show in this many matches, then stop for good
 /// (docs/08-ui-ux.md#onboarding).
@@ -190,6 +238,8 @@ pub struct Settings {
     pub larger_text: bool,
     pub reduced_shake: bool,
     pub hints: bool,
+    /// When regiments show their plates; holding Alt shows them all.
+    pub unit_plates: PlateShow,
     /// The bird's-eye camera eases into its pans and zooms.
     pub smooth_camera: bool,
     /// How fast keys and screen edges pan, percent of the standard speed.
@@ -199,9 +249,10 @@ pub struct Settings {
     /// How many matches have been started with hints on offer, counted up
     /// to [`HINT_MATCHES`]: contextual hints show in the first few only.
     pub hint_matches: u8,
-    /// Take command of a hero in first person (docs/46). Off by default
-    /// until the whole mode has landed.
-    pub take_command: bool,
+    /// F6 plays the selected hero in first or third person (docs/46). It was
+    /// `take_command`, off by default: a new name, so that files saved with
+    /// that off have it on.
+    pub hero_view: bool,
     /// Mouse look speed in first person, percent of the standard speed.
     pub look_speed: u16,
     /// Mouse up looks down in first person.
@@ -218,6 +269,9 @@ pub struct Settings {
     /// the Play screen's Rejoin button after a crash or restart; empty for
     /// none. The password is never saved.
     pub last_game: String,
+    /// What gets this player's place in that game back from any address
+    /// ([`crate::lobby::Network::pass`]), in hexadecimal; empty for none.
+    pub last_pass: String,
     /// Look for a newer build of the game on the main menu and offer to
     /// install it (downloaded zips only).
     pub check_for_updates: bool,
@@ -226,6 +280,8 @@ pub struct Settings {
     /// The last lobby hosted here, or `None` if there was none (kept by the
     /// lobby).
     pub host: Option<HostMemory>,
+    /// The keys the player has moved ([`crate::keys`]).
+    pub keys: Bindings,
 }
 
 impl Default for Settings {
@@ -252,20 +308,23 @@ impl Default for Settings {
             larger_text: false,
             reduced_shake: false,
             hints: true,
+            unit_plates: PlateShow::default(),
             smooth_camera: true,
             pan_speed: 100,
             edge_scroll: true,
             hint_matches: 0,
-            take_command: false,
+            hero_view: true,
             look_speed: 100,
             look_invert_y: false,
             eye_fov: 75,
             guard_toggle: false,
             sprint_toggle: false,
             last_game: String::new(),
+            last_pass: String::new(),
             check_for_updates: true,
             skirmish: SkirmishMemory::default(),
             host: None,
+            keys: Bindings::default(),
         }
     }
 }
@@ -306,7 +365,7 @@ impl Settings {
         self.player_name = self
             .player_name
             .chars()
-            .filter(|&c| crate::draw::typable(c))
+            .filter(|&c| crate::keys::sayable(c))
             .take(16)
             .collect();
         crate::lobby::cut_name(&mut self.player_name);
@@ -318,11 +377,14 @@ impl Settings {
             .filter(|&c| crate::draw::typable(c))
             .take(64)
             .collect();
+        self.last_pass.retain(|c| c.is_ascii_hexdigit());
+        self.last_pass.truncate(32);
         self.ui_scale = self.ui_scale.clamp(75, 150);
         self.pan_speed = self
             .pan_speed
             .clamp(PAN_SPEEDS[0], PAN_SPEEDS[PAN_SPEEDS.len() - 1]);
         self.skirmish.sanitize();
+        self.keys.sanitize();
         for v in [
             &mut self.volume_master,
             &mut self.volume_music,
@@ -459,9 +521,10 @@ mod tests {
     #[test]
     fn every_preset_has_a_note_that_fits_the_settings_screen() {
         for g in GraphicsPreset::ALL {
-            let note = g.describe();
-            assert!(note.starts_with(g.name()), "{note}");
-            assert!(note.chars().count() <= 104, "{note}");
+            for note in [false, true].map(|realistic| g.describe(realistic)) {
+                assert!(note.starts_with(g.name()), "{note}");
+                assert!(note.chars().count() <= 104, "{note}");
+            }
         }
     }
 
@@ -536,9 +599,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
         // A file from before them loads with both off.
         let old = temp("old_toggles");
-        std::fs::write(&old, "(take_command: true)").unwrap();
+        std::fs::write(&old, "(take_command: false, reduced_shake: true)").unwrap();
         let o = Settings::load(&old);
-        assert!(o.take_command && !o.guard_toggle && !o.sprint_toggle);
+        assert!(o.reduced_shake && !o.guard_toggle && !o.sprint_toggle);
+        assert!(o.hero_view, "on, whatever the old switch said");
         let _ = std::fs::remove_file(&old);
     }
 

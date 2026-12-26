@@ -8,7 +8,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use gc_assets::{Kind, PackWriter, table_bytes};
-use gc_data::conquest::{BUILDING_SCHEMA, CONQUEST_UNIT_SCHEMA, POWER_SCHEMA};
+use gc_data::conquest::{
+    BUILDING_SCHEMA, CONQUEST_UNIT_SCHEMA, POWER_SCHEMA, RESEARCH_PATH, RESEARCH_SCHEMA,
+};
 use gc_data::{
     ANGLE_STEPS_PER_TURN, BUILDINGS_PATH, CONQUEST_UNITS_PATH, CREEPS_PATH, Faction, MANIFEST_PATH,
     NAME_BYTES, POWERS_PATH, UNIT_SCHEMA, UNITS_PATH, UnitRecord, WEAPON_DISCIPLINE, WEAPON_REACH,
@@ -86,26 +88,35 @@ pub struct Baked {
     pub buildings: usize,
     pub conquest_units: usize,
     pub powers: usize,
+    pub studies: usize,
     pub creeps: usize,
 }
 
 /// Bake everything under `data_dir` into a pack.
 pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
     let units_file = data_dir.join("units.ron");
-    let units = bake_units(&units_file)?;
+    let mut units = bake_units(&units_file)?;
     let tables = conquest::bake_rosters(data_dir, &units)?;
+    // A Field Battle's regiment does what its Conquest namesake does.
+    for u in &mut units {
+        if let Some(c) = tables.units.iter().find(|c| c.name() == u.name()) {
+            *u = u.with_tricks(c.stats.tricks());
+        }
+    }
     let creeps = bake_units(&data_dir.join("creeps.ron"))?;
     let units_table = table_bytes(UNIT_SCHEMA, &units);
     let creeps_table = table_bytes(UNIT_SCHEMA, &creeps);
     let buildings_table = table_bytes(BUILDING_SCHEMA, &tables.buildings);
     let conquest_table = table_bytes(CONQUEST_UNIT_SCHEMA, &tables.units);
     let powers_table = table_bytes(POWER_SCHEMA, &tables.powers);
+    let research_table = table_bytes(RESEARCH_SCHEMA, &tables.research);
 
     let data_hash = data_hash(&[
         (UNITS_PATH, &units_table),
         (BUILDINGS_PATH, &buildings_table),
         (CONQUEST_UNITS_PATH, &conquest_table),
         (POWERS_PATH, &powers_table),
+        (RESEARCH_PATH, &research_table),
         (CREEPS_PATH, &creeps_table),
     ]);
 
@@ -114,6 +125,7 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
     pack.add(BUILDINGS_PATH, Kind::Table, &buildings_table);
     pack.add(CONQUEST_UNITS_PATH, Kind::Table, &conquest_table);
     pack.add(POWERS_PATH, Kind::Table, &powers_table);
+    pack.add(RESEARCH_PATH, Kind::Table, &research_table);
     pack.add(CREEPS_PATH, Kind::Table, &creeps_table);
     pack.add(MANIFEST_PATH, Kind::Blob, &data_hash);
     Ok(Baked {
@@ -123,6 +135,7 @@ pub fn bake(data_dir: &Path) -> Result<Baked, BakeError> {
         buildings: tables.buildings.len(),
         conquest_units: tables.units.len(),
         powers: tables.powers.len(),
+        studies: tables.research.len(),
         creeps: creeps.len(),
     })
 }
@@ -220,7 +233,13 @@ fn unit_record(file: &Path, def: &Stats, points: u16) -> Result<UnitRecord, Bake
             | (u8::from(def.discipline) * WEAPON_DISCIPLINE),
         points,
         reserved: 0,
-    };
+        tricks: [0; 2],
+    }
+    .with_tricks(match def.counts_as {
+        Some(rosters::CountsAs::Armoured) => gc_data::tricks::ARMOURED,
+        Some(rosters::CountsAs::Monster) => gc_data::tricks::MONSTER | gc_data::tricks::TALL,
+        None => 0,
+    });
     gc_data::validate_stats(&record).map_err(|why| bad(why.into()))?;
     Ok(record)
 }
@@ -349,7 +368,7 @@ mod tests {
         let hex: String = baked.data_hash.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(
             hex,
-            "bd427d25665de6f02e5257f5cf4068a327abe16f033fd01d264aef58c5c0a407"
+            "581c9b83fd79818ca4ec7c96c9c03a274d800e64869e3fad0cd92e1ddc1bc00a"
         );
     }
 
@@ -366,6 +385,33 @@ mod tests {
         let baked = bake(&dir).unwrap();
         assert!(baked.units >= 4);
         assert!(baked.buildings >= 4 && baked.conquest_units >= 4);
+    }
+
+    /// Every ability the simulation works by name (`gc_data::tricks`) is on
+    /// some troop of the rosters, marked built, and none is misspelt.
+    #[test]
+    fn every_trick_is_a_troops() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let baked = bake(&dir).unwrap();
+        let store = aligned(&baked.pack);
+        let bytes = &bytemuck::cast_slice::<u128, u8>(&store)[..baked.pack.len()];
+        let pack = Pack::parse(bytes).unwrap();
+        let data = GameData::from_pack(&pack).unwrap();
+        let all = data
+            .conquest_units
+            .iter()
+            .fold(0, |b, u| b | u.stats.tricks());
+        for (name, bit) in gc_data::tricks::BY_NAME {
+            assert!(all & bit != 0, "nobody has {name}");
+        }
+        assert_eq!(all, gc_data::tricks::ALL);
+        // A Field Battle's regiment does what its Conquest namesake does.
+        for u in data.units {
+            let twin = data.conquest_units.iter().find(|c| c.name() == u.name());
+            if let Some(twin) = twin {
+                assert_eq!(u.tricks(), twin.stats.tricks(), "{}", u.name());
+            }
+        }
     }
 
     #[test]

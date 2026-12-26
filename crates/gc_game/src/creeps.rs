@@ -52,6 +52,17 @@ pub const BORROWED: [(&str, &str); 14] = [
     (RONIN[1], "Yumi Ashigaru"),
 ];
 
+/// The models made for the creeps, which they wear when the pack has them
+/// (the rest go by their own unit's name).
+const OWN: [(&str, &str); 6] = [
+    (GUTWORMS, "Gutworm"),
+    (BILE_TOADS, "Bile Toad"),
+    (MARROW_GOLEMS, "Marrow Golem"),
+    (HIRES[3], "Marrow Golem"),
+    (RIB_HARPIES, "Rib Harpy"),
+    (OLD_MOUTH, "Old Mouth"),
+];
+
 /// A ronin company's swords and bows (in `data/creeps.ron`).
 pub const RONIN: [&str; 2] = ["Ronin Blades", "Ronin Bows"];
 
@@ -68,13 +79,26 @@ const COMPANY_ROSTERS: [[&str; MAX_ROSTER]; 3] = [
 /// A lost caravan at a frontier site (also in `data/creeps.ron`).
 pub const CARAVAN: &str = "Grubfolk Caravan";
 
-/// The model name a unit called `name` is drawn with: its own, or for a
-/// creep without one the faction model it borrows.
+/// The model a unit called `name` is drawn with, by `find`: the creep's own
+/// if the pack has it, else [`model_name`]'s.
+fn model_for<M>(name: &str, find: impl Fn(&str) -> Option<M>) -> Option<M> {
+    let own = OWN.iter().find(|(unit, _)| *unit == name);
+    find(own.map_or(name, |&(_, own)| own)).or_else(|| find(model_name(name)))
+}
+
+/// The model name a unit called `name` is drawn with in a pack that has none
+/// of the creeps' own (and in its portrait): its own, or for a creep the
+/// faction model it borrows. [`model_of`] is what the field shows.
 pub fn model_name(name: &str) -> &str {
     BORROWED
         .iter()
         .find(|(unit, _)| *unit == name)
         .map_or(name, |&(_, borrowed)| borrowed)
+}
+
+/// The model of `models` a unit called `name` is drawn with ([`model_for`]).
+pub fn model_of(models: &gc_assets::model::Models<'_>, name: &str) -> Option<usize> {
+    model_for(name, |n| models.by_name(n))
 }
 
 /// Maps this many tiles a side or more (Large) have the Old Mouth.
@@ -161,6 +185,16 @@ pub fn hires_of(data: &GameData) -> [Option<UnitId>; gc_sim::hamlets::HIRE_KINDS
     HIRES.map(|name| unit_id(data, name))
 }
 
+/// How many mercenary companies `map` has.
+pub fn companies_on(map: &Map) -> usize {
+    match map.tiles {
+        t if t >= OLD_MOUTH_TILES => 3,
+        t if t >= COMPANY_TILES => 2,
+        _ => 0,
+    }
+    .min(MAX_COMPANIES)
+}
+
 /// The mercenary companies on `map` (docs/47 stage 3): none on a Small
 /// map, two on a Medium and three on a Large. The first camps at the map's
 /// company camp, the rest beside its hamlets (towns first, then bazaars,
@@ -173,12 +207,7 @@ pub fn companies_of(
     seed: u64,
     camps: &[CampSetup],
 ) -> Vec<CompanySetup> {
-    let n = match map.tiles {
-        t if t >= OLD_MOUTH_TILES => 3,
-        t if t >= COMPANY_TILES => 2,
-        _ => 0,
-    }
-    .min(MAX_COMPANIES);
+    let n = companies_on(map);
     let id = |name: &str| unit_id(data, name);
     let Some(captain) = id(COMPANY_CAPTAIN) else {
         return Vec::new();
@@ -276,7 +305,8 @@ pub fn hamlets_of(data: &GameData, map: &Map) -> Vec<HamletSetup> {
 /// turn (shuffled) so a map of four slots has one of every kind. The
 /// hermit's hollow is only there with Titan Events (`hermit`): it takes a
 /// drawn place in the turn, so a map of four slots then lacks one other
-/// kind. A lost caravan's attackers and a relic barrow's guard are camps
+/// kind. A guarded kind with no room for its camp gives way to the next
+/// unguarded one. A lost caravan's attackers and a relic barrow's guard are camps
 /// added to `camps` (none past [`MAX_CAMPS`]).
 pub fn sites_of(
     data: &GameData,
@@ -304,12 +334,12 @@ pub fn sites_of(
     let mut sites = Vec::new();
     for (n, o) in slots.enumerate() {
         let at = tile_centre(o.at);
-        let kind = kinds[n % kinds.len()];
+        let mut kind = kinds[n % kinds.len()];
         // The caravan's attackers stand off one of its sides; the barrow's
         // guard on it. Each post must be clear of the starts, as every
         // camp's is (see `camps_of`), and [`SITE_CAMPS_APART`] from the
-        // other camps; a guarded site with no such post, or no room left
-        // for its camp, is left out.
+        // other camps; where there is no such post, or no room left for
+        // its camp, the slot has the next kind with no guard instead.
         let (guard, offsets): (_, &[(i32, i32)]) = match kind {
             SiteKind::Caravan => (
                 CARAVAN_CAMP,
@@ -338,7 +368,16 @@ pub fn sites_of(
                 camps.push(camp_setup(data, post, guard));
                 Some((camps.len() - 1) as u16)
             }
-            _ => continue,
+            _ => {
+                let mut turn = (1..kinds.len()).map(|k| kinds[(n + k) % kinds.len()]);
+                // (One hermit is enough.)
+                let fits = |&k: &SiteKind| !guarded(k) && k != SiteKind::Hermit;
+                let Some(unguarded) = turn.find(fits) else {
+                    continue;
+                };
+                kind = unguarded;
+                None
+            }
         };
         sites.push(SiteSetup {
             at,
@@ -348,6 +387,11 @@ pub fn sites_of(
         });
     }
     sites
+}
+
+/// Whether a site of this kind has a camp by it.
+fn guarded(kind: SiteKind) -> bool {
+    matches!(kind, SiteKind::Caravan | SiteKind::Barrow)
 }
 
 /// A site's camp stands at least this far from any other camp, in tiles:
@@ -571,6 +615,21 @@ mod tests {
     }
 
     #[test]
+    fn a_creep_wears_its_own_model_where_there_is_one() {
+        let pack = |names: &'static [&'static str]| {
+            move |n: &str| names.iter().find(|&&m| m == n).copied()
+        };
+        let old = pack(&["Burrowers", "Grubfolk Militia", "Caravan"]);
+        let new = pack(&["Burrowers", "Gutworm", "Caravan", "Grubfolk Caravan"]);
+        assert_eq!(model_for(GUTWORMS, old), Some("Burrowers"));
+        assert_eq!(model_for(GUTWORMS, new), Some("Gutworm"));
+        assert_eq!(model_for(CARAVAN, old), Some("Caravan"));
+        assert_eq!(model_for(CARAVAN, new), Some("Grubfolk Caravan"));
+        assert_eq!(model_for(GARRISONS[1], old), Some("Grubfolk Militia"));
+        assert_eq!(model_for("Burrowers", new), Some("Burrowers"));
+    }
+
+    #[test]
     fn medium_maps_have_two_companies_large_three_and_small_none() {
         let data = crate::data::load();
         for (size, want) in [
@@ -636,8 +695,7 @@ mod tests {
                 .map(|o| tile_centre(o.at))
                 .collect();
             for s in &sites {
-                let guarded = matches!(s.kind, SiteKind::Caravan | SiteKind::Barrow);
-                assert_eq!(s.camp.is_some(), guarded, "{:?}", s.kind);
+                assert_eq!(s.camp.is_some(), guarded(s.kind), "{:?}", s.kind);
                 let Some(c) = s.camp else { continue };
                 let c = camps[usize::from(c)];
                 assert!(usize::from(s.camp.unwrap()) >= before);
