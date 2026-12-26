@@ -29,12 +29,6 @@ const SECTOR_HEAP: usize = (SECTOR * SECTOR) as usize * 8 + 8;
 /// Upper bound on cells in one route before smoothing.
 const CHAIN_CAPACITY: usize = 32_768;
 
-/// Searches trust their distance estimate this much (in quarters). 4 is
-/// plain A*, which finds the cheapest route: with ground priced by pace,
-/// a greedier search (5 finds routes within a quarter of the cheapest,
-/// faster) walked straight into woods it should have gone round.
-const GREED: u32 = 4;
-
 /// Scratch space for searches, reserved up front so ticks never allocate.
 #[derive(Clone)]
 pub(super) struct Search {
@@ -188,7 +182,10 @@ impl Search {
             let (x, y) = grid.xy(c);
             ((y - y0) * SECTOR + (x - x0)) as usize
         };
-        let h = |c: u32| to.map_or(0, |t| grid.estimate(c, t) * GREED / 4);
+        // The estimate as it is (plain A*, the cheapest route): with ground
+        // priced by pace, a greedier search walked straight into woods it
+        // should have gone round.
+        let h = |c: u32| to.map_or(0, |t| grid.estimate(c, t));
         self.heap.clear();
         let l0 = local(from);
         self.seen[l0] = self.stamp;
@@ -320,7 +317,7 @@ impl Search {
                 grid.node_cell[n as usize]
             }
         };
-        let h = |n: u32| grid.estimate(cell_of(n), to) * GREED / 4;
+        let h = |n: u32| grid.estimate(cell_of(n), to);
 
         self.link(grid, grid.sector_of(from), from, berth);
         self.node_heap.clear();
