@@ -145,7 +145,7 @@ The order of the checks matters: text entry, chat, first person, turning a build
 - `Selection`, `Card` and `HoverCard` take their health bar from hit points (`hp`, from `World::health_of`), which the breaking point marked on it is a percent of too. The words beside it count soldiers, or hit points for a single body.
 - Units that never rout have a morale stat of 0, so `morale_points` is 0 for them.
 - A replay is watched with the same HUD. Every action must check `watching`.
-- `Tab`, `L`, `G`, `F9`, `F10`, `F12` and `C` (credits) are sandbox or developer keys: `sandbox_tools_on` in `sandbox_tools.rs` keeps them to the sandbox and replays, and `HELP_GROUPS` lists them in its last group, which a match leaves out.
+- `Tab`, `L`, `\`, `F9`, `F10`, `F12` and `C` (credits) are sandbox or developer keys: `sandbox_tools_on` in `sandbox_tools.rs` keeps them to the sandbox and replays, and `HELP_GROUPS` lists them in its last group, which a match leaves out.
 - The overlay box, with the last message in it, is hidden while the menu, the match report or the showroom is open.
 - A grid slot's label is the whole name. `hud::label_lines` breaks it over two lines to fit the button, and shortens it only when two lines are not enough. A slot with a `price` has it at the top right, beside the key, in place of the picture.
 - The Guide's "See also" rows are plain text. They do not open the entry they name.

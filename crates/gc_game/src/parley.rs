@@ -38,7 +38,7 @@ use crate::hamlet_marks::{self, ATTACK_WARNING, CONFIRM_SECS};
 use crate::hud::Armed;
 use crate::{Running, buildings, from_fx_vec, fx_vec};
 
-/// The grid slots the actions take: Q, W, E and R.
+/// The grid slots the actions take: Q, T, E and R.
 pub const SLOT_BUY: usize = 0;
 pub const SLOT_SELL: usize = 1;
 pub const SLOT_GIFT: usize = 2;

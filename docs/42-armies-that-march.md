@@ -1053,7 +1053,7 @@ Along the road the army's middle kept within 4 tiles of the drawn line.
 
 ### What it does not do yet
 
-- An attack-move (`A`) cannot be drawn: a road is always a plain move.
+- An attack-move (`G`) cannot be drawn: a road is always a plain move.
 - The army forms its shape at each waypoint as it passes (it does not
   halt there, but a line re-dresses at every bend). A road drawn with
   many sharp bends close together, or more than five, is followed by

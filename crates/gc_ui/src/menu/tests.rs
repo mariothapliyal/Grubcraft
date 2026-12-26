@@ -1319,17 +1319,17 @@ fn the_controls_page_takes_a_key_warns_of_a_clash_and_swaps() {
     assert_eq!(h.menu.screen(), Screen::Settings);
     // A free key is taken at once.
     h.click("Move");
-    h.key(|i| i.key = Some(Some("KeyG")));
-    assert_eq!(h.menu.settings().keys.key(Action::Slot1), "KeyG");
+    h.key(|i| i.key = Some(Some("KeyK")));
+    assert_eq!(h.menu.settings().keys.key(Action::Slot1), "KeyK");
     // A used one names the other action and waits for Swap.
     h.click("Move");
-    h.key(|i| i.key = Some(Some("KeyW")));
-    assert!(h.has("W is already Attack."));
-    assert_eq!(h.menu.settings().keys.key(Action::Slot1), "KeyG");
+    h.key(|i| i.key = Some(Some("KeyT")));
+    assert!(h.has("T is already Attack."));
+    assert_eq!(h.menu.settings().keys.key(Action::Slot1), "KeyK");
     h.click_last("Swap");
     let keys_now = &h.menu.settings().keys;
-    assert_eq!(keys_now.key(Action::Slot1), "KeyW");
-    assert_eq!(keys_now.key(Action::Slot2), "KeyG");
+    assert_eq!(keys_now.key(Action::Slot1), "KeyT");
+    assert_eq!(keys_now.key(Action::Slot2), "KeyK");
     // A key nothing can go on says so; one the game used says what for.
     h.click("Move");
     h.key(|i| i.key = Some(None));

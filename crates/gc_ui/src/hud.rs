@@ -65,7 +65,7 @@ const GRID_WIDTH: i32 = 348;
 pub const GRID_COLS: usize = 4;
 pub const GRID_ROWS: usize = 3;
 pub const GRID_SLOTS: usize = GRID_COLS * GRID_ROWS;
-/// A hero's two abilities take the A and S slots (docs/44).
+/// A hero's two abilities take the G and H slots (docs/44).
 pub const HERO_SLOT_FIRST: usize = 4;
 pub const HERO_ABILITIES: usize = 2;
 const GRID_GAP: i32 = 4;
@@ -280,11 +280,11 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
             ("K", "Place buildings"),
             ("Del", "Remove under mouse"),
             ("Shift+Del", "Clear the field"),
-            ("T", "Tune stats"),
+            ("'", "Tune stats"),
             ("Shift+R", "Reload Field types"),
             ("Shift+V", "Show hidden"),
             ("Shift+H", "Hero preview"),
-            ("G", "Show blocked ground"),
+            ("\\", "Show blocked ground"),
             ("L", "AI lens"),
             ("F9", "Change the light"),
             ("F12", "Change the weather"),

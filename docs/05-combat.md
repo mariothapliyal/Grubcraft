@@ -28,13 +28,13 @@ Kept deliberately small. Every order is on the same hotkey for every regiment.
 |---|---|---|
 | Move | right-click / `Q` | Move in current formation, keep facing toward travel |
 | Move and face | right-drag | Drag a line: sets position, frontage width and facing (Total War's signature control) |
-| Attack | right-click enemy / `W` | Engage target, or attack-move to a point |
-| Hold | `S` | Halt where you stand and face; fight only what reaches you. **Built:** [Hold, Skirmish and Run](#hold-skirmish-and-run) |
+| Attack | right-click enemy / `T` | Engage target, or attack-move to a point |
+| Hold | `H` | Halt where you stand and face; fight only what reaches you. **Built:** [Hold, Skirmish and Run](#hold-skirmish-and-run) |
 | Burn | `E` | Set the woods or scrub beside the selection alight: the fire spreads with the wind, burns anyone in it (4 hit points a second for each burning tile touched, and morale) and dies in the rain ([32](32-changing-land.md#woods-that-burn-idea-2)) |
 | Torches | `X` | At night: light or put out the selection's torches (seen from afar, see further, can't be ambushed; [32](32-changing-land.md)). Charges need no key: closing at speed charges |
 | Skirmish / Brace | `Z` (toggle) | **Brace is built:** spears and pikes set against a charge ([below](#brace-and-fall-back)). **Skirmish is built:** shooters step back from approaching melee ([below](#hold-skirmish-and-run)) |
 | Formation | `R` (or `F`, cycle) | Line / Tight / Loose / Shield wall (shields only) / Column / Wedge (only regiments that can wedge), then Line again. See [Weapons and formations](#weapons-and-formations) |
-| Run | `D` or double right-click | 150% pace for up to 8 s, then **Winded** for 10 s (70% pace, 85% melee blows). **Built:** [Hold, Skirmish and Run](#hold-skirmish-and-run). `C` still plants stakes in Conquest |
+| Run | `Y` or double right-click | 150% pace for up to 8 s, then **Winded** for 10 s (70% pace, 85% melee blows). **Built:** [Hold, Skirmish and Run](#hold-skirmish-and-run). `C` still plants stakes in Conquest |
 | Fall back | `V` | Pull out of the fight in good order: back 8 tiles at half pace, still facing the foe ([below](#brace-and-fall-back)). Retreat toward the nearest friendly structure comes with Conquest |
 
 Keys follow the fixed 4 × 3 command grid; abilities take the middle row (see [08 · UI and UX](08-ui-ux.md#screen-layout-1080p-reference)).
@@ -172,13 +172,13 @@ Two orders for the fight itself (adapted from Mount & Blade, [decision 28](14-de
 
 ## Hold, Skirmish and Run
 
-Three orders for the fight, built 2026-11-20 and all in the simulation, so they play out the same way every time. Hold is on `S`, Run on `D` (or double right-click), and Skirmish on `Z`, which shares the Brace slot. Column and Wedge are formations on the `R` cycle ([Weapons and formations](#weapons-and-formations)).
+Three orders for the fight, built 2026-11-20 and all in the simulation, so they play out the same way every time. Hold is on `H`, Run on `Y` (or double right-click), and Skirmish on `Z`, which shares the Brace slot. Column and Wedge are formations on the `R` cycle ([Weapons and formations](#weapons-and-formations)).
 
-**Hold** (`S`, the grid slot labelled "Hold"):
+**Hold** (`H`, the grid slot labelled "Hold"):
 
 - Halts the regiment where it stands. It fights only what reaches it, turning to face it. It never presses after a foe, never steps aside for friends, never goes round a crowded fight to another side, and doesn't press back in after a foe pushed out of reach.
 - A foe that outfights it drives it back at half the usual pace.
-- Any move, attack, fall back or run lifts it, and `S` again lifts it. It can be set while deploying. It is refused on a wall and when the regiment is routing or falling back. A regiment that routs loses its Hold (and a column or wedge that routs rallies in Line at its own width).
+- Any move, attack, fall back or run lifts it, and `H` again lifts it. It can be set while deploying. It is refused on a wall and when the regiment is routing or falling back. A regiment that routs loses its Hold (and a column or wedge that routs rallies in Line at its own width).
 - Stress (real data): Yari Ashigaru attacked by Oni-Bound gave 4.9 tiles before breaking when free, and 2.0 when held.
 
 **Skirmish** (`Z`, only for regiments that shoot):
@@ -188,7 +188,7 @@ Three orders for the fight, built 2026-11-20 and all in the simulation, so they 
 - A held skirmisher stands (Hold wins). Retuning a unit so it no longer shoots turns Skirmish off.
 - Stress (real data, on open ground with room behind them): Yumi Ashigaru attacked by Bone Pikes (2.75 tiles/s) were caught after 6.4 s standing and 26.8 s skirmishing. They lost 90 hit points in the first 20 s standing and none skirmishing, and shot off 45 against 75 in 40 s. Against Gravewardens (2.5 tiles/s) they were caught at 7.0 s against 39.0 s, lost 120 against none, and shot 31 against 76. With their backs to the map's edge, a wall or a wood they have nowhere to step to and are caught much sooner.
 
-**Run** (`D`, or two right-clicks within 350 ms):
+**Run** (`Y`, or two right-clicks within 350 ms):
 
 - Marches at 150% pace for up to 8 seconds, then is **winded** for 10 seconds: 70% pace, and 85% melee blow damage while winded.
 - The run ends early, and winding starts, when the regiment arrives, meets a foe or routs.

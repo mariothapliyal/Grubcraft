@@ -42,9 +42,9 @@
 //! Conquest, your stores. The bottom bar has a minimap (click or drag to move the camera, right-click
 //! to send the selection there) and an army tray of regiment cards (click to
 //! select, Shift-click to toggle, double-click to centre). The command grid
-//! has Q (move), W (attack; on open ground it advances) and A (advance), each
+//! has Q (move), T (attack; on open ground it advances) and G (advance), each
 //! followed by a left-click, and R (formation). Hold Shift on a right-click
-//! (or the click after Q, W or A) to queue the order after the ones a
+//! (or the click after Q, T or G) to queue the order after the ones a
 //! regiment already has, up to four; an order without Shift replaces them.
 //! Badges on the screen edge point at your regiments and buildings under attack,
 //! ambushes and routs that are out of view; click one or press Space to look there.
@@ -69,7 +69,7 @@
 //! but they see further and can't be ambushed. Banners show morale: blinking amber is wavering,
 //! white is routing (no orders until it rallies), grey is shattered.
 //! Regiments find their own way around cliffs and deep water; a selected
-//! regiment's route shows as a dotted line, and G shows the ground no
+//! regiment's route shows as a dotted line, and \ shows the ground no
 //! regiment can cross.
 //! Woods and tall grass hide regiments (docs/20-ambushes.md): enemies your
 //! side can't see aren't drawn, yours that the enemy can't see carry a
@@ -94,14 +94,14 @@
 //! follow the camera (quieter and panned by distance). M mutes everything, N
 //! turns the music off or on. Battle music fades in as regiments engage.
 //!
-//! Camera: arrow keys / screen edges / two-finger scroll pan; mouse wheel or
+//! Camera: W A S D / arrow keys / screen edges / two-finger scroll pan; mouse wheel or
 //! pinch zooms; Alt + middle-drag, two-finger rotate, or `,` and `.` turn the view;
 //! middle-click or Home resets the rotation; ` (backquote) or F11 toggles the
 //! dev overlay and prints memory by subsystem;
-//! Y, with a regiment selected, rides with it: the camera hangs just above
+//! ;, with a regiment selected, rides with it: the camera hangs just above
 //! head height behind its rear ranks, looking where it faces, so you feel
 //! you are in the line, and selecting and ordering work as usual (in a
-//! replay too). Y or Esc again, or any pan, zoom or rotate (arrow keys,
+//! replay too). ; or Esc again, or any pan, zoom or rotate (W A S D, arrow keys,
 //! screen edges, scrolling, the wheel, a pinch or twist, middle-drag, a click
 //! on the minimap), brings back the bird's-eye view over that regiment. A
 //! regiment that shatters or is destroyed hands the view back by itself; a
@@ -588,12 +588,12 @@ const PLATE_HEIGHT: f32 = 0.05;
 /// The command grid's default keys, slot by slot (`gc_ui::keys::Action`).
 const GRID_CODES: [KeyCode; gc_ui::hud::GRID_SLOTS] = [
     KeyCode::KeyQ,
-    KeyCode::KeyW,
+    KeyCode::KeyT,
     KeyCode::KeyE,
     KeyCode::KeyR,
-    KeyCode::KeyA,
-    KeyCode::KeyS,
-    KeyCode::KeyD,
+    KeyCode::KeyG,
+    KeyCode::KeyH,
+    KeyCode::KeyY,
     KeyCode::KeyF,
     KeyCode::KeyZ,
     KeyCode::KeyX,
@@ -652,7 +652,7 @@ const ROUTE_DOT_SPACING: f32 = 1.2;
 const ROUTE_DOT: [f32; 3] = [0.22, 0.04, 0.22];
 const ROUTE_END: [f32; 3] = [0.7, 0.05, 0.7];
 const MAX_ROUTE_DOTS: usize = 400;
-/// Colour of ground no regiment can cross, when shown (G).
+/// Colour of ground no regiment can cross, when shown (\).
 const BLOCKED_COLOR: [u8; 4] = [70, 16, 22, 0];
 const BLOCKED_MARK: [f32; 3] = [0.3, 0.04, 0.3];
 /// Raised a little so steep ground doesn't hide it.
@@ -1046,7 +1046,7 @@ struct Running {
     graphics_told: Option<(gc_ui::settings::GraphicsPreset, u8, bool, bool)>,
     /// Whether the AI lens is showing (L).
     lens: bool,
-    /// Marks over ground no regiment can cross, and whether to show them (G).
+    /// Marks over ground no regiment can cross, and whether to show them (\).
     blocked_marks: Vec<BoxInstance>,
     /// The occluders of the renderer's contact field, kept between fills.
     occluders: Vec<gc_render::Occluder>,
@@ -1239,7 +1239,7 @@ struct Sandbox {
     /// from one placing to the next).
     building_turn: u8,
     building: BuildingId,
-    /// What the panel shows: its own text, the stats panel (T) or the
+    /// What the panel shows: its own text, the stats panel (') or the
     /// credits (C).
     page: SandboxPage,
     /// The row chosen on the stats panel, kept from one opening to the next.

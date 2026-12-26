@@ -222,12 +222,12 @@ macro_rules! actions {
 // The grid's slots come first, in the grid's order.
 actions! {
     Slot1, Grid, Plain, "KeyQ", "Move";
-    Slot2, Grid, Plain, "KeyW", "Attack";
+    Slot2, Grid, Plain, "KeyT", "Attack";
     Slot3, Grid, Plain, "KeyE", "Burn";
     Slot4, Grid, Plain, "KeyR", "Formation";
-    Slot5, Grid, Plain, "KeyA", "Advance, ability 1";
-    Slot6, Grid, Plain, "KeyS", "Hold, ability 2";
-    Slot7, Grid, Plain, "KeyD", "Run";
+    Slot5, Grid, Plain, "KeyG", "Advance, ability 1";
+    Slot6, Grid, Plain, "KeyH", "Hold, ability 2";
+    Slot7, Grid, Plain, "KeyY", "Run";
     Slot8, Grid, Plain, "KeyF", "Formation (second)";
     Slot9, Grid, Plain, "KeyZ", "Brace";
     Slot10, Grid, Plain, "KeyX", "Torches";
@@ -238,7 +238,7 @@ actions! {
     SaveShape, Battle, Shift, "KeyO", "Save army shape";
     Alert, Battle, Plain, "Space", "Jump to alert";
     IdleWorker, Battle, Any, "F1", "Idle worker, Scroll";
-    Scroll, Battle, Any, "KeyH", "Marshal's Scroll";
+    Scroll, Battle, Any, "Slash", "Marshal's Scroll";
     Guide, Battle, Any, "KeyU", "Guide, raise wall";
     Report, Battle, Plain, "KeyJ", "Match report";
     BuildMenu, Battle, Any, "KeyB", "Build menu";
@@ -259,7 +259,7 @@ actions! {
     TurnRight, Camera, Any, "Period", "Turn view right";
     ResetView, Camera, Any, "Home", "Reset view";
     BigMap, Camera, Shift, "KeyM", "Large map";
-    Ride, Camera, Plain, "KeyY", "Ride a regiment";
+    Ride, Camera, Plain, "Semicolon", "Ride a regiment";
     Group1, Armies, Each, "Digit1", "Group 1";
     Group2, Armies, Each, "Digit2", "Group 2";
     Group3, Armies, Each, "Digit3", "Group 3";
@@ -296,8 +296,19 @@ impl Action {
     }
 }
 
+/// W, A, S and D pan the map as well as the four pan actions' own keys, for
+/// as long as the player has put no action on them: each letter and the
+/// pan action it stands in for.
+pub const PAN_LETTERS: [(&str, Action); 4] = [
+    ("KeyW", Action::PanUp),
+    ("KeyA", Action::PanLeft),
+    ("KeyS", Action::PanDown),
+    ("KeyD", Action::PanRight),
+];
+
 /// Keys that do something no table changes, for the Controls page.
 pub const FIXED: &[(&str, &str)] = &[
+    ("W A S D", "Pan the map, like the arrows"),
     ("Esc", "Cancel, or the menu"),
     ("Enter", "Chat; finish a wall"),
     ("Tab", "Next type or side"),
@@ -308,20 +319,21 @@ pub const FIXED: &[(&str, &str)] = &[
     ("WASD, Q, E, 1, 2, H", "In hero view: walk, orders, keys"),
     ("Shift+F2-F5", "Saved views (Ctrl: save)"),
     ("F9-F12", "Light, weather, overlay"),
-    ("I, K, T, L, G, C", "Sandbox tools"),
+    ("I, K, ', L, \\, C", "Sandbox tools"),
 ];
 
 /// What a key does for the game when no action is on it, for the keys a
 /// player might put an action on without knowing.
 pub fn fixed_use(key: &str) -> Option<&'static str> {
     Some(match key {
+        "KeyW" | "KeyA" | "KeyS" | "KeyD" => "panning the map",
         "F6" => "Hero view",
         "F9" | "F10" => "the light",
         "F11" | "Backquote" => "the numbers overlay",
         "F12" => "the weather",
         "Minus" | "Equal" => "the game's speed",
-        "KeyI" | "KeyK" | "KeyT" | "KeyL" | "KeyG" | "Delete" | "Backspace" | "BracketLeft"
-        | "BracketRight" => "a sandbox tool",
+        "KeyI" | "KeyK" | "Quote" | "KeyL" | "Backslash" | "Delete" | "Backspace"
+        | "BracketLeft" | "BracketRight" => "a sandbox tool",
         _ => return None,
     })
 }
@@ -358,22 +370,35 @@ impl Bindings {
         }
     }
 
+    /// The pan `key` stands in for: W, A, S or D with no action of its own.
+    pub fn pan_for(&self, key: &str) -> Option<Action> {
+        let pan = PAN_LETTERS.iter().find(|p| p.0 == key)?.1;
+        self.resolve(key, Mods::default()).is_none().then_some(pan)
+    }
+
     /// The action a press of `key` with `mods` held does.
     pub fn resolve(&self, key: &str, mods: Mods) -> Option<Action> {
         Action::ALL
             .iter()
             .copied()
             .filter(|&a| a.with().accepts(mods) && self.key(a) == key)
-            .min_by_key(|a| a.with().rank())
+            // A key the player chose beats another action's default.
+            .min_by_key(|a| (a.with().rank(), !self.keys.contains_key(a.id())))
     }
 
     /// The key the game's handler is to read for a press of `key`: the
-    /// default key of the action bound here, nothing where an action has
-    /// moved away, or else `key` itself. With nothing moved it is always
-    /// `key`.
+    /// default key of the action bound here, a pan's for a free W, A, S or D
+    /// without Ctrl, nothing where an action has moved away, or else `key`
+    /// itself.
     pub fn translate<'a>(&self, key: &'a str, mods: Mods) -> Option<&'a str> {
         if let Some(a) = self.resolve(key, mods) {
             return Some(a.default_key());
+        }
+        // With Ctrl (or Cmd) it is a chord, not a pan.
+        if !mods.ctrl
+            && let Some(pan) = self.pan_for(key)
+        {
+            return Some(pan.default_key());
         }
         let moved = Action::ALL
             .iter()
@@ -474,7 +499,9 @@ impl Bindings {
     }
 
     /// Drop, with a log line each, the entries naming an action or a key
-    /// this build doesn't know.
+    /// this build doesn't know. Then, where a key the player chose is now
+    /// another action's default, move that action to the key the player's
+    /// one left, as binding it would have.
     pub fn sanitize(&mut self) {
         self.keys.retain(|id, key| {
             let ok = (Action::ALL.iter()).any(|a| a.id() == id && a.may_go_on(key));
@@ -485,6 +512,34 @@ impl Bindings {
         });
         self.letters
             .retain(|key, ch| known(key).is_some() && ch.chars().count() == 1);
+        for &chosen in Action::ALL {
+            if !self.keys.contains_key(chosen.id()) {
+                continue;
+            }
+            let key = self.key(chosen).to_string();
+            for other in self.clashes(chosen, &key) {
+                if self.keys.contains_key(other.id()) {
+                    continue;
+                }
+                // The key `chosen` left; where another chosen action holds
+                // that one, the key it left in turn, and so on.
+                let mut free = chosen.default_key();
+                for _ in Action::ALL {
+                    let holders = self.clashes(other, free);
+                    if holders.is_empty() {
+                        if other.may_go_on(free) {
+                            self.put(other, free);
+                        }
+                        break;
+                    }
+                    let Some(&next) = holders.iter().find(|h| self.keys.contains_key(h.id()))
+                    else {
+                        break;
+                    };
+                    free = next.default_key();
+                }
+            }
+        }
     }
 }
 
@@ -547,7 +602,9 @@ pub fn fill(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// The four panning keys as one: "Arrows" while they are the arrow keys.
+/// The panning keys as one: the four letters while all are free, as this
+/// keyboard prints them, then the pan actions' own keys ("Arrows" while they
+/// are the arrow keys).
 fn pan_label() -> String {
     let all = [
         Action::PanUp,
@@ -556,11 +613,20 @@ fn pan_label() -> String {
         Action::PanRight,
     ];
     let shown = all.map(label);
-    if shown == ["Up", "Left", "Down", "Right"] {
+    let own = if shown == ["Up", "Left", "Down", "Right"] {
         "Arrows".into()
     } else {
         shown.join(" ")
-    }
+    };
+    SHOWN.with(|s| {
+        let b = s.borrow();
+        if PAN_LETTERS.iter().all(|p| b.pan_for(p.0).is_some()) {
+            let letters: String = PAN_LETTERS.iter().map(|p| b.key_label(p.0)).collect();
+            format!("{letters} or {}", own.to_lowercase())
+        } else {
+            own
+        }
+    })
 }
 
 #[cfg(test)]
@@ -576,12 +642,14 @@ mod tests {
     }
 
     #[test]
-    fn the_default_table_hands_every_press_on_unchanged() {
+    fn the_default_table_hands_every_press_on_unchanged_but_w_a_s_and_d() {
         let b = Bindings::default();
         let others = ["Escape", "Enter", "Tab", "NumpadAdd", "Pause"];
         for key in KEYS.iter().map(|k| k.0).chain(others) {
             for m in every_mods() {
-                assert_eq!(b.translate(key, m), Some(key), "{key} {m:?}");
+                let pan = PAN_LETTERS.iter().find(|p| p.0 == key && !m.ctrl);
+                let want = pan.map_or(key, |p| p.1.default_key());
+                assert_eq!(b.translate(key, m), Some(want), "{key} {m:?}");
             }
         }
     }
@@ -598,12 +666,12 @@ mod tests {
     #[test]
     fn a_moved_key_acts_on_its_new_place_and_not_its_old() {
         let mut b = Bindings::default();
-        b.bind(Action::Slot1, "KeyG");
+        b.bind(Action::Slot1, "KeyK");
         let plain = Mods::default();
-        assert_eq!(b.resolve("KeyG", plain), Some(Action::Slot1));
-        assert_eq!(b.translate("KeyG", plain), Some("KeyQ"));
+        assert_eq!(b.resolve("KeyK", plain), Some(Action::Slot1));
+        assert_eq!(b.translate("KeyK", plain), Some("KeyQ"));
         assert_eq!(b.translate("KeyQ", plain), None);
-        assert_eq!(b.label(Action::Slot1), "G");
+        assert_eq!(b.label(Action::Slot1), "K");
         b.reset();
         assert!(b.is_default());
     }
@@ -612,7 +680,7 @@ mod tests {
     /// modifier, its new key does it, and nothing else changes.
     #[test]
     fn a_move_takes_the_whole_of_an_action_and_nothing_more() {
-        let free = "KeyG";
+        let free = "KeyK";
         for &a in Action::ALL {
             let mut b = Bindings::default();
             b.bind(a, free);
@@ -628,7 +696,9 @@ mod tests {
                 if was {
                     assert_eq!(old, None, "{a:?} {m:?}");
                 } else {
-                    assert_eq!(old, Some(a.default_key()), "{a:?} {m:?}");
+                    let before = Bindings::default();
+                    let want = before.translate(a.default_key(), m);
+                    assert_eq!(old, want, "{a:?} {m:?}");
                 }
             }
         }
@@ -637,12 +707,13 @@ mod tests {
     #[test]
     fn a_clash_swaps_the_two() {
         let mut b = Bindings::default();
-        assert_eq!(b.clashes(Action::Slot1, "KeyW"), [Action::Slot2]);
-        b.bind(Action::Slot1, "KeyW");
+        assert_eq!(b.clashes(Action::Slot1, "KeyT"), [Action::Slot2]);
+        b.bind(Action::Slot1, "KeyT");
         assert_eq!(b.key(Action::Slot2), "KeyQ");
         // Ctrl+A and A live side by side.
         assert_eq!(b.clashes(Action::Slot5, "KeyA"), []);
         // A group's Ctrl saves it, so it wants both.
+        b.bind(Action::Slot5, "KeyA");
         let both = [Action::Slot5, Action::WholeArmy];
         assert_eq!(b.clashes(Action::Group1, "KeyA"), both);
         // Shift+F2 is a saved view's.
@@ -650,18 +721,46 @@ mod tests {
         assert_eq!(b.key(Action::BigMap), "KeyM");
         // Escape can't be taken.
         b.bind(Action::Slot1, "Escape");
-        assert_eq!(b.key(Action::Slot1), "KeyW");
+        assert_eq!(b.key(Action::Slot1), "KeyT");
     }
 
     #[test]
     fn unknown_names_in_the_file_are_dropped() {
         let mut b: Bindings =
-            ron::from_str(r#"(keys: {"Slot1": "KeyG", "Nope": "KeyH", "Slot2": "Escape"})"#)
+            ron::from_str(r#"(keys: {"Slot1": "KeyK", "Nope": "KeyH", "Slot2": "Escape"})"#)
                 .unwrap();
         b.sanitize();
-        assert_eq!(b.key(Action::Slot1), "KeyG");
-        assert_eq!(b.key(Action::Slot2), "KeyW");
+        assert_eq!(b.key(Action::Slot1), "KeyK");
+        assert_eq!(b.key(Action::Slot2), "KeyT");
         assert_eq!(b.keys.len(), 1);
+    }
+
+    /// A settings file from before the grid left W, A, S and D.
+    #[test]
+    fn a_chosen_key_keeps_its_action_when_a_new_default_lands_on_it() {
+        let read = |text: &str| {
+            let mut b: Bindings = ron::from_str(text).unwrap();
+            b.sanitize();
+            b
+        };
+        let plain = Mods::default();
+        // Nothing chosen: every new default arrives.
+        assert_eq!(read("(keys: {})"), Bindings::default());
+        // Move on T, now Attack's: Attack takes the Q that Move left.
+        let b = read(r#"(keys: {"Slot1": "KeyT"})"#);
+        assert_eq!(b.resolve("KeyT", plain), Some(Action::Slot1));
+        assert_eq!(b.key(Action::Slot2), "KeyQ");
+        // Move and Attack swapped by hand: both stay, and W is Move's.
+        let b = read(r#"(keys: {"Slot1": "KeyW", "Slot2": "KeyQ"})"#);
+        assert_eq!(b.translate("KeyW", plain), Some("KeyQ"));
+        assert_eq!(b.translate("KeyQ", plain), Some("KeyT"));
+        assert_eq!(b.translate("KeyS", plain), Some("ArrowDown"));
+        // Swapped with the Scroll or Ride by hand: Hold and Run still land on
+        // a key of their own, the one the other left in turn.
+        let b = read(r#"(keys: {"Slot1": "KeyH", "Scroll": "KeyQ"})"#);
+        assert_eq!(b.key(Action::Slot6), "Slash");
+        let b = read(r#"(keys: {"Slot1": "KeyY", "Ride": "KeyQ"})"#);
+        assert_eq!(b.key(Action::Slot7), "Semicolon");
     }
 
     #[test]
@@ -673,7 +772,7 @@ mod tests {
         assert_eq!(b.label(Action::Slot1), "A");
         show(&b);
         assert_eq!(fill("press {Slot1} or {Power1}"), "press A or F2");
-        assert_eq!(fill("{Pan}, {no} {"), "Arrows, {no} {");
+        assert_eq!(fill("{Pan}, {no} {"), "WASD or arrows, {no} {");
         b.bind(Action::Slot2, "Numpad4");
         show(&b);
         assert_eq!(
