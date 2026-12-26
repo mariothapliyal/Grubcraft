@@ -4231,15 +4231,13 @@ mod tests {
                 || ["Grubfolk ", "Haystack", "Market Stall", "Wattle Fence"]
                     .iter()
                     .any(|p| n.starts_with(p))
-                // Small things `props` draws none of yet (a plain chip, the
-                // other shots, the Ancestors' standard, torches), and sites
-                // as marks.
+                // Small things `props` draws none of yet: a plain chip, the
+                // other shots, the Ancestors' standard and the torches. (The
+                // Bloodseep is a landmark.)
                 || ["Chips", "Standard Ancestors"].contains(&n)
-                || [
-                    "Shots ", "Torch", "Beacon", "Bloodseep", "Hidden Way Hut", "Holding",
-                ]
-                .iter()
-                .any(|p| n.starts_with(p))
+                || ["Shots ", "Torch", "Bloodseep"]
+                    .iter()
+                    .any(|p| n.starts_with(p))
         };
         let lost: Vec<&str> = (models.models.iter().enumerate())
             .filter(|(m, r)| r.is_still() && !dressed.contains(m))
