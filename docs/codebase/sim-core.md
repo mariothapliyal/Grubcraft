@@ -136,7 +136,7 @@ What it costs, on the cloud container of 2026-12-21: the recorded 6,000-soldier 
 
 ## Tests that guard what
 
-In `crates/gc_sim/tests` unless said otherwise:
+In `crates/gc_sim/tests` unless said otherwise (`tests/common/` holds the helpers they share: giving an order, putting a regiment or a building on the field, running the clock):
 
 - **The rules of the house:** `determinism` (a golden hash), `no_floats`, `no_alloc_in_tick`, `fork`.
 - **Fighting:** `combat`, `weapons`, `plough`, `lines_push`, `brace_and_fall_back`, `holding`, `morale`, `veterancy`, `champions`, `generals`, `ambush`.
