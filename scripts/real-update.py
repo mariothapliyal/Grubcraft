@@ -1,22 +1,21 @@
-"""Not for main: build this commit as version 0.2.0 and update it from the
-real, public release."""
+"""Not for main: download the public version OLD, as a player has it, and let
+it update itself to the public version NEW."""
 import importlib.util, os, pathlib, shutil, subprocess, sys, time
 REPO = pathlib.Path(__file__).resolve().parent.parent
 os.chdir(REPO)
 MAC = sys.platform == "darwin"
-p = REPO / "Cargo.toml"
-p.write_bytes(p.read_bytes().replace(b'version = "0.2.1"', b'version = "0.2.0"', 1))
-env = dict(os.environ, GRUBCRAFT_UPDATES="versions")
-subprocess.run(["bash", "scripts/bundle-macos.sh"] if MAC else ["pwsh", "scripts/bundle-windows.ps1"], env=env, check=True)
+OLD, NEW = os.environ["OLD"], os.environ["NEW"]
+name = "Grubcraft-macOS.zip" if MAC else "Grubcraft-Windows.zip"
+got = REPO / "target" / name; got.parent.mkdir(exist_ok=True)
+subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", got, f"https://github.com/mariothapliyal/grubcraft/releases/download/v{OLD}/{name}"], check=True)
 play = REPO / "target" / "real"; play.mkdir()
 if MAC:
-    subprocess.run(["ditto", "-x", "-k", "target/Grubcraft-macOS.zip", play], check=True)
+    subprocess.run(["ditto", "-x", "-k", got, play], check=True)
     game = play / "Grubcraft.app/Contents/MacOS/grubcraft"; art = play / "Grubcraft.app/Contents/Resources/art"; old = play / ".Grubcraft-old.app"
 else:
-    shutil.unpack_archive("target/Grubcraft-Windows.zip", play)
+    shutil.unpack_archive(got, play)
     game = play / "Grubcraft/grubcraft.exe"; art = play / "Grubcraft/art"; old = play / "Grubcraft/.update-old.txt"
-for f in sorted(art.glob("*.zst"), key=lambda f: f.stat().st_size)[:2]:
-    f.unlink()
+before = {f.name: f.stat().st_size for f in art.iterdir()}
 (play / "s").mkdir()
 env = dict(os.environ, GRUBCRAFT_SETTINGS=str(play / "s/settings.ron"), GRUBCRAFT_NO_DIALOGS="1")
 def update():
@@ -25,7 +24,7 @@ def update():
     text = (play / "said.txt").read_text(errors="replace"); print(text, "ended with", code, flush=True)
     return code, text
 code, said = update()
-assert code == 0 and "updating to Grubcraft 0.2.1" in said
+assert code == 0 and f"updating to Grubcraft {NEW}" in said
 log = play / "s/logs/grubcraft.log"
 until = time.time() + 600
 while time.time() < until and (old.exists() or not log.exists() or "memory at frame 10" not in log.read_text(errors="replace")):
@@ -38,4 +37,5 @@ if MAC:
     subprocess.run(["codesign", "--verify", "--deep", "--strict", play / "Grubcraft.app"], check=True)
 code, said = update()
 assert code == 0 and "already the newest" in said
+assert {f.name: f.stat().st_size for f in art.iterdir()} == before, "the art changed"
 print("REAL UPDATE OK")

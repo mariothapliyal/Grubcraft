@@ -3,7 +3,8 @@ on:
   push:
     branches: [claude/project-thread-r32q40-realupdate]
 env:
-  RUSTFLAGS: -D warnings
+  OLD: 0.2.1
+  NEW: 0.2.2
 jobs:
   real:
     name: Real update (${{ matrix.os }})
@@ -11,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, targets: aarch64-apple-darwin x86_64-apple-darwin }
+          - { os: macos-15 }
           - { os: windows-latest }
     runs-on: ${{ matrix.os }}
     defaults:
@@ -19,8 +20,4 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/rust
-        with:
-          targets: ${{ matrix.targets }}
-      - uses: ./.github/actions/art
       - run: $(command -v python3 || command -v python) scripts/real-update.py
