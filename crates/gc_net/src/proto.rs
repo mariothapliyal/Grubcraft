@@ -263,6 +263,11 @@ fn read_faction(r: &mut Reader) -> Option<Faction> {
     Faction::from_u8(r.u8()?)
 }
 
+/// Which slot of the lobby a message is about.
+fn read_seat(r: &mut Reader) -> Option<u8> {
+    r.u8().filter(|&s| usize::from(s) < MAX_PLAYERS)
+}
+
 fn read_slot(r: &mut Reader) -> Option<Slot> {
     Some(Slot {
         kind: match r.u8()? {
@@ -623,7 +628,7 @@ impl Msg {
                 pass: read_pass(&mut r)?,
             },
             1 => Msg::Welcome {
-                slot: r.u8().filter(|&s| usize::from(s) < MAX_PLAYERS)?,
+                slot: read_seat(&mut r)?,
             },
             2 => Msg::Refuse { reason: r.str()? },
             3 => Msg::Lobby(Box::new(LobbyWire {
@@ -636,7 +641,7 @@ impl Msg {
                 host_version: r.str()?,
             })),
             4 => Msg::Edit {
-                slot: r.u8()?,
+                slot: read_seat(&mut r)?,
                 edit: read_edit(&mut r)?,
             },
             5 => {
@@ -719,7 +724,7 @@ impl Msg {
                 yours: r.u8()?,
             },
             23 => Msg::Reopen {
-                slot: r.u8().filter(|&s| usize::from(s) < MAX_PLAYERS)?,
+                slot: read_seat(&mut r)?,
             },
             _ => return None,
         };

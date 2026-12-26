@@ -146,10 +146,7 @@ impl Running {
                             let p = from_fx_vec(at);
                             let spot = glam::Vec3::new(p.x, standing.height(p), p.y);
                             let (missile, shots) = told.unwrap_or_default();
-                            if !matches!(
-                                missile,
-                                Missile::Arrow | Missile::Bolt | Missile::Harpoon
-                            ) {
+                            if missile != Missile::Arrow && !missile.is_bolt() {
                                 let n = if missile.is_light() {
                                     crate::field::ARROWS_PER_VOLLEY.min(usize::from(shots))
                                 } else {

@@ -587,7 +587,7 @@ impl Running {
     /// banner and drum where nobody or the Clans hold it, whose cloth it is).
     fn holding_model(&self, n: usize, h: &Holding, height: f32) -> Option<(usize, f32)> {
         let props = &self.art.as_ref()?.props;
-        let faction = h.holder.map(|p| self.faction_of(p));
+        let faction = || h.holder.map(|p| self.faction_of(p));
         let own = match h.kind {
             HoldingKind::Beacon => {
                 let lit = (self.world.siege_beacons().iter())
@@ -596,11 +596,11 @@ impl Running {
             }
             HoldingKind::Hut { .. } => props.hut,
             HoldingKind::Ground | HoldingKind::Dam { .. } => {
-                (props.holding).filter(|_| faction.is_none_or(|f| f == Faction::EmberClans))
+                (props.holding).filter(|_| faction().is_none_or(|f| f == Faction::EmberClans))
             }
         };
         own.map(|model| (model, 1.0)).or_else(|| {
-            let model = props.standards[faction?.index()]?;
+            let model = props.standards[faction()?.index()]?;
             Some((model, height * STANDARD_TALLER / props::STANDARD_POLE))
         })
     }

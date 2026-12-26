@@ -117,6 +117,11 @@ impl Missile {
         matches!(self, Missile::Arrow | Missile::Spit | Missile::Splinter)
     }
 
+    /// Whether it is a tower's great bolt, of whatever make.
+    pub fn is_bolt(self) -> bool {
+        matches!(self, Missile::Bolt | Missile::Harpoon)
+    }
+
     /// Whether it leaves arrows standing where it fell.
     pub fn sticks(self) -> bool {
         self == Missile::Arrow

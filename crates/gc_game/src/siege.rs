@@ -791,7 +791,7 @@ impl Siege {
             && self.fx.sheets()
             && before.is_some_and(|old| !old.finished)
         {
-            push_latest(&mut self.grown, look);
+            push_latest(&mut self.grown, MAX_FALLS, look);
         }
         // The arrows in it do not hang where a broken wall was.
         if before.is_some_and(|old| old.model != look.model) {
@@ -1136,15 +1136,13 @@ impl Siege {
     ) {
         use gc_sim::structures::Trap;
         self.forget(structure);
-        if self.pits.len() == MAX_PITS {
-            self.pits.remove(0);
-        }
-        self.pits.push(Pit {
+        let pit = Pit {
             trap,
             at,
             color,
             since: self.time,
-        });
+        };
+        push_latest(&mut self.pits, MAX_PITS, pit);
         let p = up(at, y + 0.1);
         match trap {
             Trap::Mine => {
@@ -1200,7 +1198,7 @@ impl Siege {
     /// by what it is made of, and the crash.
     fn collapse(&mut self, look: Look) {
         if self.fx.sheets() {
-            push_latest(&mut self.downs, look);
+            push_latest(&mut self.downs, MAX_FALLS, look);
         }
         let centre = look.centre();
         let area = look.area();
@@ -1966,10 +1964,10 @@ impl Siege {
     }
 }
 
-/// Add `look`, and let the oldest of more than [`MAX_FALLS`] go.
-fn push_latest(to: &mut Vec<Look>, look: Look) {
-    to.push(look);
-    if to.len() > MAX_FALLS {
+/// Add `item`, and let the oldest of more than `cap` go.
+fn push_latest<T>(to: &mut Vec<T>, cap: usize, item: T) {
+    to.push(item);
+    if to.len() > cap {
         to.remove(0);
     }
 }
