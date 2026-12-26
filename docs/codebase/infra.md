@@ -223,7 +223,7 @@ All are used by CI, docs or the build. None is dead.
 ## Scripts and CI
 
 - `scripts/pre-pr-check.sh`: `--quick` is the check before a PR (tests only changed crates); without it, all the Linux checks a PR gets.
-- `scripts/bench-gate.py`: instruction counts against `baseline.json`, 5% allowed. `bench-retry.sh`: wall-clock budgets, best of three.
+- `scripts/bench-gate.py`: instruction counts against `baseline.json`, 5% allowed. `bench-retry.sh`: wall-clock budgets, best of three, and only a time a quarter over fails.
 - `scripts/rules-bump.py`: take the next `SIM_VERSION`, `FORMAT` or `PROTOCOL`. It edits those lines by exact pattern.
 - `scripts/bundle-macos.sh`, `bundle-windows.ps1`: the zips. `smoke-run.py`: runs the real game and reads its memory report.
 

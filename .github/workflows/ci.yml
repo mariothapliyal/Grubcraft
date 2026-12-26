@@ -167,10 +167,10 @@ jobs:
       # Shared macOS and Windows runners are too noisy to gate tick time on
       # (the same code has timed 1.2 to 2.8 ms p99 on macOS, and Windows
       # has failed all three tries just over budget, holding back a
-      # release): they only warn. Linux gates it as the best of three runs
-      # (scripts/bench-retry.sh: a real slowdown fails all three), and the
-      # instruction counts below (Linux) are the real guard against
-      # slowdowns. Memory and hashes are held on every system.
+      # release): they only warn. Linux fails only when a quarter over budget
+      # on all of three runs (scripts/bench-retry.sh), and the instruction
+      # counts below (Linux) are the real guard against slowdowns. Memory and
+      # hashes are held on every system.
       - name: Simulation benchmark and budgets
         if: matrix.release
         shell: bash
