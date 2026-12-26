@@ -31,9 +31,6 @@ struct Section {
 struct Slot {
     buffer: wgpu::Buffer,
     sections: Vec<Section>,
-    /// The `reset` count when the frame was copied in: a frame from before
-    /// the last reset is not added.
-    epoch: u32,
     /// Which frame that was (see [`GpuTimer::frame`]).
     frame: u64,
     /// Where the slot is: `FREE` to `COPIED` to `MAPPING` to `READY` (or
@@ -73,8 +70,9 @@ pub(crate) struct GpuTimer {
     /// The last frame read, and the timestamp at which it was done.
     last: u64,
     done: u64,
-    /// How many times the averages have been reset.
-    epoch: u32,
+    /// The last frame begun before the averages were reset: those up to it
+    /// are not added.
+    since: u64,
 }
 
 /// Each section's time summed over the frames read, for averages.
@@ -92,7 +90,7 @@ pub struct GpuTimes {
     /// Frames averaged.
     pub frames: u32,
     /// Each part's name ("world/terrain" for part of a pass) and average
-    /// milliseconds, in the order the frame draws them.
+    /// milliseconds, in the order the frame draws them. They may overlap.
     pub parts: Vec<(&'static str, f32)>,
     /// The GPU's time for the whole frame: while any of its passes was at
     /// work, and none of the frame before. (Not the passes added up: Apple's
@@ -134,7 +132,6 @@ impl GpuTimer {
                     mapped_at_creation: false,
                 }),
                 sections: Vec::new(),
-                epoch: 0,
                 frame: 0,
                 state: Arc::new(AtomicU8::new(FREE)),
             })
@@ -154,7 +151,7 @@ impl GpuTimer {
             frame: 0,
             last: 0,
             done: 0,
-            epoch: 0,
+            since: 0,
         })
     }
 
@@ -260,7 +257,6 @@ impl GpuTimer {
         // Swapped, so both keep their room and no frame allocates.
         std::mem::swap(&mut slot.sections, &mut self.sections);
         self.sections.clear();
-        slot.epoch = self.epoch;
         slot.frame = self.frame;
         slot.state.store(COPIED, Ordering::Release);
     }
@@ -293,9 +289,8 @@ impl GpuTimer {
                     let busy = busy(&slot.sections, ticks, &mut self.done);
                     let follows = slot.frame == self.last + 1;
                     self.last = slot.frame;
-                    if follows && slot.epoch == self.epoch {
-                        self.totals.busy += busy as f64 * self.period / 1e6;
-                        self.totals.add(&slot.sections, ticks, self.period);
+                    if follows && slot.frame > self.since {
+                        self.totals.add(&slot.sections, ticks, busy, self.period);
                     }
                 }
                 slot.buffer.unmap();
@@ -327,7 +322,7 @@ impl GpuTimer {
 
     pub fn reset(&mut self) {
         self.totals = Totals::default();
-        self.epoch = self.epoch.wrapping_add(1);
+        self.since = self.frame;
     }
 }
 
@@ -335,13 +330,11 @@ impl GpuTimer {
 /// `done`, when the frame before was; `done` becomes when this one was.
 fn busy(sections: &[Section], ticks: &[u64], done: &mut u64) -> u64 {
     let mut spans = [(0, 0); MAX_QUERIES as usize];
-    let mut n = 0;
-    for (s, span) in sections.iter().zip(&mut spans) {
+    let spans = &mut spans[..sections.len()];
+    for (s, span) in sections.iter().zip(&mut *spans) {
         let at = |query: u32| ticks.get(query as usize).copied().unwrap_or_default();
         *span = (at(s.from), at(s.to));
-        n += 1;
     }
-    let spans = &mut spans[..n];
     spans.sort_unstable();
     // (A frame wholly before the last one: the GPU's clock began again.)
     if spans.iter().all(|&(_, to)| to < *done) {
@@ -356,7 +349,8 @@ fn busy(sections: &[Section], ticks: &[u64], done: &mut u64) -> u64 {
 }
 
 impl Totals {
-    fn add(&mut self, sections: &[Section], ticks: &[u64], period: f64) {
+    fn add(&mut self, sections: &[Section], ticks: &[u64], busy: u64, period: f64) {
+        self.busy += busy as f64 * period / 1e6;
         // A frame where a part was not drawn has no time for it: count it as
         // nothing rather than leaving the average to the frames that drew it.
         for s in sections {
@@ -378,7 +372,7 @@ impl GpuTimes {
     /// One line a part, for the dev overlay and `--gpu-times`.
     pub fn lines(&self) -> Vec<String> {
         let mut out = vec![format!(
-            "GPU {:.2} ms a frame ({} frames)",
+            "GPU {:.2} ms a frame ({} frames); passes may overlap",
             self.total, self.frames
         )];
         for (name, ms) in &self.parts {
