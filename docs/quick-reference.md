@@ -90,7 +90,7 @@ Terms: **Grub** (common, from seeps), **Marrow** (rare, from veins). **Regiment*
 - Ember Clans Edicts (Honor): `F2` Rice Tax (25, +300 Grub). `F3` Forced March (20; press with regiments selected). `F4` Banner of the Ancestors (35; click ground; nearby regiments cannot rout 20 s). `F5` Ancestral Return (80, tier 3; click a finished Shrine). Needs a finished Ancestor Shrine.
 
 **Sandbox** (main menu Sandbox, or `grubcraft --sandbox`)
-- The Sandbox starts with the clock stopped: set out both sides, then press **Fight!** (or `P`). Placing and removing work while it is stopped.
+- The Sandbox starts with the clock stopped: set out both sides, then press **Fight!** (or `P`), which also puts the placing tool away. Placing and removing work while it is stopped.
 - `B` opens the panel. Beside each side a **You / Computer** switch says who plays it (press Computer again for the next level). **Clear field**, **x1 x3 x6** (regiments per click, side by side) and the tabs **Field types**, **All factions** and **Buildings**.
 - While placing, click to place and right-click a regiment or building to remove it. Placed regiments face the nearest enemy.
 - `[` `]` choose type. `K` places buildings. `Delete` removes under the mouse; `Shift+Delete` clears the field.

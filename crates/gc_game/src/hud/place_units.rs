@@ -189,8 +189,7 @@ impl Running {
     /// The panel's Fight / Pause button.
     pub(super) fn fight_or_pause(&mut self) {
         if self.can_place() {
-            self.paused = !self.paused;
-            self.sandbox.dirty = true;
+            self.set_paused(!self.paused);
             self.ui_sound(sounds::UiSound::Select);
         }
     }

@@ -288,7 +288,15 @@ fn plan(field: Rect, p: &PlacePicker) -> Option<Plan> {
             });
         }
     }
-    None
+    // A screen too small for every building still keeps the panel, with its
+    // tabs and buttons, and draws the rows there is room for.
+    let tier = Tier::Tiny;
+    (p.buildings && p.rows_top(w) + PAD + tier.row_h() <= room).then(|| Plan {
+        panel: Rect::new(field.x + INDENT, field.y + MARGIN, w, room),
+        tier,
+        reason: Vec::new(),
+        later: (wrapped_names.iter()).map(|_| Vec::new()).collect(),
+    })
 }
 
 /// The first `keep` of `lines`; when some are left out, the last kept one ends
@@ -808,7 +816,7 @@ pub(crate) fn draw(
         }
         if hot {
             tip = Some(PlaceTip {
-                id: 330 + i as u32,
+                id: 400 + i as u32,
                 anchor: b,
                 name: row.name.to_string(),
                 key: "click".into(),
@@ -1101,6 +1109,8 @@ mod tests {
         let panel = panel_rect(field, &p).unwrap();
         assert!(panel.bottom() <= field.bottom());
         assert!(row_rect(panel, tier(field, &p), &p, 32).bottom() <= panel.bottom());
+        // On a shorter one the panel stays, tabs and all.
+        assert!(panel_rect(Rect::new(0, 44, 1280, 360), &p).is_some());
     }
 
     #[test]

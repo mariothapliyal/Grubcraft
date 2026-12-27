@@ -64,6 +64,17 @@ impl Running {
         )
     }
 
+    /// Stop or start the clock. Starting it puts the placing tools away, so
+    /// that clicks select and order again.
+    pub(crate) fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        if !paused {
+            self.sandbox.placing = false;
+            self.sandbox.building_tool = false;
+        }
+        self.sandbox.dirty = true;
+    }
+
     /// Tab: command the next side. The selection belongs to the old side,
     /// so it is dropped; with the drill running, it leaves the new side alone.
     pub(crate) fn switch_side(&mut self) {
@@ -248,7 +259,7 @@ impl Running {
         let side = self.sandbox.side;
         let mut placed = false;
         for spot in spots {
-            if !self.world.nav().walkable(side, fx_vec(spot)) {
+            if !self.world.nav().standable(side, fx_vec(spot)) {
                 continue;
             }
             placed = true;
@@ -382,7 +393,7 @@ impl Running {
         let (width, depth) = stats.block_size_in(Formation::Line, stats.files, stats.models);
         let [cr, cg, cb] = color_of(&self.parties, self.sandbox.side);
         for spot in spots {
-            let color = if self.world.nav().walkable(self.sandbox.side, fx_vec(spot)) {
+            let color = if self.world.nav().standable(self.sandbox.side, fx_vec(spot)) {
                 [cr, cg, cb, 200]
             } else {
                 BLOCKED_COLOR

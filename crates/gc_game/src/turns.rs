@@ -880,6 +880,5 @@ fn is_edit(command: &gc_sim::Command) -> bool {
             | Command::SpawnStructure { .. }
             | Command::RemoveRegiment { .. }
             | Command::RemoveStructure { .. }
-            | Command::TuneUnit { .. }
     )
 }

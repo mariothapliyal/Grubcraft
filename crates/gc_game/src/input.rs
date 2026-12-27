@@ -398,8 +398,7 @@ impl ApplicationHandler for App {
                         KeyCode::KeyP | KeyCode::Pause if down && !event.repeat => {
                             let tick = r.world.tick_count();
                             let over = r.watching.as_ref().is_some_and(|w| w.over(tick));
-                            r.paused = pause_key_offline(r.paused, over);
-                            r.sandbox.dirty = true;
+                            r.set_paused(pause_key_offline(r.paused, over));
                         }
                         KeyCode::Minus | KeyCode::NumpadSubtract if down => {
                             r.speed = r.speed.saturating_sub(1);
@@ -1153,7 +1152,7 @@ impl Running {
             MenuAction::RestartForUpdate => self.quit = self.updater.restart(),
             // The clock stands until Fight!, so both sides can be set out.
             MenuAction::StartSandbox => {
-                self.start_match_then(MatchKind::Sandbox { roster: false }, |r| r.paused = true)
+                self.start_match_then(MatchKind::Sandbox { roster: false }, |r| r.paused = true);
             }
             MenuAction::OpenViewer => self.open_viewer("start"),
             MenuAction::OpenGuide => self.open_guide(),
