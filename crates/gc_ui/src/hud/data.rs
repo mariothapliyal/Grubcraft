@@ -401,6 +401,15 @@ pub enum HudEvent {
     /// A side of the Place panel was clicked (its place in
     /// [`PlacePicker::sides`]): place for, and command, that side.
     PlaceSide(usize),
+    /// A side's You / Computer switch in the Place panel: hand that side to
+    /// the computer (`true`, again for its next level) or take it back.
+    PlaceControl(usize, bool),
+    /// The Place panel's Fight / Pause button.
+    PlaceFight,
+    /// The Place panel's Clear field button.
+    PlaceClear,
+    /// Regiments a click is to put down, from the Place panel.
+    PlaceCount(usize),
     /// A tab of the Place panel was clicked (its place in
     /// [`PlacePicker::tabs`]): show that table's troops.
     PlaceTab(usize),

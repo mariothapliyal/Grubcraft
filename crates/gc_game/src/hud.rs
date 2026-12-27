@@ -1501,6 +1501,10 @@ impl Running {
             HudEvent::TogglePlacer => self.toggle_placer(),
             HudEvent::PlaceUnit(i) => self.place_unit(i),
             HudEvent::PlaceSide(i) => self.set_side(i as PlayerId),
+            HudEvent::PlaceControl(i, computer) => self.hand_side(i as PlayerId, computer),
+            HudEvent::PlaceFight => self.fight_or_pause(),
+            HudEvent::PlaceClear => self.clear_field(),
+            HudEvent::PlaceCount(n) => self.place_count(n),
             HudEvent::PlaceTab(i) => self.place_tab_to(i),
             HudEvent::PlaceFaction(i) => self.place_faction_to(i),
             HudEvent::ArmyShape(i) => self.pick_army_shape(i),
@@ -1656,7 +1660,8 @@ impl Running {
     /// Conquest's top bar for the side you command, on a field with an
     /// economy while the HUD is up.
     pub fn top_bar(&self) -> Option<TopBar> {
-        if !self.match_started || self.showroom.is_some() {
+        // The sandbox has no economy to count.
+        if !self.match_started || self.showroom.is_some() || self.can_place() {
             return None;
         }
         let b = self.world.bank(self.sandbox.side)?;

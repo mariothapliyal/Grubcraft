@@ -1191,6 +1191,7 @@ impl Sandbox {
             side: HUMAN,
             placing,
             unit: 0,
+            count: 1,
             building_tool: false,
             building_turn: 0,
             building: 0,
@@ -1232,6 +1233,8 @@ struct Sandbox {
     placing: bool,
     /// The type placed and tuned ([ and ]).
     unit: UnitId,
+    /// Regiments a click puts down, side by side.
+    count: usize,
     /// Left-click places buildings of `building` instead of selecting (K);
     /// [ and ] then choose the building.
     building_tool: bool,

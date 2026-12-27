@@ -275,7 +275,7 @@ pub const HELP_GROUPS: [(&str, &[HelpKey]); 3] = [
         &[
             ("Tab", "Next side (none selected)"),
             ("I", "Computer plays side"),
-            ("{BuildMenu}", "Place panel: Field types or any faction"),
+            ("{BuildMenu}", "Place panel: troops, who plays"),
             ("[ ]", "Choose the type"),
             ("K", "Place buildings"),
             ("Del", "Remove under mouse"),

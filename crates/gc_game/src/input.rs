@@ -950,6 +950,9 @@ impl Running {
                     .is_some_and(hud::Armed::put_down_by_right_click);
                 self.road_on = self.input.command && !aiming && !self.world.deploying();
             }
+            (MouseButton::Right, ElementState::Released) if self.remove_under_cursor() => {
+                self.input.right_down = None;
+            }
             (MouseButton::Right, ElementState::Released) => {
                 // A right-click puts down a power being aimed, and orders
                 // nothing; any other armed order it takes the place of.
@@ -1148,7 +1151,10 @@ impl Running {
             MenuAction::Quit => self.quit = true,
             MenuAction::Update => self.updater.install(),
             MenuAction::RestartForUpdate => self.quit = self.updater.restart(),
-            MenuAction::StartSandbox => self.start_match(MatchKind::Sandbox { roster: false }),
+            // The clock stands until Fight!, so both sides can be set out.
+            MenuAction::StartSandbox => {
+                self.start_match_then(MatchKind::Sandbox { roster: false }, |r| r.paused = true)
+            }
             MenuAction::OpenViewer => self.open_viewer("start"),
             MenuAction::OpenGuide => self.open_guide(),
             MenuAction::Copy(text) => {
