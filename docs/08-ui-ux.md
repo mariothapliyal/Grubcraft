@@ -199,7 +199,7 @@ A wavering or routing regiment plants its standard on the field, and its plate s
 ## Readability on the battlefield
 
 - **Regiment banner** above every regiment: faction colour, unit icon, small model-count bar, morale shown by banner state (upright, tilting when wavering, flat and white-flagged when routing).
-- **Team colour** is on banners and cloth. A selected regiment is marked in its team colour by brackets at its back corners and a line along its front, not by a solid plate. Settings > Accessibility has a colour-blind palette for them.
+- **Team colour** is on banners and cloth. It is worn on each model's painted parts, a little greyed; the rest of a soldier keeps his faction's own paint with only a breath of it. The Choir's crystal bodies are tinted more, because they have few painted parts. Planted banners, plates, marks and the minimap show the full colour. A selected regiment is marked in its team colour by brackets at its back corners and a line along its front, not by a solid plate. Settings > Accessibility has a colour-blind palette for them.
 - **Silhouettes first:** every unit type is identifiable by outline at the furthest zoom before Commander View.
 - **Ground decals** show formation previews while dragging, attack ranges on hover, chord triangles, vein networks, ability areas.
 - **Combat text is off by default.** Damage numbers clutter battles. You read the battle through models falling and banners tilting.

@@ -2869,25 +2869,38 @@ fn tone_of(byte: f32) -> f32 {
     return clamp((byte * 255.0 - 128.0) / 128.0, -1.0, 1.0);
 }
 
-// A man's cloth and lacquer lean to his side's colour (linear), dark cloth
-// the most, and none of it is black: sides are told apart by more than their
-// banners. `team` is how much of the surface wears the colour already.
-fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3<f32> {
-    let l = luma(albedo);
+// A side's colour (linear) as dye that keeps a surface's brightness (but a
+// near-black one's darkens it), `faded` (0 to 1) towards grey: red and violet
+// are so dark that their full dye is several times as vivid as cyan's.
+fn side_dye(side: vec3<f32>, faded: f32) -> vec3<f32> {
     let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
-    let lean = (1.0 - metal) * (1.0 - team) * (1.0 - smoothstep(0.10, 0.40, l));
-    return mix(albedo, hue * (l * 1.4 + 0.022), 0.34 * lean) + 0.008 * lean;
+    return mix(hue, vec3<f32>(1.0), faded);
 }
 
-// A man of glass is stained by his side: his body and the light in it are its
-// colour in the main, its brightest facets the least, and dark enough for what
-// glints on him to show. White glass would be a ghost of no side at dusk.
+// A man's cloth and lacquer keep their faction's own paint, with a breath of
+// his side's colour in the dark cloth, and none of it is black. The parts
+// that wear the colour (`team` is how much of the surface does) tell sides
+// apart.
+fn side_cloth(albedo: vec3<f32>, side: vec3<f32>, metal: f32, team: f32) -> vec3<f32> {
+    let l = luma(albedo);
+    let lean = (1.0 - metal) * (1.0 - team) * (1.0 - smoothstep(0.10, 0.40, l));
+    return mix(albedo, side_dye(side, 0.5) * (l * 1.4 + 0.022), 0.14 * lean) + 0.008 * lean;
+}
+
+// A man of glass is tinted by his side, his brightest facets the least, and
+// is dark enough for what glints on him to show: he has few painted parts,
+// and white glass would be a ghost of no side at dusk.
 fn side_glass(c: vec3<f32>, side: vec3<f32>, team: f32) -> vec3<f32> {
-    let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
     let l = luma(c);
     let facet = smoothstep(0.35, 0.8, l);
-    let stained = mix(c, hue * l, mix(0.62, 0.25, facet)) * mix(0.42, 0.62, facet);
+    let stained = mix(c, side_dye(side, 0.25) * l, mix(0.52, 0.25, facet)) * mix(0.42, 0.62, facet);
     return mix(stained, c, team);
+}
+
+// A side's colour as models wear it on their painted parts: a dyed
+// cloth's or an old enamel's, a little greyer than the marks and plates.
+fn side_worn_color(side: vec3<f32>) -> vec3<f32> {
+    return muted(side, 0.78);
 }
 
 // Old timber and pitch in a building's shade would be holes in the picture:
@@ -2907,10 +2920,9 @@ fn is_engine(tone: f32) -> bool {
 // its crew's blue cloth take its side's colour (linear), or a violet cart
 // would pass for a red one.
 fn engine_paint(albedo: vec3<f32>, side: vec3<f32>) -> vec3<f32> {
-    let hue = min(side / max(luma(side), 0.03), vec3<f32>(3.5));
     let lacquer = smoothstep(2.4, 4.5, albedo.r / max(albedo.g, 0.004));
     let blue = smoothstep(1.5, 2.6, albedo.b / max(albedo.r, 0.004));
-    return mix(albedo, hue * (luma(albedo) * 1.3 + 0.01), 0.9 * max(lacquer, blue));
+    return mix(albedo, side_dye(side, 0.25) * (luma(albedo) * 1.3 + 0.01), 0.9 * max(lacquer, blue));
 }
 
 // What wet ground mirrors of a sky this bright: silt and ripples keep a
@@ -3753,7 +3765,7 @@ fn painted(p: Posed, team_material: vec2<u32>, vcolor: vec4<f32>, flags: vec4<f3
     // Team parts take the team colour, keeping the painted light and shade.
     let team = f32(team_material.x) / 255.0;
     let shade_of = dot(vcolor.rgb, vec3<f32>(0.3, 0.59, 0.11));
-    let tinted = team_color.rgb * (0.45 + shade_of * 1.1);
+    let tinted = side_worn_color(team_color.rgb) * (0.45 + shade_of * 1.1);
     let tone = tone_of(team_color.a);
     out.color = mix(
         vcolor.rgb * tone_mul(tone),
@@ -3829,13 +3841,15 @@ fn textured(
     out.normal = p.normal;
     out.tangent = vec4<f32>(p.tangent, sign(tangent_w.y));
     out.uv = vuv;
-    out.team_color = srgb_to_linear(team_color.rgb);
+    let side = srgb_to_linear(team_color.rgb);
+    out.team_color = side_worn_color(side);
     out.tone = tone_of(team_color.a);
     out.detail = detail_classes.y | (u32(round(vcolor.a * 255.0)) << 8u);
     out.highlight = flags.y;
     if is_beacon(flags.y) {
         out.highlight = 0.0;
         out.tone = BEACON_TONE + team_color.a;
+        out.team_color = side;
     }
     return out;
 }
@@ -3886,7 +3900,7 @@ struct SideWorn {
     shine: vec3<f32>,
 }
 
-// How a side's colour is worn: `albedo` and `shine` of a surface of the model
+// How a side's colour (`side`, as `side_worn_color` greys it) is worn: `albedo` and `shine` of a surface of the model
 // being drawn. Men have a tone each, a siege engine its own and a building
 // none.
 fn side_worn(albedo: vec3<f32>, shine: vec3<f32>, side: vec3<f32>, tone: f32, metal: f32, team: f32) -> SideWorn {
