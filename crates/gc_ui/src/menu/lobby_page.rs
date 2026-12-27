@@ -138,6 +138,10 @@ impl<N: Network> Menu<N> {
             self.go(ui, Screen::Play);
             return MenuAction::None;
         };
+        let Some(me) = lobby.slots.get(lobby.local_slot) else {
+            self.go(ui, Screen::Play);
+            return MenuAction::None;
+        };
         if lobby.is_host {
             self.remember_lobby();
         }
@@ -643,7 +647,6 @@ impl<N: Network> Menu<N> {
         }
 
         // Footer: why we can't start, plus the faction hint for you.
-        let me = &lobby.slots[lobby.local_slot];
         let mut hint = format!(
             "{}: {} to play.",
             me.faction.name(),

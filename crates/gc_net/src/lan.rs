@@ -1386,10 +1386,15 @@ impl Lan {
             return;
         };
         match msg {
-            Msg::Welcome { slot } => c.slot = Some(slot as usize),
+            Msg::Welcome { slot } => {
+                let slot = usize::from(slot);
+                if slot < MAX_PLAYERS {
+                    c.slot = Some(slot);
+                }
+            }
             Msg::Lobby(w) => {
                 let w = *w;
-                if let Some(slot) = c.slot {
+                if let Some(slot) = c.slot.filter(|&s| s < MAX_PLAYERS) {
                     c.lobby = Some(LobbyState {
                         slots: w.slots,
                         settings: w.settings,
@@ -1525,8 +1530,9 @@ impl Lan {
                 }
             }
             Msg::Reopen { slot } => {
-                if c.game.take().is_some() {
-                    c.slot = Some(usize::from(slot));
+                let slot = usize::from(slot);
+                if slot < MAX_PLAYERS && c.game.take().is_some() {
+                    c.slot = Some(slot);
                     self.match_events.push(MatchEvent::Reopened);
                 }
             }
@@ -3525,5 +3531,70 @@ mod tests {
             })
             .sum();
         assert_eq!(total, 500);
+    }
+
+    #[test]
+    fn client_message_rejects_out_of_bounds_slots() {
+        let net = crate::net::MemoryNet::new(1);
+        let id = Identity {
+            version: "test".into(),
+            data_hash: 42,
+            map_hash: |_, _| 7,
+        };
+        let mut client = Lan::on(id, Box::new(net.clone()));
+        let now = net.now();
+        let host: SocketAddr = ([127, 0, 0, 1], 47_820).into();
+        let mut slots: [Slot; MAX_PLAYERS] = std::array::from_fn(Slot::open);
+        slots[0].kind = SlotKind::Human;
+        slots[1].kind = SlotKind::Human;
+
+        client.role = Role::Client(Box::new(Client {
+            host,
+            keys: KeyPair::new().unwrap(),
+            password: String::new(),
+            hi_sent: None,
+            link: Link::new(now),
+            slot: Some(1),
+            lobby: None,
+            game: None,
+        }));
+
+        // Out-of-bounds Welcome does not overwrite a valid slot.
+        client.client_message(Msg::Welcome {
+            slot: MAX_PLAYERS as u8,
+        });
+        assert!(matches!(&client.role, Role::Client(c) if c.slot == Some(1)));
+
+        // Enter a match, then receive an out-of-bounds Reopen: ignored without
+        // leaving the match or corrupting c.slot.
+        client.client_message(Msg::Start {
+            map_hash: 7,
+            settings: LobbySettings::default(),
+            players: slots[..2].to_vec(),
+            you: 1,
+            input_delay: 2,
+            pass: 0,
+            id: 0,
+        });
+        assert!(client.in_match());
+        client.client_message(Msg::Reopen {
+            slot: MAX_PLAYERS as u8,
+        });
+        assert!(client.in_match());
+        assert!(client.match_events().is_empty());
+        assert!(matches!(&client.role, Role::Client(c) if c.slot == Some(1)));
+
+        // Even if c.slot were somehow out of bounds, Msg::Lobby does not build
+        // a LobbyState with an invalid local_slot.
+        if let Role::Client(c) = &mut client.role {
+            c.slot = Some(MAX_PLAYERS);
+            c.lobby = None;
+        }
+        client.client_message(Msg::Lobby(Box::new(LobbyWire {
+            slots,
+            settings: LobbySettings::default(),
+            host_version: "test".into(),
+        })));
+        assert!(client.lobby().is_none());
     }
 }

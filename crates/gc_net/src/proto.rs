@@ -846,6 +846,7 @@ mod tests {
             Msg::Reopen {
                 slot: MAX_PLAYERS as u8,
             },
+            Msg::Reopen { slot: u8::MAX },
             Msg::Start {
                 map_hash: 0,
                 settings: grand.clone(),
@@ -1209,5 +1210,14 @@ mod tests {
         let read = read_slot(&mut Reader::new(&w.buf)).expect("a slot");
         assert_eq!(read.name, "n".repeat(MAX_NAME));
         assert_eq!(read.version, "v".repeat(MAX_NAME));
+    }
+
+    #[test]
+    fn reopen_rejects_out_of_bounds_slots() {
+        assert_eq!(Msg::decode(&[23, MAX_PLAYERS as u8]), None);
+        assert_eq!(Msg::decode(&[23, u8::MAX]), None);
+        for slot in 0..MAX_PLAYERS as u8 {
+            round_trip(Msg::Reopen { slot });
+        }
     }
 }

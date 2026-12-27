@@ -1904,6 +1904,131 @@ fn round_two_on_one_machine_keeps_the_players_and_swaps_their_sides() {
     assert_eq!(s[2].kind, SlotKind::Open);
 }
 
+#[test]
+fn out_of_bounds_reopen_from_host_is_rejected_without_panicking_lobby_ui() {
+    use gc_net::crypt::{Cipher, KeyPair};
+    use gc_net::link::Link;
+    use gc_net::proto::{LobbyWire, Msg, read_header};
+    use gc_net::wire::Reader;
+    use gc_ui::lobby::Slot;
+    use gc_ui::menu::{Menu, Screen};
+    use gc_ui::settings::Settings;
+    use gc_ui::ui::{Ui, UiInput};
+
+    let net = MemoryNet::new(SEED);
+    let host_sock = net.bind(0).unwrap();
+    let host_port = host_sock.local_addr().unwrap().port();
+    let mut client = lan(&net);
+    client
+        .start_join(&profile("Alex"), &format!("127.0.0.1:{host_port}"), "")
+        .unwrap();
+
+    // Complete the key exchange as a raw host over MemoryNet.
+    let mut host_link: Option<Link> = None;
+    let mut client_addr: Option<SocketAddr> = None;
+    let mut buf = [0u8; 2048];
+    let host_keys = KeyPair::new().unwrap();
+    for _ in 0..200 {
+        net.advance(STEP);
+        client.pump(net.now());
+        if let Ok((n, from)) = host_sock.recv_from(&mut buf) {
+            let mut r = Reader::new(&buf[..n]);
+            if matches!(read_header(&mut r), Some((_, k)) if k == Kind::Hi as u8)
+                && let Ok(key) = <[u8; 32]>::try_from(&buf[HEADER_LEN..n])
+            {
+                let cipher = Cipher::new(&host_keys, key, true, "").unwrap();
+                let mut link = Link::new(net.now());
+                link.secure(cipher);
+                let mut w = Writer::new();
+                header(&mut w, Kind::KeyReply);
+                w.buf.extend_from_slice(&host_keys.public);
+                host_sock.send_to(&w.buf, from).unwrap();
+                host_link = Some(link);
+                client_addr = Some(from);
+                break;
+            }
+        }
+    }
+    let mut host_link = host_link.expect("host completed handshake");
+    let client_addr = client_addr.unwrap();
+
+    let mut slots: [Slot; MAX_PLAYERS] = std::array::from_fn(Slot::open);
+    slots[0].kind = SlotKind::Human;
+    slots[0].name = "Mario".into();
+    slots[1].kind = SlotKind::Human;
+    slots[1].name = "Alex".into();
+    let settings = LobbySettings::default();
+    let lobby_msg = Msg::Lobby(Box::new(LobbyWire {
+        slots: slots.clone(),
+        settings: settings.clone(),
+        host_version: "test".into(),
+    }));
+
+    // Wait for Hello, then send Welcome(1), Lobby, and Start.
+    let mut welcomed = false;
+    for _ in 0..500 {
+        net.advance(STEP);
+        let now = net.now();
+        while let Ok((n, _)) = host_sock.recv_from(&mut buf) {
+            if let Some(msgs) = host_link.receive(&buf[..n], now)
+                && !welcomed
+                && msgs.iter().any(|m| matches!(m, Msg::Hello { .. }))
+            {
+                host_link.send(&Msg::Welcome { slot: 1 });
+                host_link.send(&lobby_msg);
+                host_link.send(&Msg::Start {
+                    map_hash: 7,
+                    settings: settings.clone(),
+                    players: slots[..2].to_vec(),
+                    you: 1,
+                    input_delay: 2,
+                    pass: 0,
+                    id: 0,
+                });
+                welcomed = true;
+            }
+        }
+        if welcomed {
+            let pkt = host_link.packet(now);
+            host_sock.send_to(&pkt, client_addr).unwrap();
+        }
+        let _ = client.joining();
+        client.pump(now);
+        if client.in_match() {
+            break;
+        }
+    }
+    assert!(client.in_match());
+    assert_eq!(client.lobby().unwrap().local_slot, 1);
+
+    // Send a malicious out-of-bounds Reopen followed by Lobby.
+    host_link.send(&Msg::Reopen {
+        slot: MAX_PLAYERS as u8,
+    });
+    host_link.send(&lobby_msg);
+    for _ in 0..200 {
+        net.advance(STEP);
+        let now = net.now();
+        let pkt = host_link.packet(now);
+        host_sock.send_to(&pkt, client_addr).unwrap();
+        client.pump(now);
+    }
+
+    assert!(client.in_match(), "malicious Reopen must be rejected");
+    assert!(
+        client.lobby().unwrap().local_slot < MAX_PLAYERS,
+        "local_slot must remain in bounds"
+    );
+
+    // Rendering Screen::Lobby must not panic.
+    let mut menu = Menu::new(client, Settings::default(), None, "test");
+    let mut ui = Ui::new();
+    menu.show(Screen::Lobby);
+    ui.begin_frame(UiInput::default(), (1280, 760));
+    menu.frame(&mut ui);
+    ui.end_frame();
+}
+
 /// Everyone leaves a match of Mario (the host), Alex and Sam; then `host` of
 /// them goes on with it from their own recording. Only that machine is in
 /// the match returned, its world played to where it stopped.
