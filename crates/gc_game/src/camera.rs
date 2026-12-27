@@ -167,8 +167,8 @@ impl RtsCamera {
         self.focus = self.focus.clamp(Vec2::ZERO, Vec2::splat(self.map_size));
     }
 
-    /// Turn the view, all the way round if asked. `yaw` stays within half a
-    /// turn of `home_yaw`, so anything easing home goes the short way.
+    /// Turn the view, all the way round if asked, leaving `yaw` within half a
+    /// turn of `home_yaw`.
     pub fn rotate(&mut self, radians: f32) {
         if radians.is_finite() {
             self.turn_to(self.yaw + radians);
@@ -1101,7 +1101,7 @@ fn heading_of(facing: Vec2) -> f32 {
 }
 
 /// An angle difference folded into -pi..pi, so turns take the short way round.
-pub(crate) fn wrap_angle(a: f32) -> f32 {
+fn wrap_angle(a: f32) -> f32 {
     let tau = std::f32::consts::TAU;
     a - tau * (a / tau).round()
 }
