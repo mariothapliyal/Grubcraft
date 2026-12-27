@@ -1,5 +1,5 @@
 //! The two cameras: the bird's-eye RTS camera (a set pitch that the unit
-//! viewer tilts, limited yaw, zoom by distance) and the ride-with-the-banner
+//! viewer tilts, turns all the way round, zoom by distance) and the ride-with-the-banner
 //! camera that follows one regiment from just above head height. See
 //! docs/08-ui-ux.md#camera.
 
@@ -16,7 +16,6 @@ const PITCH: f32 = 55.0 * std::f32::consts::PI / 180.0;
 /// show. In between, the tilt follows the zoom.
 const CLOSE_PITCH: f32 = 30.0 * std::f32::consts::PI / 180.0;
 const FOV_Y: f32 = 35.0 * std::f32::consts::PI / 180.0;
-const MAX_YAW: f32 = 45.0 * std::f32::consts::PI / 180.0;
 pub const MIN_DISTANCE: f32 = 14.0;
 pub const MAX_DISTANCE: f32 = 260.0;
 /// Where the bird's-eye camera starts, and where it comes back to after a ride.
@@ -45,8 +44,8 @@ pub struct RtsCamera {
     pub pitch: f32,
     /// Rotation away from the default north-facing view, in radians.
     pub yaw: f32,
-    /// The view Home returns to, and the middle of the turning range: north
-    /// (zero), or towards the enemy for a player who starts in the north.
+    /// The view Home returns to: north (zero), or towards the enemy for a
+    /// player who starts in the north.
     pub home_yaw: f32,
     pub map_size: f32,
     pub aspect: f32,
@@ -168,10 +167,16 @@ impl RtsCamera {
         self.focus = self.focus.clamp(Vec2::ZERO, Vec2::splat(self.map_size));
     }
 
+    /// Turn the view, all the way round if asked. `yaw` stays within half a
+    /// turn of `home_yaw`, so anything easing home goes the short way.
     pub fn rotate(&mut self, radians: f32) {
         if radians.is_finite() {
-            self.yaw = (self.yaw + radians).clamp(self.home_yaw - MAX_YAW, self.home_yaw + MAX_YAW);
+            self.turn_to(self.yaw + radians);
         }
+    }
+
+    fn turn_to(&mut self, yaw: f32) {
+        self.yaw = self.home_yaw + wrap_angle(yaw - self.home_yaw);
     }
 
     pub fn reset_rotation(&mut self) {
@@ -200,21 +205,19 @@ impl RtsCamera {
     }
 
     /// Come back from a ride: look at `focus` from the normal distance, turned
-    /// as close as the turning range allows to the way the ride was looking
-    /// (`looking`, on the ground), so the picture does not spin on the way out.
+    /// the way the ride was looking (`looking`, on the ground), so the picture
+    /// does not spin on the way out.
     pub fn resume_from_ride(&mut self, focus: Vec2, ground: f32, looking: Vec2) {
         self.focus = focus.clamp(Vec2::ZERO, Vec2::splat(self.map_size));
         self.focus_height = ground;
         self.set_distance(DEFAULT_DISTANCE);
         // The eye sits at `+(sin yaw, cos yaw)` from the focus, so it looks
         // along `-(sin yaw, cos yaw)`.
-        self.yaw = if looking.length_squared() > 1e-6 {
-            // Measured from home, so the clamp never takes the long way round.
-            let from_home = wrap_angle((-looking.x).atan2(-looking.y) - self.home_yaw);
-            self.home_yaw + from_home.clamp(-MAX_YAW, MAX_YAW)
+        if looking.length_squared() > 1e-6 {
+            self.turn_to((-looking.x).atan2(-looking.y));
         } else {
-            self.home_yaw
-        };
+            self.yaw = self.home_yaw;
+        }
     }
 }
 
@@ -1098,7 +1101,7 @@ fn heading_of(facing: Vec2) -> f32 {
 }
 
 /// An angle difference folded into -pi..pi, so turns take the short way round.
-fn wrap_angle(a: f32) -> f32 {
+pub(crate) fn wrap_angle(a: f32) -> f32 {
     let tau = std::f32::consts::TAU;
     a - tau * (a / tau).round()
 }
@@ -1242,15 +1245,33 @@ mod tests {
     }
 
     #[test]
-    fn zoom_and_yaw_are_clamped() {
+    fn zoom_is_clamped() {
         let mut cam = RtsCamera::new(256.0, Vec2::ZERO);
         cam.set_distance(cam.distance * 1000.0);
         assert_eq!(cam.distance, MAX_DISTANCE);
-        cam.rotate(10.0);
-        assert_eq!(cam.yaw, MAX_YAW);
         let mut glide = Glide::default();
         glide.zoom(&cam, f32::NAN, None);
         assert_eq!(glide.distance_goal(&cam), MAX_DISTANCE);
+    }
+
+    #[test]
+    fn the_view_turns_all_the_way_round() {
+        use std::f32::consts::{PI, TAU};
+        for home in [Vec2::NEG_Y, Vec2::Y] {
+            let mut cam = RtsCamera::new(256.0, Vec2::splat(128.0));
+            cam.face(home);
+            let start = cam.forward();
+            // A quarter, a half and three quarters round, then back where it
+            // began, never more than half a turn from home.
+            for quarter in 1..=4 {
+                cam.rotate(TAU / 4.0);
+                assert!((cam.yaw - cam.home_yaw).abs() <= PI + 1e-5);
+                let turned = Vec2::new(start.x, start.z)
+                    .rotate(Vec2::from_angle(-TAU / 4.0 * quarter as f32));
+                let now = cam.forward();
+                assert!(Vec2::new(now.x, now.z).distance(turned) < 1e-4, "{quarter}");
+            }
+        }
     }
 
     #[test]
@@ -1262,8 +1283,7 @@ mod tests {
         // Panning "up" the screen moves the view south.
         cam.pan(0.0, 0.1);
         assert!(cam.focus.y > 128.0);
-        cam.rotate(10.0);
-        assert!((cam.yaw - cam.home_yaw - MAX_YAW).abs() < 1e-5);
+        cam.rotate(1.0);
         cam.reset_rotation();
         assert_eq!(cam.yaw, cam.home_yaw);
         cam.face(Vec2::NEG_Y);
@@ -1582,22 +1602,16 @@ mod tests {
     }
 
     #[test]
-    fn coming_back_looks_the_way_the_ride_did_within_the_yaw_limit() {
+    fn coming_back_looks_the_way_the_ride_did() {
         let mut cam = RtsCamera::new(256.0, Vec2::ZERO);
-        // Riding north: the normal view is already north-up.
-        cam.resume_from_ride(Vec2::new(40.0, 40.0), 2.0, Vec2::new(0.0, -1.0));
-        assert!(cam.yaw.abs() < 1e-5);
+        for looking in [Vec2::NEG_Y, Vec2::X, Vec2::Y, Vec2::NEG_X] {
+            cam.resume_from_ride(Vec2::new(40.0, 40.0), 2.0, looking);
+            let (_, d) = ActiveCamera::Rts(&cam).ray(Vec2::ZERO);
+            let ahead = Vec2::new(d.x, d.z).normalize();
+            assert!(ahead.distance(looking) < 1e-3, "{looking}: {ahead}");
+        }
         assert_eq!(cam.distance, DEFAULT_DISTANCE);
         assert_eq!(cam.focus, Vec2::new(40.0, 40.0));
-        // Riding east is further than the limit: it stops at the limit and
-        // actually looks east-ish.
-        cam.resume_from_ride(Vec2::new(40.0, 40.0), 2.0, Vec2::X);
-        assert!((cam.yaw.abs() - MAX_YAW).abs() < 1e-5);
-        let (_, d) = ActiveCamera::Rts(&cam).ray(Vec2::ZERO);
-        assert!(d.x > 0.0, "{d}");
-        // Riding south cannot be matched; the yaw still stays in range.
-        cam.resume_from_ride(Vec2::new(40.0, 40.0), 2.0, Vec2::Y);
-        assert!(cam.yaw.abs() <= MAX_YAW + 1e-6);
         // A pan clamps the focus to the map.
         cam.resume_from_ride(Vec2::new(-5.0, 999.0), 0.0, Vec2::ZERO);
         assert_eq!(cam.focus, Vec2::new(0.0, 256.0));

@@ -196,7 +196,7 @@ impl Director {
         camera.focus = camera.focus.clamp(Vec2::ZERO, Vec2::splat(camera.map_size));
         camera.set_distance(camera.distance + (self.distance - camera.distance) * k);
         let yaw = camera.home_yaw + DRIFT * (self.clock * DRIFT_RATE * std::f32::consts::TAU).sin();
-        camera.yaw += (yaw - camera.yaw) * k;
+        camera.yaw += crate::camera::wrap_angle(yaw - camera.yaw) * k;
         self.left = Some((camera.focus, camera.distance, camera.yaw));
     }
 
