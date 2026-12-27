@@ -64,7 +64,7 @@ pub(super) struct PlaceText {
     chip: usize,
     current: usize,
     side: usize,
-    bar: Option<PlaceBar>,
+    bar: PlaceBar,
 }
 
 /// The Place panel's tabs.
@@ -88,7 +88,7 @@ pub(super) struct PlaceView<'a> {
     reason: &'a str,
     current: usize,
     side: usize,
-    bar: Option<PlaceBar>,
+    bar: PlaceBar,
 }
 
 impl PlaceText {
@@ -465,10 +465,10 @@ impl Running {
             chip: usize::from(self.hud.place_faction),
             current,
             side: self.sandbox.side as usize,
-            bar: Some(PlaceBar {
+            bar: PlaceBar {
                 paused: self.paused,
                 count: self.sandbox.count,
-            }),
+            },
         })
     }
 }

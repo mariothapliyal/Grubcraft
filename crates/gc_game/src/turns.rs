@@ -199,18 +199,20 @@ impl Running {
     /// get a tick to themselves, with no computer player thinking and every
     /// order for the troops held until the clock runs.
     fn edit_while_paused(&mut self) {
-        if self.watching.is_some() || !self.sandbox_tools() || self.thread.running() {
+        if self.watching.is_some()
+            || !self.sandbox_tools()
+            || self.thread.running()
+            || !self.human_orders.iter().any(|c| is_edit(&c.command))
+        {
             return;
         }
         let (edits, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.human_orders)
             .into_iter()
             .partition(|c| is_edit(&c.command));
         self.human_orders = held;
-        if !edits.is_empty() {
-            self.pending.clear();
-            self.pending.extend(edits);
-            self.step();
-        }
+        self.pending.clear();
+        self.pending.extend(edits);
+        self.step();
     }
 
     /// The orders for the next tick but the computer players': the

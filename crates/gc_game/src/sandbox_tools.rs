@@ -275,6 +275,12 @@ impl Running {
         if !placing || self.hud.armed.is_some() || !self.can_place() {
             return false;
         }
+        // A drag is an order (a facing, a road), not a removal.
+        let clicked = (self.input.right_down.zip(self.input.cursor))
+            .is_some_and(|((from, _), to)| (to.x - from.x).hypot(to.y - from.y) < 6.0);
+        if !clicked {
+            return false;
+        }
         let player = self.sandbox.side;
         let command = if let Some(regiment) = self.regiment_containing_cursor() {
             gc_sim::Command::RemoveRegiment { regiment }

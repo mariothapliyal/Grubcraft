@@ -1660,8 +1660,8 @@ impl Running {
     /// Conquest's top bar for the side you command, on a field with an
     /// economy while the HUD is up.
     pub fn top_bar(&self) -> Option<TopBar> {
-        // The sandbox has no economy to count.
-        if !self.match_started || self.showroom.is_some() || self.can_place() {
+        // Only Conquest has an economy to count.
+        if !self.match_started || self.showroom.is_some() || !self.conquest_match() {
             return None;
         }
         let b = self.world.bank(self.sandbox.side)?;
