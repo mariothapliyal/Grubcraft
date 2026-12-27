@@ -13,7 +13,7 @@ use gc_sim::{
 use glam::Vec2;
 use winit::keyboard::KeyCode;
 
-use crate::convert::{fx_to_f32, fx_vec};
+use crate::convert::{from_fx_vec, fx_to_f32, fx_vec};
 use crate::match_setup::Play;
 use crate::{
     BLOCKED_COLOR, PLATE_HEIGHT, Running, SandboxPage, atmosphere, buildings, color_of, hud,
@@ -64,6 +64,17 @@ impl Running {
         )
     }
 
+    /// Stop or start the clock. Starting it puts the placing tools away, so
+    /// that clicks select and order again.
+    pub(crate) fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        if !paused {
+            self.sandbox.placing = false;
+            self.sandbox.building_tool = false;
+        }
+        self.sandbox.dirty = true;
+    }
+
     /// Tab: command the next side. The selection belongs to the old side,
     /// so it is dropped; with the drill running, it leaves the new side alone.
     pub(crate) fn switch_side(&mut self) {
@@ -90,23 +101,58 @@ impl Running {
     /// (Recruit, Veteran, General, Warlord), or take the side back.
     pub(crate) fn cycle_mind(&mut self) {
         let side = self.sandbox.side;
-        let name = party_name(&self.parties, side);
-        let (next, persona) = match self.minds.get(side) {
-            None => (Some(Difficulty::Recruit), None),
-            Some(m) => {
-                let i = m.difficulty().index() + 1;
-                let persona = gc_ai::personality::find(&m.personality().name);
-                (
-                    (i < Difficulty::ALL.len()).then(|| Difficulty::from_index(i)),
-                    persona,
-                )
-            }
+        let next = match self.minds.get(side) {
+            None => Some(Difficulty::Recruit),
+            Some(m) => Difficulty::ALL.get(m.difficulty().index() + 1).copied(),
         };
-        let Some(level) = next else {
+        self.set_mind(side, next);
+    }
+
+    /// The Place panel's You / Computer switch: take `side` back, or hand it
+    /// to the computer. Computer again is its next level, Warlord going round
+    /// to Recruit.
+    pub(crate) fn hand_side(&mut self, side: PlayerId, computer: bool) {
+        if !self.can_place() || usize::from(side) >= self.parties.len() {
+            return;
+        }
+        let next = computer.then(|| {
+            self.minds.get(side).map_or(Difficulty::Recruit, |m| {
+                Difficulty::from_index((m.difficulty().index() + 1) % Difficulty::ALL.len())
+            })
+        });
+        // You on a side that is yours already changes nothing.
+        if next.is_some() || self.minds.get(side).is_some() {
+            self.set_mind(side, next);
+            self.ui_sound(sounds::UiSound::Select);
+        }
+    }
+
+    /// Have the computer play `side` at `level`, or nobody but you, and say so.
+    fn set_mind(&mut self, side: PlayerId, level: Option<Difficulty>) {
+        let name = party_name(&self.parties, side);
+        self.sandbox.dirty = true;
+        let Some(level) = level else {
             self.minds.remove(side);
             self.tell(format!("You command {name} again."));
             return;
         };
+        let persona =
+            (self.minds.get(side)).and_then(|m| gc_ai::personality::find(&m.personality().name));
+        let who = self.seat_mind(side, level, persona);
+        self.tell(format!(
+            "The computer ({}, {who}) now plays {name}. I: next level.",
+            level.name()
+        ));
+    }
+
+    /// Seat a computer player on `side`, as `persona` or one picked for its
+    /// faction, and give its personality's name.
+    pub(crate) fn seat_mind(
+        &mut self,
+        side: PlayerId,
+        level: Difficulty,
+        persona: Option<usize>,
+    ) -> String {
         let faction = self.faction_of(side);
         let personality = persona.unwrap_or_else(|| {
             gc_ai::personality::pick(faction, self.world.tick_count() ^ u32::from(side))
@@ -119,10 +165,7 @@ impl Running {
         });
         let who = mind.personality().name.clone();
         tagged_alloc::scope(Tag::Ai, || self.minds.add(mind));
-        self.tell(format!(
-            "The computer ({}, {who}) now plays {name}. I: next level.",
-            level.name()
-        ));
+        who
     }
 
     /// A side's faction: the lobby's choice, else what most of its
@@ -188,23 +231,77 @@ impl Running {
         Some((at, facing))
     }
 
+    /// Where a click at `at` puts each of its regiments, side by side, and
+    /// which way they face: the nearest enemy, else away from the camera.
+    fn spots(&self, at: Vec2, look: Vec2) -> (Vec<Vec2>, Vec2) {
+        let side = self.sandbox.side;
+        let facing = (self.world.regiments.iter())
+            .filter(|r| self.world.hostile(side, r.owner))
+            .map(|r| from_fx_vec(r.position) - at)
+            .min_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+            .and_then(Vec2::try_normalize)
+            .unwrap_or(look);
+        let stats = &self.units.stats[self.sandbox.unit as usize];
+        let (width, _) = stats.block_size_in(Formation::Line, stats.files, stats.models);
+        let step = facing.perp() * (fx_to_f32(width) + 1.0);
+        let mid = (self.sandbox.count - 1) as f32 / 2.0;
+        let spots = (0..self.sandbox.count)
+            .map(|i| at + step * (i as f32 - mid))
+            .collect();
+        (spots, facing)
+    }
+
     pub(crate) fn place_regiment(&mut self) {
-        let Some((at, facing)) = self.placement() else {
+        let Some((at, look)) = self.placement() else {
             return;
         };
-        if !self.world.nav().walkable(self.sandbox.side, fx_vec(at)) {
-            self.refuse("No regiment can stand there.".into());
-            return;
+        let (spots, facing) = self.spots(at, look);
+        let side = self.sandbox.side;
+        let mut placed = false;
+        for spot in spots {
+            if !self.world.nav().standable(side, fx_vec(spot)) {
+                continue;
+            }
+            placed = true;
+            self.human_orders.push(PlayerCommand {
+                player: side,
+                command: gc_sim::Command::SpawnRegiment {
+                    unit: self.sandbox.unit,
+                    position: fx_vec(spot),
+                    facing: gc_fixed::Angle::of_vec(fx_vec(facing)),
+                },
+            });
         }
-        self.human_orders.push(PlayerCommand {
-            player: self.sandbox.side,
-            command: gc_sim::Command::SpawnRegiment {
-                unit: self.sandbox.unit,
-                position: fx_vec(at),
-                facing: gc_fixed::Angle::of_vec(fx_vec(facing)),
-            },
-        });
-        self.ui_sound(sounds::UiSound::Move);
+        if placed {
+            self.ui_sound(sounds::UiSound::Move);
+        } else {
+            self.refuse("No regiment can stand there.".into());
+        }
+    }
+
+    /// A right-click while placing: take away the regiment or building under
+    /// the cursor. False if there is none, and the click is an order.
+    pub(crate) fn remove_under_cursor(&mut self) -> bool {
+        let placing = self.sandbox.placing || self.sandbox.building_tool;
+        if !placing || self.hud.armed.is_some() || !self.can_place() {
+            return false;
+        }
+        // A drag is an order (a facing, a road), not a removal.
+        let clicked = (self.input.right_down.zip(self.input.cursor))
+            .is_some_and(|((from, _), to)| (to.x - from.x).hypot(to.y - from.y) < 6.0);
+        if !clicked {
+            return false;
+        }
+        let player = self.sandbox.side;
+        let command = if let Some(regiment) = self.regiment_containing_cursor() {
+            gc_sim::Command::RemoveRegiment { regiment }
+        } else if let Some(structure) = self.building_under_cursor(|_| true) {
+            gc_sim::Command::RemoveStructure { structure }
+        } else {
+            return false;
+        };
+        self.human_orders.push(PlayerCommand { player, command });
+        true
     }
 
     /// K: place buildings instead of regiments, or stop.
@@ -283,29 +380,32 @@ impl Running {
         }
     }
 
-    /// A plate under the cursor the size of the regiment B would place.
+    /// A plate the size of each regiment a click would place.
     pub(crate) fn push_placement_ghost(&mut self) {
         if !self.sandbox.placing {
             return;
         }
-        let Some((at, facing)) = self.placement() else {
+        let Some((at, look)) = self.placement() else {
             return;
         };
+        let (spots, facing) = self.spots(at, look);
         let stats = &self.units.stats[self.sandbox.unit as usize];
         let (width, depth) = stats.block_size_in(Formation::Line, stats.files, stats.models);
         let [cr, cg, cb] = color_of(&self.parties, self.sandbox.side);
-        let color = if self.world.nav().walkable(self.sandbox.side, fx_vec(at)) {
-            [cr, cg, cb, 200]
-        } else {
-            BLOCKED_COLOR
-        };
-        self.instances.push(BoxInstance {
-            pos: at.to_array(),
-            facing: facing.to_array(),
-            size: [fx_to_f32(width), PLATE_HEIGHT, fx_to_f32(depth)],
-            color,
-            lift: 0.0,
-        });
+        for spot in spots {
+            let color = if self.world.nav().standable(self.sandbox.side, fx_vec(spot)) {
+                [cr, cg, cb, 200]
+            } else {
+                BLOCKED_COLOR
+            };
+            self.instances.push(BoxInstance {
+                pos: spot.to_array(),
+                facing: facing.to_array(),
+                size: [fx_to_f32(width), PLATE_HEIGHT, fx_to_f32(depth)],
+                color,
+                lift: 0.0,
+            });
+        }
     }
 
     /// Delete: take away the building under the cursor, else the selected
@@ -313,17 +413,7 @@ impl Running {
     pub(crate) fn delete_key(&mut self) {
         let side = self.sandbox.side;
         if self.input.shift {
-            let all: Vec<StructureHandle> = self
-                .world
-                .structures()
-                .map(|s| s.iter().map(|v| v.handle).collect())
-                .unwrap_or_default();
-            self.human_orders
-                .extend(all.into_iter().map(|structure| PlayerCommand {
-                    player: side,
-                    command: gc_sim::Command::RemoveStructure { structure },
-                }));
-            self.remove_regiments(true);
+            self.clear_field();
         } else if let Some(structure) = self.building_under_cursor(|_| true) {
             self.human_orders.push(PlayerCommand {
                 player: side,
@@ -332,6 +422,25 @@ impl Running {
         } else {
             self.remove_regiments(false);
         }
+    }
+
+    /// Take every regiment and building off the field.
+    pub(crate) fn clear_field(&mut self) {
+        if !self.sandbox_tools() {
+            return;
+        }
+        let side = self.sandbox.side;
+        let all: Vec<StructureHandle> = self
+            .world
+            .structures()
+            .map(|s| s.iter().map(|v| v.handle).collect())
+            .unwrap_or_default();
+        self.human_orders
+            .extend(all.into_iter().map(|structure| PlayerCommand {
+                player: side,
+                command: gc_sim::Command::RemoveStructure { structure },
+            }));
+        self.remove_regiments(true);
     }
 
     /// Take the selected regiments off the field, or with `all`

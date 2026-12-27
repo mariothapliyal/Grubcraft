@@ -130,6 +130,9 @@ impl Running {
         if let Some(ticks) = rush {
             self.sim_clock = TICK * ticks;
         }
+        if self.paused && !self.menu_open {
+            self.edit_while_paused();
+        }
         let most = rush.unwrap_or(MAX_TICKS_PER_FRAME);
         let mut ticks = 0;
         // How far past the last tick the clock may stand after this. A slow
@@ -190,6 +193,26 @@ impl Running {
             self.thread.ask(orders);
         }
         ticks
+    }
+
+    /// The sandbox's placing and removing work with the clock stopped: they
+    /// get a tick to themselves, with no computer player thinking and every
+    /// order for the troops held until the clock runs.
+    fn edit_while_paused(&mut self) {
+        if self.watching.is_some()
+            || !self.sandbox_tools()
+            || self.thread.running()
+            || !self.human_orders.iter().any(|c| is_edit(&c.command))
+        {
+            return;
+        }
+        let (edits, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.human_orders)
+            .into_iter()
+            .partition(|c| is_edit(&c.command));
+        self.human_orders = held;
+        self.pending.clear();
+        self.pending.extend(edits);
+        self.step();
     }
 
     /// The orders for the next tick but the computer players': the
@@ -846,4 +869,16 @@ impl Running {
             }
         }
     }
+}
+
+/// Whether `command` changes what is on the field rather than ordering it.
+fn is_edit(command: &gc_sim::Command) -> bool {
+    use gc_sim::Command;
+    matches!(
+        command,
+        Command::SpawnRegiment { .. }
+            | Command::SpawnStructure { .. }
+            | Command::RemoveRegiment { .. }
+            | Command::RemoveStructure { .. }
+    )
 }

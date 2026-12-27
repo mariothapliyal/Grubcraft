@@ -3,14 +3,14 @@
 use gc_match::battle::party_name;
 use gc_sim::PlayerId;
 use gc_ui::Icon;
-use gc_ui::placer::{PlaceLater, PlacePicker, PlaceRow, PlaceSide};
+use gc_ui::placer::{PLACE_COUNTS, PlaceBar, PlaceLater, PlacePicker, PlaceRow, PlaceSide};
 
 use crate::hud::words::{faction_dye, troop_icon};
 use crate::{MatchKind, Running, UnitTable, roster, sounds};
 
-/// What a Place panel body was built for: roster tab or not, the faction,
-/// and which regiment types are in play.
-type PlaceKey = (bool, gc_ai::Faction, crate::Play);
+/// What a Place panel body was built for: the tab, the faction, and which
+/// regiment types are in play.
+type PlaceKey = (usize, gc_ai::Faction, crate::Play);
 
 /// The Place panel's tab-dependent words, built once and shared by frames.
 pub(super) struct PlaceBody {
@@ -18,7 +18,8 @@ pub(super) struct PlaceBody {
     /// The stats of the troops in `ids` as the rows were built, to see a
     /// tuned one.
     stats: Vec<gc_sim::UnitStats>,
-    /// The rows as indices into the table they belong to.
+    /// The rows as indices into the table they belong to (the buildings' tab:
+    /// into the buildings).
     ids: Vec<usize>,
     /// Name, second line, faction and picture of each placeable type.
     rows: Vec<(String, String, &'static str, Icon)>,
@@ -28,6 +29,13 @@ pub(super) struct PlaceBody {
     chips: Vec<(&'static str, [u8; 3])>,
     /// Why the greyed troops are greyed.
     reason: &'static str,
+}
+
+/// A chip for each faction.
+fn faction_chips() -> Vec<(&'static str, [u8; 3])> {
+    (gc_ai::Faction::ALL.iter())
+        .map(|&f| (roster::short_name(f), faction_dye(f)))
+        .collect()
 }
 
 /// One row of the Place panel for type `i` of `table`, with its `cost` words.
@@ -48,16 +56,21 @@ fn place_row(table: &UnitTable, i: usize, cost: String) -> (String, String, &'st
 pub(super) struct PlaceText {
     body: Option<std::rc::Rc<PlaceBody>>,
     sides: Vec<(String, [u8; 3])>,
+    /// The computer's level where it plays a side.
+    computer: Vec<Option<&'static str>>,
     /// The tabs on offer (none outside the sandbox), and which is showing.
     tabs: &'static [&'static str],
     tab: usize,
     chip: usize,
     current: usize,
     side: usize,
+    bar: PlaceBar,
 }
 
 /// The Place panel's tabs.
-const PLACE_TABS: [&str; 2] = ["Field types", "All factions"];
+const PLACE_TABS: [&str; 3] = ["Field types", "All factions", "Buildings"];
+const ROSTER_TAB: usize = 1;
+const BUILDING_TAB: usize = 2;
 
 /// Why the roster's workers and caravan are greyed.
 const PLACE_REASON_ROSTER: &str = "Not regiments to fight with: workers gather and build, a caravan hauls Grub. Both need Conquest's economy.";
@@ -66,6 +79,7 @@ const PLACE_REASON_ROSTER: &str = "Not regiments to fight with: workers gather a
 pub(super) struct PlaceView<'a> {
     rows: Vec<PlaceRow<'a>>,
     sides: Vec<PlaceSide<'a>>,
+    computer: &'a [Option<&'a str>],
     later: Vec<PlaceLater<'a>>,
     chips: Vec<PlaceSide<'a>>,
     tabs: &'a [&'a str],
@@ -74,6 +88,7 @@ pub(super) struct PlaceView<'a> {
     reason: &'a str,
     current: usize,
     side: usize,
+    bar: PlaceBar,
 }
 
 impl PlaceText {
@@ -100,6 +115,7 @@ impl PlaceText {
                     color: *color,
                 })
                 .collect(),
+            computer: &self.computer,
             later: later
                 .iter()
                 .map(|(faction, color, count, names)| PlaceLater {
@@ -122,6 +138,7 @@ impl PlaceText {
             reason,
             current: self.current,
             side: self.side,
+            bar: self.bar,
         }
     }
 }
@@ -135,12 +152,15 @@ impl PlaceView<'_> {
             current: self.current,
             sides: &self.sides,
             side: self.side,
+            computer: self.computer,
             reason: self.reason,
             later: &self.later,
             tabs: self.tabs,
             tab: self.tab,
             chips: &self.chips,
             chip: self.chip,
+            bar: self.bar,
+            buildings: self.tab == BUILDING_TAB,
         }
     }
 }
@@ -161,9 +181,26 @@ impl Running {
         self.sandbox.dirty = true;
     }
 
-    /// The tab showing: 0 the Field types, 1 all factions.
+    /// The tab showing: 0 the Field types, 1 all factions, 2 buildings.
     fn place_tab(&self) -> usize {
-        usize::from(self.hud.place_tab.min(1))
+        usize::from(self.hud.place_tab).min(PLACE_TABS.len() - 1)
+    }
+
+    /// The panel's Fight / Pause button.
+    pub(super) fn fight_or_pause(&mut self) {
+        if self.can_place() {
+            self.set_paused(!self.paused);
+            self.ui_sound(sounds::UiSound::Select);
+        }
+    }
+
+    /// Put `count` regiments down a click.
+    pub(super) fn place_count(&mut self, count: usize) {
+        if self.can_place() && PLACE_COUNTS.contains(&count) {
+            self.sandbox.count = count;
+            self.sandbox.dirty = true;
+            self.ui_sound(sounds::UiSound::Select);
+        }
     }
 
     /// The faction chosen on the roster tab.
@@ -185,16 +222,16 @@ impl Running {
     /// placeable roster troops. Rebuilt only when the tab, faction or table
     /// changes, or the sandbox tunes a troop shown.
     fn place_body(&self) -> std::rc::Rc<PlaceBody> {
-        let roster = self.place_tab() == 1;
-        let faction = if roster {
-            self.place_faction()
-        } else {
+        let tab = self.place_tab();
+        let faction = if tab == 0 {
             gc_ai::Faction::ALL[0]
+        } else {
+            self.place_faction()
         };
-        let key = (roster, faction, self.play);
+        let key = (tab, faction, self.play);
         let mut cache = self.hud.place_body.borrow_mut();
         if let Some(body) = cache.as_ref() {
-            let table = self.table(roster);
+            let table = self.table(tab == ROSTER_TAB);
             let fresh = body.key == key
                 && body
                     .ids
@@ -205,10 +242,10 @@ impl Running {
                 return body.clone();
             }
         }
-        let body = std::rc::Rc::new(if roster {
-            self.roster_body(key, faction)
-        } else {
-            self.field_body(key)
+        let body = std::rc::Rc::new(match tab {
+            ROSTER_TAB => self.roster_body(key, faction),
+            BUILDING_TAB => self.building_body(key, faction),
+            _ => self.field_body(key),
         });
         *cache = Some(body.clone());
         body
@@ -253,17 +290,44 @@ impl Running {
                 .then(|| (faction.name(), faction_dye(faction), count, names))
                 .into_iter()
                 .collect(),
-            chips: (gc_ai::Faction::ALL.iter())
-                .map(|&f| (roster::short_name(f), faction_dye(f)))
-                .collect(),
+            chips: faction_chips(),
             reason: PLACE_REASON_ROSTER,
+        }
+    }
+
+    /// `faction`'s buildings.
+    fn building_body(&self, key: PlaceKey, faction: gc_ai::Faction) -> PlaceBody {
+        let table = &self.buildings;
+        let ids: Vec<usize> = (0..table.len())
+            .filter(|&i| table.faction(i as gc_sim::BuildingId) == Some(faction))
+            .collect();
+        let rows = ids
+            .iter()
+            .map(|&i| {
+                let s = &table.stats[i];
+                (
+                    table.name(i as gc_sim::BuildingId).to_string(),
+                    format!("{}x{} tiles  {} hp", s.width, s.depth, s.hp),
+                    faction.name(),
+                    Icon::Hammer,
+                )
+            })
+            .collect();
+        PlaceBody {
+            key,
+            stats: Vec::new(),
+            ids,
+            rows,
+            later: Vec::new(),
+            chips: faction_chips(),
+            reason: "",
         }
     }
 
     /// A tab of the Place panel: show that table's troops.
     pub(super) fn place_tab_to(&mut self, tab: usize) {
         if self.can_place() {
-            self.hud.place_tab = tab.min(1) as u8;
+            self.hud.place_tab = tab.min(PLACE_TABS.len() - 1) as u8;
             self.sandbox.dirty = true;
             self.ui_sound(sounds::UiSound::Select);
         }
@@ -279,12 +343,22 @@ impl Running {
     }
 
     /// Start the sandbox again on the roster table (`roster`) or the Field
-    /// types, with the same side to command. The field is cleared: the two
+    /// types, with the same side to command and the computer still playing
+    /// the sides it had. The field is cleared: the two
     /// tables number their troops differently, so one world cannot hold both.
     fn restart_sandbox(&mut self, roster: bool) {
         let (side, faction, yaw) = (self.sandbox.side, self.hud.place_faction, self.camera.yaw);
+        let (count, paused) = (self.sandbox.count, self.paused);
+        let computers: Vec<_> = (self.minds.iter())
+            .map(|m| (m.party(), m.difficulty(), m.personality().name.clone()))
+            .collect();
         self.start_match_now(MatchKind::Sandbox { roster });
+        for (party, level, persona) in computers {
+            self.seat_mind(party, level, gc_ai::personality::find(&persona));
+        }
         self.sandbox.side = side;
+        self.sandbox.count = count;
+        self.paused = paused;
         self.hud.place_faction = faction;
         self.camera.yaw = yaw;
         self.tell(if roster {
@@ -301,7 +375,18 @@ impl Running {
         if !self.can_place() {
             return;
         }
-        let want_roster = self.place_tab() == 1;
+        if self.place_tab() == BUILDING_TAB {
+            if let Some(&building) = self.place_body().ids.get(i) {
+                self.sandbox.building = building as gc_sim::BuildingId;
+                self.sandbox.building_tool = true;
+                self.sandbox.placing = false;
+                self.hud.armed = None;
+                self.sandbox.dirty = true;
+                self.ui_sound(sounds::UiSound::Select);
+            }
+            return;
+        }
+        let want_roster = self.place_tab() == ROSTER_TAB;
         let Some(&unit) = self.place_body().ids.get(i) else {
             return;
         };
@@ -321,11 +406,19 @@ impl Running {
 
     /// "Placing Yari Ashigaru for Red", under the cursor while placing.
     pub(super) fn place_hint(&self) -> Option<String> {
-        (self.can_place() && self.sandbox.placing && !self.sandbox.building_tool).then(|| {
+        if !self.can_place() || !(self.sandbox.placing || self.sandbox.building_tool) {
+            return None;
+        }
+        let side = party_name(&self.parties, self.sandbox.side);
+        Some(if self.sandbox.building_tool {
             format!(
-                "Placing {} for {} - click the field to place - {{BuildMenu}} or Esc to stop",
-                self.units.names[self.sandbox.unit as usize],
-                party_name(&self.parties, self.sandbox.side)
+                "Placing {} for {side} - click to place, R turns, right-click removes, K or Esc stops",
+                self.buildings.name(self.sandbox.building)
+            )
+        } else {
+            format!(
+                "Placing {} for {side} - click to place, right-click removes, {{BuildMenu}} or Esc stops",
+                self.units.names[self.sandbox.unit as usize]
             )
         })
     }
@@ -349,23 +442,32 @@ impl Running {
                 )
             })
             .collect();
-        // Whether the table showing is the one the sandbox runs on.
-        let in_play = (tab == 1) == self.play.roster_table();
-        let current = if in_play {
-            (body.ids.iter())
-                .position(|&i| i == self.sandbox.unit as usize)
-                .unwrap_or(usize::MAX)
+        let computer = (0..self.parties.len() as PlayerId)
+            .map(|side| self.minds.get(side).map(|m| m.difficulty().name()))
+            .collect();
+        // The row of what is being placed, if this tab's table has it.
+        let chosen = if tab == BUILDING_TAB {
+            (self.sandbox.building_tool).then_some(usize::from(self.sandbox.building))
         } else {
-            usize::MAX
+            // Whether the table showing is the one the sandbox runs on.
+            ((tab == ROSTER_TAB) == self.play.roster_table()).then_some(self.sandbox.unit as usize)
         };
+        let current = chosen
+            .and_then(|id| body.ids.iter().position(|&i| i == id))
+            .unwrap_or(usize::MAX);
         Some(PlaceText {
             body: Some(body),
             sides,
+            computer,
             tabs: &PLACE_TABS,
             tab,
             chip: usize::from(self.hud.place_faction),
             current,
             side: self.sandbox.side as usize,
+            bar: PlaceBar {
+                paused: self.paused,
+                count: self.sandbox.count,
+            },
         })
     }
 }

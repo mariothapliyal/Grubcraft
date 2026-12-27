@@ -1,11 +1,12 @@
 //! The Place panel (Sandbox): a dark leather panel over the battlefield that lists
-//! the regiment types the sandbox can put down, a row of the sandbox's sides,
+//! the regiment types the sandbox can put down, the sandbox's sides with who plays each,
 //! and the roster troops it cannot place yet, greyed with the reason.
 //! Docs: docs/08-ui-ux.md#the-place-panel.
 //!
 //! The game says what each row is called and what its second line says; this
 //! draws the panel and reports a click on a row ([`HudEvent::PlaceUnit`]), on
-//! a side ([`HudEvent::PlaceSide`]) or on the close box
+//! a side ([`HudEvent::PlaceSide`]), on its You / Computer switch
+//! ([`HudEvent::PlaceControl`]) or on the close box
 //! ([`HudEvent::TogglePlacer`]). When the screen is too small for everything
 //! the panel sheds detail in steps ([`Tier`]) rather than leave the screen.
 
@@ -17,6 +18,10 @@ use crate::ui::{Press, theme};
 /// Panel width when there is room, and the least worth drawing.
 const WIDTH: i32 = 440;
 const MIN_WIDTH: i32 = 220;
+/// The buildings' tab is wider: a faction has some thirty of them, so they
+/// stand up to three abreast.
+const WIDE: i32 = 640;
+const COLUMN_W: i32 = 190;
 const PAD: i32 = 14;
 const MARGIN: i32 = 8;
 /// The panel starts this far in from the field's left edge, clear of an alert
@@ -24,6 +29,12 @@ const MARGIN: i32 = 8;
 const INDENT: i32 = 40;
 const ROW_GAP: i32 = 3;
 const SIDE_SIZE: i32 = 24;
+/// A side with its switch: the row's height, the room for its swatch and name,
+/// the gap between two columns and the narrowest column worth having.
+const SEAT_H: i32 = 30;
+const SEAT_NAME_W: i32 = SIDE_SIZE + 6 + 48 + 4;
+const SEAT_GAP: i32 = 12;
+const SEAT_MIN_W: i32 = 190;
 /// How many lines of troop names one faction may take, per [`Tier`].
 const NAME_LINES: [usize; 6] = [2, 1, 0, 0, 0, 0];
 /// Height of the tab strip and of the faction chips under it.
@@ -58,6 +69,19 @@ pub struct PlaceLater<'a> {
     pub names: &'a str,
 }
 
+/// How many regiments one click may put down, side by side.
+pub const PLACE_COUNTS: [usize; 3] = [1, 3, 6];
+const COUNT_LABELS: [&str; PLACE_COUNTS.len()] = ["x1", "x3", "x6"];
+
+/// What the row under the sides shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlaceBar {
+    /// The clock stands still: the first button says "Fight!".
+    pub paused: bool,
+    /// Regiments a click puts down (one of [`PLACE_COUNTS`]).
+    pub count: usize,
+}
+
 /// What the Place panel shows. `None` in [`HudData::picker`](crate::hud::HudData)
 /// hides the button too.
 #[derive(Clone, Copy, Debug, Default)]
@@ -71,6 +95,14 @@ pub struct PlacePicker<'a> {
     pub current: usize,
     pub sides: &'a [PlaceSide<'a>],
     pub side: usize,
+    /// Who plays each of `sides`: the computer's level where it does, `None`
+    /// where the player does (and past the end of this list).
+    pub computer: &'a [Option<&'a str>],
+    /// The row of buttons under the sides: Fight, Clear field, how many a
+    /// click puts down.
+    pub bar: PlaceBar,
+    /// The rows are buildings: they stand up to three abreast.
+    pub buildings: bool,
     /// Why `later` cannot be placed, in a line or two.
     pub reason: &'a str,
     pub later: &'a [PlaceLater<'a>],
@@ -85,10 +117,55 @@ pub struct PlacePicker<'a> {
 }
 
 impl PlacePicker<'_> {
-    /// How far below the panel's top the first row starts.
-    fn rows_top(&self) -> i32 {
+    /// How many sides stand abreast in a panel `w` wide, where they have
+    /// switches.
+    fn seat_columns(w: i32) -> usize {
+        if (w - 2 * PAD - SEAT_GAP) / 2 >= SEAT_MIN_W {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// The height of the sides block in a panel `w` wide.
+    fn sides_h(&self, w: i32) -> i32 {
+        self.sides.len().div_ceil(Self::seat_columns(w)) as i32 * SEAT_H + 4
+    }
+
+    /// How far below a `w` wide panel's top the tabs start.
+    fn strips_top(&self, w: i32) -> i32 {
+        PAD + 26 + self.sides_h(w) + STRIP_H
+    }
+
+    /// How far below a `w` wide panel's top the first row starts.
+    fn rows_top(&self, w: i32) -> i32 {
         let strips = i32::from(!self.tabs.is_empty()) + i32::from(!self.chips.is_empty());
-        PAD + 26 + 34 + strips * STRIP_H
+        self.strips_top(w) + strips * STRIP_H
+    }
+
+    /// How many buildings stand abreast in a panel `w` wide. Troops stand
+    /// one to a line, two only where one column will not fit (see [`plan`]).
+    fn columns(&self, w: i32) -> usize {
+        if self.buildings {
+            ((w - 2 * PAD) / COLUMN_W).clamp(1, 3) as usize
+        } else {
+            1
+        }
+    }
+
+    /// The height of the rows at `tier`, `columns` abreast.
+    fn rows_h(&self, tier: Tier, columns: usize) -> i32 {
+        self.rows.len().div_ceil(columns) as i32 * (tier.row_h() + tier.gap())
+    }
+
+    /// How many abreast the rows stand in the panel `r`.
+    fn columns_in(&self, r: Rect, tier: Tier) -> usize {
+        let one = self.columns(r.w);
+        if one > 1 || self.rows_top(r.w) + PAD + self.rows_h(tier, 1) <= r.h {
+            one
+        } else {
+            2
+        }
     }
 }
 
@@ -167,7 +244,7 @@ struct Plan {
 }
 
 fn plan(field: Rect, p: &PlacePicker) -> Option<Plan> {
-    let w = WIDTH.min(field.w - INDENT - MARGIN);
+    let w = if p.buildings { WIDE } else { WIDTH }.min(field.w - INDENT - MARGIN);
     if w < MIN_WIDTH {
         return None;
     }
@@ -179,7 +256,12 @@ fn plan(field: Rect, p: &PlacePicker) -> Option<Plan> {
     let wrapped_reason = wrap(p.reason, 1, text_w);
     let wrapped_names: Vec<Vec<String>> =
         (p.later.iter()).map(|g| wrap(g.names, 1, name_w)).collect();
-    for tier in Tier::ALL {
+    // One to a line while any tier fits; then troops two abreast.
+    let one = p.columns(w);
+    let tries = [one, one.max(2)]
+        .into_iter()
+        .flat_map(|columns| Tier::ALL.map(|tier| (columns, tier)));
+    for (columns, tier) in tries {
         let reason = if tier.greyed() {
             wrapped_reason.clone()
         } else {
@@ -188,8 +270,8 @@ fn plan(field: Rect, p: &PlacePicker) -> Option<Plan> {
         let later: Vec<Vec<String>> = (wrapped_names.iter())
             .map(|names| ellipsis(names.clone(), tier.lines(), name_w))
             .collect();
-        let rows = p.rows.len() as i32 * (tier.row_h() + tier.gap());
-        let mut h = p.rows_top() + PAD + rows;
+        let rows = p.rows_h(tier, columns);
+        let mut h = p.rows_top(w) + PAD + rows;
         if tier.greyed() && !p.later.is_empty() {
             h += 28 + reason.len() as i32 * 16;
             for l in &later {
@@ -206,7 +288,15 @@ fn plan(field: Rect, p: &PlacePicker) -> Option<Plan> {
             });
         }
     }
-    None
+    // A screen too small for every building still keeps the panel, with its
+    // tabs and buttons, and draws the rows there is room for.
+    let tier = Tier::Tiny;
+    (p.buildings && p.rows_top(w) + PAD + tier.row_h() <= room).then(|| Plan {
+        panel: Rect::new(field.x + INDENT, field.y + MARGIN, w, room),
+        tier,
+        reason: Vec::new(),
+        later: (wrapped_names.iter()).map(|_| Vec::new()).collect(),
+    })
 }
 
 /// The first `keep` of `lines`; when some are left out, the last kept one ends
@@ -237,10 +327,12 @@ pub fn panel_rect(field: Rect, p: &PlacePicker) -> Option<Rect> {
 
 /// Where row `i` sits inside the panel `r` at the tier that fits.
 fn row_rect(r: Rect, tier: Tier, p: &PlacePicker, i: usize) -> Rect {
+    let columns = p.columns_in(r, tier);
+    let w = (r.w - 2 * PAD - ROW_GAP * (columns as i32 - 1)) / columns as i32;
     Rect::new(
-        r.x + PAD,
-        r.y + p.rows_top() + i as i32 * (tier.row_h() + tier.gap()),
-        r.w - 2 * PAD,
+        r.x + PAD + (i % columns) as i32 * (w + ROW_GAP),
+        r.y + p.rows_top(r.w) + (i / columns) as i32 * (tier.row_h() + tier.gap()),
+        w,
         tier.row_h(),
     )
 }
@@ -251,15 +343,232 @@ fn slot(r: Rect, indent: i32, y: i32, i: usize, (w, h): (i32, i32), gap: i32) ->
     Rect::new(r.x + PAD + indent + i as i32 * (w + gap), y, w, h)
 }
 
-/// Side `i`'s swatch, after the "Side" label.
-fn side_rect(r: Rect, i: usize) -> Rect {
-    slot(r, 52, r.y + PAD + 26 + 2, i, (SIDE_SIZE, SIDE_SIZE), 6)
+/// Where side `i`'s name button and its You and Computer buttons sit.
+fn seat_rects(r: Rect, i: usize) -> (Rect, Rect, Rect) {
+    let columns = PlacePicker::seat_columns(r.w);
+    let w = (r.w - 2 * PAD - SEAT_GAP * (columns as i32 - 1)) / columns as i32;
+    let x = r.x + PAD + (i % columns) as i32 * (w + SEAT_GAP);
+    let y = r.y + PAD + 26 + 2 + (i / columns) as i32 * SEAT_H;
+    let name = Rect::new(x, y, SEAT_NAME_W - 4, SIDE_SIZE);
+    let switch = w - SEAT_NAME_W;
+    let you_w = switch / 3;
+    let you = Rect::new(x + SEAT_NAME_W, y + 1, you_w, SIDE_SIZE - 2);
+    let computer = Rect::new(you.right(), y + 1, switch - you_w, SIDE_SIZE - 2);
+    (name, you, computer)
+}
+
+/// The colour of a side's swatch, or a faction's chip, as the mouse is on it.
+fn dyed(dye: [u8; 3], down: bool, hot: bool) -> [u8; 4] {
+    let dye = rgb(dye);
+    if down {
+        mix(dye, theme::EDGE, 0.3)
+    } else if hot {
+        mix(dye, [255, 250, 230, 255], 0.25)
+    } else {
+        dye
+    }
+}
+
+/// The fill of a cloth button.
+fn cloth(down: bool, hot: bool, chosen: bool) -> [u8; 4] {
+    match (down, hot, chosen) {
+        (true, _, _) => theme::CLOTH_DOWN,
+        (_, _, true) => theme::CHOSEN,
+        (_, true, _) => theme::CLOTH_HOT,
+        _ => theme::CLOTH,
+    }
+}
+
+/// A small cloth button with its label in the middle: whether it was clicked,
+/// and whether the mouse is on it.
+fn cloth_button(
+    draw: &mut DrawList,
+    press: &mut Press,
+    input: HudInput,
+    id: u32,
+    b: Rect,
+    label: &str,
+    chosen: bool,
+) -> (bool, bool) {
+    let mouse = input.mouse;
+    let (clicked, down) = press.widget(id, b, mouse, input.left_pressed, input.left_released);
+    let hot = b.contains(mouse.0, mouse.1);
+    draw.boxed(b, cloth(down, hot, chosen), 2);
+    let label = fit(label, 1, b.w - 4);
+    let tx = b.x + (b.w - text_width(&label, 1)) / 2;
+    draw.text_bold(tx, b.y + 4, 1, theme::INK, &label);
+    (clicked, hot)
+}
+
+/// The sides, each with its name and its You / Computer switch.
+fn seats(
+    draw: &mut DrawList,
+    press: &mut Press,
+    input: HudInput,
+    r: Rect,
+    p: &PlacePicker,
+    events: &mut Vec<HudEvent>,
+    tip: &mut Option<PlaceTip>,
+) {
+    let mouse = input.mouse;
+    for (i, s) in p.sides.iter().enumerate() {
+        let computer = p.computer.get(i).copied().flatten();
+        let (name, you, cpu) = seat_rects(r, i);
+        let (clicked, down) = press.widget(
+            WIDGET_PLACE_SIDE + i as u32,
+            name,
+            mouse,
+            input.left_pressed,
+            input.left_released,
+        );
+        let hot = name.contains(mouse.0, mouse.1);
+        if clicked {
+            events.push(HudEvent::PlaceSide(i));
+        }
+        let swatch = Rect::new(name.x, name.y, SIDE_SIZE, SIDE_SIZE);
+        if i == p.side {
+            draw.rect(swatch.inset(-3), theme::WELD);
+            draw.border(swatch.inset(-3), 2, theme::EDGE);
+        }
+        draw.boxed(swatch, dyed(s.color, down, hot), 2);
+        let label = fit(s.name, 1, name.w - SIDE_SIZE - 6);
+        if i == p.side {
+            draw.text_bold(swatch.right() + 6, name.y + 6, 1, theme::INK, &label);
+        } else {
+            draw.text(swatch.right() + 6, name.y + 6, 1, theme::INK, &label);
+        }
+        if hot {
+            *tip = Some(PlaceTip {
+                id: 310 + i as u32,
+                anchor: name,
+                name: s.name.to_string(),
+                key: "Tab".into(),
+                text: SIDE_TIP.into(),
+            });
+        }
+        let halves = [
+            (
+                you,
+                "You",
+                false,
+                computer.is_none(),
+                "You give this side its orders.",
+            ),
+            (
+                cpu,
+                computer.unwrap_or("Computer"),
+                true,
+                computer.is_some(),
+                if computer.is_some() {
+                    "The computer plays this side. Click for the next level."
+                } else {
+                    "Let the computer play this side, at Recruit."
+                },
+            ),
+        ];
+        for (b, label, to_computer, chosen, words) in halves {
+            let n = 2 * i as u32 + u32::from(to_computer);
+            let id = WIDGET_PLACE_SIDE + 4000 + n;
+            let (clicked, hot) = cloth_button(draw, press, input, id, b, label, chosen);
+            if clicked {
+                events.push(HudEvent::PlaceControl(i, to_computer));
+            }
+            if hot {
+                *tip = Some(PlaceTip {
+                    id: 360 + n,
+                    anchor: b,
+                    name: s.name.to_string(),
+                    key: if to_computer { "I" } else { "click" }.into(),
+                    text: words.into(),
+                });
+            }
+        }
+    }
+}
+
+const SIDE_TIP: &str = "Regiments you place belong to this side, and it is the side you command.";
+
+/// The buttons of the bar, left to right: Fight or Pause, Clear field, then
+/// one for each of [`PLACE_COUNTS`].
+fn bar_rects(r: Rect, p: &PlacePicker) -> [Rect; 5] {
+    let y = r.y + PAD + 26 + p.sides_h(r.w);
+    let inner = r.w - 2 * PAD;
+    let (gap, h) = (4, STRIP_H - 6);
+    let count_w = (inner / 12).max(20);
+    let left = inner - 3 * (count_w + gap) - gap - 6;
+    let fight = Rect::new(r.x + PAD, y, left / 2, h);
+    let clear = Rect::new(fight.right() + gap, y, left - left / 2, h);
+    let mut x = r.x + PAD + inner - 3 * count_w - 2 * gap;
+    let mut count = || {
+        let b = Rect::new(x, y, count_w, h);
+        x += count_w + gap;
+        b
+    };
+    [fight, clear, count(), count(), count()]
+}
+
+/// The bar of [`bar_rects`].
+fn bar(
+    draw: &mut DrawList,
+    press: &mut Press,
+    input: HudInput,
+    r: Rect,
+    p: &PlacePicker,
+    events: &mut Vec<HudEvent>,
+    tip: &mut Option<PlaceTip>,
+) {
+    let state = p.bar;
+    let rects = bar_rects(r, p);
+    let fight = if state.paused { "Fight!" } else { "Pause" };
+    let buttons = [
+        (
+            fight,
+            HudEvent::PlaceFight,
+            state.paused,
+            "P",
+            "Start or stop the clock. You can place and remove while it is stopped.",
+        ),
+        (
+            "Clear field",
+            HudEvent::PlaceClear,
+            false,
+            "Shift+Del",
+            "Take away every regiment and building.",
+        ),
+    ];
+    let counts = (COUNT_LABELS.into_iter().zip(PLACE_COUNTS)).map(|(label, n)| {
+        (
+            label,
+            HudEvent::PlaceCount(n),
+            state.count == n,
+            "click",
+            "Regiments one click puts down, side by side.",
+        )
+    });
+    for (i, (label, event, chosen, key, words)) in buttons.into_iter().chain(counts).enumerate() {
+        let b = rects[i];
+        let id = WIDGET_PLACE_SIDE + 5000 + i as u32;
+        let (clicked, hot) = cloth_button(draw, press, input, id, b, label, chosen);
+        if clicked {
+            events.push(event);
+        }
+        if hot {
+            *tip = Some(PlaceTip {
+                id: 380 + i as u32,
+                anchor: b,
+                name: label.to_string(),
+                key: key.into(),
+                text: words.into(),
+            });
+        }
+    }
 }
 
 /// What the tabs say when the mouse rests on them.
-const TAB_TIPS: [&str; 2] = [
+const TAB_TIPS: [&str; 3] = [
     "The five Field Battle types, as in a Field Battle army.",
     "Every fighting troop of the four rosters (workers and the Caravan are left out). Picking one starts the sandbox again on the roster table: the field is cleared.",
+    "Buildings of every faction, to put down for the chosen side.",
 ];
 
 /// Button `i` of `n` in a strip (tabs or chips) at `y`, sharing the panel's
@@ -326,23 +635,9 @@ fn strip(
                 draw.rect(b.inset(-3), theme::WELD);
                 draw.border(b.inset(-3), 2, theme::EDGE);
             }
-            let dye = rgb(dye);
-            let fill = if down {
-                mix(dye, theme::EDGE, 0.3)
-            } else if hot {
-                mix(dye, [255, 250, 230, 255], 0.25)
-            } else {
-                dye
-            };
-            (fill, [255, 250, 235, 255], 6)
+            (dyed(dye, down, hot), [255, 250, 235, 255], 6)
         } else {
-            let fill = match (down, hot, chosen) {
-                (true, _, _) => theme::CLOTH_DOWN,
-                (_, _, true) => theme::CHOSEN,
-                (_, true, _) => theme::CLOTH_HOT,
-                _ => theme::CLOTH,
-            };
-            (fill, theme::INK, 8)
+            (cloth(down, hot, chosen), theme::INK, 8)
         };
         draw.boxed(b, fill, 2);
         let label = fit(item.name, 1, b.w - pad);
@@ -384,7 +679,7 @@ pub(crate) fn draw(
 
     // Title, with a close box.
     let y = r.y + PAD - 4;
-    draw.text_bold(r.x + PAD, y, 1, theme::MADDER_INK, "PLACE REGIMENTS");
+    draw.text_bold(r.x + PAD, y, 1, theme::MADDER_INK, "SANDBOX");
     let close = close_rect(r);
     let (clicked, _) = press.widget(
         WIDGET_PLACE_SIDE + 1000,
@@ -418,59 +713,11 @@ pub(crate) fn draw(
         });
     }
 
-    // Sides.
-    let sy = r.y + PAD + 26;
-    draw.text_bold(r.x + PAD, sy + 6, 1, theme::WOAD_INK, "Side");
-    for (i, s) in p.sides.iter().enumerate() {
-        let b = side_rect(r, i);
-        if b.right() > r.right() - PAD {
-            break;
-        }
-        let (clicked, down) = press.widget(
-            WIDGET_PLACE_SIDE + i as u32,
-            b,
-            mouse,
-            input.left_pressed,
-            input.left_released,
-        );
-        if clicked {
-            events.push(HudEvent::PlaceSide(i));
-        }
-        let hot = b.contains(mouse.0, mouse.1);
-        let chosen = i == p.side;
-        if chosen {
-            draw.rect(b.inset(-3), theme::WELD);
-            draw.border(b.inset(-3), 2, theme::EDGE);
-        }
-        let fill = if down {
-            mix(rgb(s.color), theme::EDGE, 0.3)
-        } else if hot {
-            mix(rgb(s.color), [255, 250, 230, 255], 0.25)
-        } else {
-            rgb(s.color)
-        };
-        draw.boxed(b, fill, 2);
-        if hot {
-            tip = Some(PlaceTip {
-                id: 310 + i as u32,
-                anchor: b,
-                name: s.name.to_string(),
-                key: "Tab".into(),
-                text: "Regiments you place belong to this side, and it is the side you command."
-                    .into(),
-            });
-        }
-    }
-    if let Some(s) = p.sides.get(p.side) {
-        let after = side_rect(r, p.sides.len()).x + 4;
-        let room = r.right() - PAD - after;
-        if room >= 24 {
-            draw.text(after, sy + 6, 1, theme::INK, &fit(s.name, 1, room));
-        }
-    }
+    seats(draw, press, input, r, p, events, &mut tip);
+    bar(draw, press, input, r, p, events, &mut tip);
 
     // The tabs, and under them the roster's faction chips.
-    let mut strip_y = r.y + PAD + 26 + 34;
+    let mut strip_y = r.y + p.strips_top(r.w);
     if !p.tabs.is_empty() {
         let items: Vec<StripItem> = (p.tabs.iter().enumerate())
             .map(|(i, &name)| StripItem {
@@ -502,7 +749,7 @@ pub(crate) fn draw(
             .map(|c| StripItem {
                 name: c.name,
                 dye: Some(c.color),
-                tip: "Show this faction's troops.",
+                tip: "Show this faction only.",
             })
             .collect();
         let kind = StripKind {
@@ -524,9 +771,9 @@ pub(crate) fn draw(
     }
 
     // The types.
-    let row_room = r.w - 2 * PAD - 16 - 24;
     for (i, row) in p.rows.iter().enumerate() {
         let b = row_rect(r, tier, p, i);
+        let row_room = b.w - 16 - 24;
         if b.bottom() > r.bottom() - 4 {
             break;
         }
@@ -542,13 +789,7 @@ pub(crate) fn draw(
         }
         let hot = b.contains(mouse.0, mouse.1);
         let chosen = i == p.current;
-        let fill = match (down, hot, chosen) {
-            (true, _, _) => theme::CLOTH_DOWN,
-            (_, _, true) => theme::CHOSEN,
-            (_, true, _) => theme::CLOTH_HOT,
-            _ => theme::CLOTH,
-        };
-        draw.boxed(b, fill, 2);
+        draw.boxed(b, cloth(down, hot, chosen), 2);
         let isz = if tier == Tier::Tiny { 16 } else { 24 };
         let ib = Rect::new(b.x + 8, b.y + (b.h - isz) / 2, isz, isz);
         icons::icon(draw, ib, row.icon, theme::INK);
@@ -575,13 +816,14 @@ pub(crate) fn draw(
         }
         if hot {
             tip = Some(PlaceTip {
-                id: 330 + i as u32,
+                id: 400 + i as u32,
                 anchor: b,
                 name: row.name.to_string(),
                 key: "click".into(),
                 text: format!(
-                    "{}. Choose it, then click the field to place a regiment.",
-                    row.faction
+                    "{}. Choose it, then click the field to place {}.",
+                    row.faction,
+                    if p.buildings { "it" } else { "a regiment" }
                 ),
             });
         }
@@ -589,7 +831,7 @@ pub(crate) fn draw(
 
     // What exists but cannot be placed yet.
     if tier.greyed() && !p.later.is_empty() {
-        let mut y = row_rect(r, tier, p, p.rows.len()).y + 2;
+        let mut y = r.y + p.rows_top(r.w) + p.rows_h(tier, p.columns_in(r, tier)) + 2;
         draw.text_bold(r.x + PAD, y, 1, theme::WOAD_INK, "Not placeable yet");
         draw.rect(Rect::new(r.x + PAD, y + 17, r.w - 2 * PAD, 1), theme::LINE);
         y += 24;
@@ -703,6 +945,9 @@ mod tests {
             current,
             sides: &SIDES,
             side: 1,
+            computer: &[],
+            bar: PlaceBar::default(),
+            buildings: false,
             reason: "These are Conquest troops: you train them at buildings there. The sandbox fields only the Field Battle types.",
             later: &LATER,
             tabs: &[],
@@ -754,7 +999,7 @@ mod tests {
         let p = picker(0);
         let panel = panel_rect(FIELD, &p).unwrap();
         for i in 0..SIDES.len() {
-            let (events, _, _) = frame(FIELD, &p, click_at(side_rect(panel, i)));
+            let (events, _, _) = frame(FIELD, &p, click_at(seat_rects(panel, i).0));
             assert_eq!(events, vec![HudEvent::PlaceSide(i)]);
         }
         let (events, _, _) = frame(FIELD, &p, click_at(close_rect(panel)));
@@ -763,7 +1008,7 @@ mod tests {
 
     /// Whether a gold quad fills most of row `i`.
     fn lit(d: &DrawList, panel: Rect, t: Tier, i: usize) -> bool {
-        let r = row_rect(panel, t, &PlacePicker::default(), i);
+        let r = row_rect(panel, t, &picker(0), i);
         d.quads.iter().any(|q| {
             let (x, y) = (i32::from(q.pos[0]), i32::from(q.pos[1]));
             q.color == theme::CHOSEN
@@ -790,6 +1035,82 @@ mod tests {
             d2.quads.len() > d.quads.len(),
             "'placing' is longer than 'chosen'"
         );
+    }
+
+    #[test]
+    fn each_side_has_a_you_or_computer_switch() {
+        let computer = [None, Some("Warlord"), None, None];
+        let p = PlacePicker {
+            computer: &computer,
+            ..picker(0)
+        };
+        // A wide field stands the sides in pairs, a narrow one in a column.
+        for field in [FIELD, Rect::new(0, 36, 300, 900)] {
+            let panel = panel_rect(field, &p).unwrap();
+            let t = tier(field, &p);
+            for i in 0..SIDES.len() {
+                let (name, you, cpu) = seat_rects(panel, i);
+                assert!(cpu.right() <= panel.right() - PAD);
+                assert!(name.right() <= you.x);
+                assert!(cpu.bottom() <= row_rect(panel, t, &p, 0).y);
+                for (b, want) in [
+                    (name, HudEvent::PlaceSide(i)),
+                    (you, HudEvent::PlaceControl(i, false)),
+                    (cpu, HudEvent::PlaceControl(i, true)),
+                ] {
+                    assert_eq!(frame(field, &p, click_at(b)).0, vec![want]);
+                }
+            }
+            // The rows below still click.
+            let (events, _, _) = frame(field, &p, click_at(row_rect(panel, t, &p, 4)));
+            assert_eq!(events, vec![HudEvent::PlaceUnit(4)]);
+        }
+    }
+
+    #[test]
+    fn the_bar_reports_its_clicks_and_buildings_stand_abreast() {
+        let rows = roster_rows();
+        let p = PlacePicker {
+            rows: &rows,
+            bar: PlaceBar {
+                paused: true,
+                count: 1,
+            },
+            buildings: true,
+            later: &[],
+            ..picker(0)
+        };
+        let panel = panel_rect(FIELD, &p).unwrap();
+        let want = [
+            HudEvent::PlaceFight,
+            HudEvent::PlaceClear,
+            HudEvent::PlaceCount(1),
+            HudEvent::PlaceCount(3),
+            HudEvent::PlaceCount(6),
+        ];
+        for (b, want) in bar_rects(panel, &p).into_iter().zip(want) {
+            assert!(b.x >= panel.x + PAD && b.right() <= panel.right() - PAD);
+            assert_eq!(frame(FIELD, &p, click_at(b)).0, vec![want]);
+        }
+        let t = tier(FIELD, &p);
+        assert_eq!(row_rect(panel, t, &p, 0).y, row_rect(panel, t, &p, 1).y);
+        for i in 0..rows.len() {
+            let b = row_rect(panel, t, &p, i);
+            assert!(b.bottom() <= panel.bottom(), "row {i} clipped");
+            assert_eq!(
+                frame(FIELD, &p, click_at(b)).0,
+                vec![HudEvent::PlaceUnit(i)]
+            );
+        }
+        // A faction's buildings fit a 1280x760 screen.
+        let many: Vec<PlaceRow> = rows.iter().cycle().take(33).copied().collect();
+        let p = PlacePicker { rows: &many, ..p };
+        let field = Rect::new(0, 44, 1280, 548);
+        let panel = panel_rect(field, &p).unwrap();
+        assert!(panel.bottom() <= field.bottom());
+        assert!(row_rect(panel, tier(field, &p), &p, 32).bottom() <= panel.bottom());
+        // On a shorter one the panel stays, tabs and all.
+        assert!(panel_rect(Rect::new(0, 44, 1280, 360), &p).is_some());
     }
 
     #[test]
@@ -917,7 +1238,7 @@ mod tests {
             ..picker(0)
         };
         let panel = panel_rect(FIELD, &p).unwrap();
-        let top = panel.y + PAD + 26 + 34;
+        let top = panel.y + p.strips_top(panel.w);
         for i in 0..TABS.len() {
             let b = strip_rect(panel, top, 2, i);
             let (events, _, _) = frame(FIELD, &p, click_at(b));
