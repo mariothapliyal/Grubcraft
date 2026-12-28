@@ -203,6 +203,17 @@ struct Post {
     eyes: Option<i32>,
 }
 
+/// A regiment snapshot as a watcher without fog of war, built once per tick.
+#[derive(Clone, Copy)]
+struct Watcher {
+    slot: u16,
+    owner: PlayerId,
+    allies: u8,
+    eyes: i32,
+    heard: Fx,
+    block: Block,
+}
+
 /// Who sees whom. All storage is reserved when the match starts.
 #[derive(Clone)]
 pub(crate) struct Vision {
@@ -280,9 +291,12 @@ pub(crate) struct Vision {
     /// from. In fog of war, only those with somebody near enough to see it
     /// otherwise.
     behind: Vec<u8>,
-    /// Without fog of war, this tick: the slots of the regiments that could
-    /// see one looked at.
-    watchers: Vec<u16>,
+    /// Without fog of war, this tick: the snapshots of the regiments that could
+    /// see one looked at, in ascending slot order.
+    watchers: Vec<Watcher>,
+    /// Without fog of war, this tick: slots that already ran `overlooked` so
+    /// later slots can reuse symmetric blocked results. Not hashed.
+    checked_this_tick: Vec<bool>,
     /// Per slot: which of `watchers` last saw it, asked first the next
     /// time. It changes no answer, so it is not hashed.
     seen_by: Vec<u16>,
@@ -347,6 +361,17 @@ fn finds(
     notices(ground, me, (them, lines::eyes_of(stats)), heard, hill)
 }
 
+/// Whether `me` and `them` touch within `heard`, with a fast squared-distance
+/// pre-check that never rejects a pair that `Block::touches` would accept.
+fn within_earshot(me: &Block, them: &Block, heard: Fx) -> bool {
+    let reach = u64::from(
+        (heard + me.radius() + them.radius() + Fx::ONE)
+            .raw()
+            .unsigned_abs(),
+    );
+    (them.centre - me.centre).length_sq_raw() <= 2 * reach * reach && me.touches(them, heard)
+}
+
 /// Whether what stands as `them` finds `me`, each with its eyes so high
 /// above the ground: within `heard`, or by a clear line.
 fn notices(
@@ -356,7 +381,7 @@ fn notices(
     heard: Fx,
     hill: &mut Hill,
 ) -> bool {
-    me.0.touches(them.0, heard) || clear(ground, me, them, hill)
+    within_earshot(me.0, them.0, heard) || clear(ground, me, them, hill)
 }
 
 /// The side of a cell posts are sorted into, in tiles.
@@ -420,6 +445,7 @@ impl Vision {
             hid_in: Vec::new(),
             behind: Vec::new(),
             watchers: Vec::new(),
+            checked_this_tick: Vec::new(),
             seen_by: Vec::new(),
             in_fire: Vec::new(),
             fire_lit: Vec::new(),
@@ -448,6 +474,7 @@ impl Vision {
         self.behind = vec![0; capacity];
         self.unlooked = vec![false; capacity];
         self.watchers = Vec::with_capacity(capacity);
+        self.checked_this_tick = vec![false; capacity];
         self.seen_by = vec![0; capacity];
         self.in_fire = vec![false; capacity];
         self.fire_lit = vec![false; capacity];
@@ -468,6 +495,7 @@ impl Vision {
         self.sight_linger = vec![0; capacity * PARTIES];
         // Only looked at without fog.
         self.watchers = Vec::new();
+        self.checked_this_tick = Vec::new();
         self.seen_by = Vec::new();
         let posts = buildings + WATCHES;
         self.posts = Vec::with_capacity(posts);
@@ -752,15 +780,45 @@ impl Vision {
         // Who sees whom now.
         if !self.fog {
             self.watchers.clear();
-            (self.watchers).extend((0..regs.alive.len() as u16).filter(|&i| {
-                regs.alive[usize::from(i)] && usize::from(regs.owner[usize::from(i)]) < PARTIES
-            }));
+            self.checked_this_tick.fill(false);
+            for i in 0..regs.alive.len() {
+                if !regs.alive[i] {
+                    continue;
+                }
+                let owner = regs.owner[i];
+                if usize::from(owner) >= PARTIES {
+                    continue;
+                }
+                let stats = &units[usize::from(regs.unit[i])];
+                let heard = if stats.has(tricks::ANTENNAE) {
+                    tricks::ANTENNAE_TILES
+                } else {
+                    EARSHOT
+                };
+                self.watchers.push(Watcher {
+                    slot: i as u16,
+                    owner,
+                    allies: self.allies[usize::from(owner)],
+                    eyes: lines::eyes_of(stats),
+                    heard,
+                    block: Block::of(regs, units, i),
+                });
+            }
         }
+        let mut next_watcher = 0usize;
         for i in 0..regs.alive.len() {
             if !regs.alive[i] {
                 continue;
             }
             let owner = regs.owner[i];
+            let watcher_idx = if !self.fog && usize::from(owner) < PARTIES {
+                let idx = next_watcher;
+                next_watcher += 1;
+                debug_assert_eq!(usize::from(self.watchers[idx].slot), i);
+                idx
+            } else {
+                0
+            };
             let friends = (self.allies.get(owner as usize))
                 .copied()
                 .unwrap_or(u8::MAX);
@@ -794,8 +852,9 @@ impl Vision {
                 && (owner as usize) < PARTIES
                 && (self.unlooked[i] || (i as u32).wrapping_add(tick).is_multiple_of(LINES_EVERY))
             {
-                self.behind[i] = self.overlooked(regs, units, terrain, structures.as_deref(), i);
+                self.behind[i] = self.overlooked(terrain, structures.as_deref(), i, watcher_idx);
                 self.unlooked[i] = false;
+                self.checked_this_tick[i] = true;
             }
             let behind = self.behind[i] & !friends;
             if shade.is_some() {
@@ -1085,32 +1144,51 @@ impl Vision {
     /// clear line to it).
     fn overlooked(
         &mut self,
-        regs: &Regiments,
-        units: &[UnitStats],
         terrain: &Terrain,
         structures: Option<&Structures>,
         i: usize,
+        watcher_idx: usize,
     ) -> u8 {
-        let friends = self.allies[usize::from(regs.owner[i])];
-        let me = Block::of(regs, units, i);
-        let eyes = lines::eyes_of(&units[usize::from(regs.unit[i])]);
+        let me_w = self.watchers[watcher_idx];
+        let friends = me_w.allies;
+        let my_party = 1u8 << me_w.owner;
+        let me = me_w.block;
+        let eyes = me_w.eyes;
         let n = self.watchers.len();
-        let (mut clear, mut foes) = (0u8, 0u8);
+        let (mut clear_mask, mut foes) = (0u8, 0u8);
         // Foes stand together, so the same hill mostly hides it from the next.
         let mut hill = Hill::default();
         let first = usize::from(self.seen_by[i]).min(n - 1);
-        for w in core::iter::once(first).chain(0..n) {
-            let j = usize::from(self.watchers[w]);
-            let party = 1u8 << regs.owner[j];
-            if friends & party != 0 || clear & party != 0 {
+        for w in core::iter::once(first).chain((0..n).filter(|&w| w != first)) {
+            let watcher = self.watchers[w];
+            let party = 1u8 << watcher.owner;
+            if friends & party != 0 || clear_mask & party != 0 {
                 continue;
             }
-            foes |= self.allies[usize::from(regs.owner[j])];
-            let them = Block::of(regs, units, j);
-            let stats = &units[usize::from(regs.unit[j])];
-            if finds(terrain, (&me, eyes), (&them, stats), &mut hill) {
-                clear |= self.allies[usize::from(regs.owner[j])];
+            foes |= watcher.allies;
+            let j = usize::from(watcher.slot);
+            if self.checked_this_tick[j] && self.behind[j] & my_party != 0 {
+                if watcher.heard > me_w.heard && within_earshot(&me, &watcher.block, watcher.heard)
+                {
+                    clear_mask |= watcher.allies;
+                    self.seen_by[i] = w as u16;
+                }
+                continue;
+            }
+            let by_ear = within_earshot(&me, &watcher.block, watcher.heard);
+            let by_eye = !by_ear
+                && clear(
+                    terrain,
+                    (&me, eyes),
+                    (&watcher.block, watcher.eyes),
+                    &mut hill,
+                );
+            if by_ear || by_eye {
+                clear_mask |= watcher.allies;
                 self.seen_by[i] = w as u16;
+                if by_eye {
+                    self.seen_by[j] = watcher_idx as u16;
+                }
             }
         }
         for (s, slot) in structures
@@ -1119,21 +1197,21 @@ impl Vision {
         {
             let owner = usize::from(s.owner_of(slot));
             let stats = s.stats_of(slot);
-            if owner >= PARTIES || (friends | clear) & (1 << owner) != 0 || stats.hidden() {
+            if owner >= PARTIES || (friends | clear_mask) & (1 << owner) != 0 || stats.hidden() {
                 continue;
             }
             foes |= self.allies[owner];
             let post = (&s.block(slot), lines::tower_eyes(stats.role));
             if notices(terrain, (&me, eyes), post, EARSHOT, &mut hill) {
-                clear |= self.allies[owner];
+                clear_mask |= self.allies[owner];
             }
         }
         // A party with nobody on the field sees no more than those the
         // ground blinds.
-        if foes & !clear == 0 {
+        if foes & !clear_mask == 0 {
             0
         } else {
-            !friends & !clear
+            !friends & !clear_mask
         }
     }
 

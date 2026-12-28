@@ -25,7 +25,7 @@ use gc_fixed::{Fx, FxVec2, isqrt_u64};
 
 use crate::UnitStats;
 use crate::structures::Role;
-use crate::terrain::{Cover, HEIGHT_UNITS, Terrain};
+use crate::terrain::{CHUNK_SHIFT, CHUNK_SIZE, Cover, HEIGHT_UNITS, Terrain};
 use crate::tricks;
 
 /// How high above the ground a man's eyes are, and how high he is seen, in
@@ -143,6 +143,89 @@ impl Steps {
         }
         self.at >> SHIFT
     }
+
+    #[inline(always)]
+    fn tile(&self) -> i32 {
+        self.at >> SHIFT
+    }
+
+    #[inline(always)]
+    fn jump_to(&mut self, from: Fx, way: Fx, k: i32) {
+        let num = i64::from(way.raw()) * i64::from(k);
+        let n = i64::from(self.n);
+        self.at = from.raw() + (num / n) as i32;
+        self.over = (num % n) as i32;
+    }
+}
+
+/// Exact zero-division stepper tracking which 8-tile chunk `c` along one axis
+/// holds sample `k`, and the largest `k_last` still inside chunk `c`.
+struct ChunkAxis {
+    c: i32,
+    step_c: i32,
+    k_last: u64,
+    rem: u64,
+    dk_whole: u64,
+    dk_part: u64,
+    abs_w: u64,
+}
+
+impl ChunkAxis {
+    #[inline(always)]
+    fn new(from: Fx, way: Fx, n: i32, c0: i32) -> ChunkAxis {
+        let w = i64::from(way.raw());
+        let p = i64::from(from.raw());
+        let n64 = n as u64;
+        let chunk_span = (u64::from(CHUNK_SIZE as u32) << SHIFT) * n64;
+        if w > 0 {
+            let abs_w = w as u64;
+            let hi = i64::from(c0 + 1) << (CHUNK_SHIFT + SHIFT);
+            let num = ((hi - p) as u64) * n64 - 1;
+            ChunkAxis {
+                c: c0,
+                step_c: 1,
+                k_last: num / abs_w,
+                rem: num % abs_w,
+                dk_whole: chunk_span / abs_w,
+                dk_part: chunk_span % abs_w,
+                abs_w,
+            }
+        } else if w < 0 {
+            let abs_w = (-w) as u64;
+            let lo = i64::from(c0) << (CHUNK_SHIFT + SHIFT);
+            let num = ((p - lo + 1) as u64) * n64 - 1;
+            ChunkAxis {
+                c: c0,
+                step_c: -1,
+                k_last: num / abs_w,
+                rem: num % abs_w,
+                dk_whole: chunk_span / abs_w,
+                dk_part: chunk_span % abs_w,
+                abs_w,
+            }
+        } else {
+            ChunkAxis {
+                c: c0,
+                step_c: 0,
+                k_last: n64 - 1,
+                rem: 0,
+                dk_whole: 0,
+                dk_part: 0,
+                abs_w: 1,
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn advance(&mut self) {
+        self.c += self.step_c;
+        self.k_last += self.dk_whole;
+        self.rem += self.dk_part;
+        if self.rem >= self.abs_w {
+            self.k_last += 1;
+            self.rem -= self.abs_w;
+        }
+    }
 }
 
 impl Terrain {
@@ -181,11 +264,209 @@ impl Terrain {
         let ends = [p.x, p.y, q.x, q.y].map(Fx::floor_int);
         if ends.iter().all(|&v| (0..self.edge()).contains(&v)) {
             let rise = self.rises();
-            self.line(p, q, ends, (up, uq), turned, hill, rise)
+            self.line_on_map(p, q, ends, (up, uq), turned, hill, rise)
         } else {
             let rise = |x, y| self.rise_at(x, y);
             self.line(p, q, ends, (up, uq), turned, hill, rise)
         }
+    }
+
+    /// [`Terrain::clear_line_by`] for endpoints on a non-flat map, stepping
+    /// across 8x8 coarse terrain chunks with exact integer bounds.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn line_on_map(
+        &self,
+        p: FxVec2,
+        q: FxVec2,
+        [px, py, qx, qy]: [i32; 4],
+        (up, uq): (i32, i32),
+        turned: bool,
+        hill: &mut Hill,
+        rise: impl Fn(i32, i32) -> i32,
+    ) -> bool {
+        let d = q - p;
+        let (zp, zq) = (rise(px, py) + up, rise(qx, qy) + uq);
+        let len_sq = d.length_sq_raw();
+        let far = u64::from(Fx::from_int(LOOKS + 1).raw().unsigned_abs());
+        if len_sq >= far * far {
+            let blocked = |k: i32| {
+                let along = |from: Fx, way: Fx| {
+                    let step = i64::from(way.raw()) * i64::from(k) / i64::from(LOOKS);
+                    ((i64::from(from.raw()) + step) >> SHIFT) as i32
+                };
+                rise(along(p.x, d.x), along(p.y, d.y)) * LOOKS > zp * (LOOKS - k) + zq * k
+            };
+            let first = if turned { LOOKS - hill.0 } else { hill.0 };
+            let found = (0..LOOKS - 1)
+                .map(|m| 1 + (first - 1 + m * STRIDE) % (LOOKS - 1))
+                .find(|&k| blocked(k));
+            if let Some(k) = found {
+                hill.0 = if turned { LOOKS - k } else { k };
+                return false;
+            }
+        }
+        let n = (isqrt_u64(len_sq) >> SHIFT) as i32;
+        if n < 2 {
+            return true;
+        }
+        let cover = self.cover_slice();
+        let side = self.edge();
+        let has_cover = !cover.is_empty();
+        let (mut trees, mut run) = (0, 0);
+        let mut leaving = has_cover && cover[(py * side + px) as usize] == Cover::Wood as u8;
+        let entering = has_cover && cover[(qy * side + qx) as usize] == Cover::Wood as u8;
+        let max_trees = WOOD_DEPTH + if entering { WOOD_EDGE } else { 0 };
+        let zp_n = zp * n;
+        let dz = zq - zp;
+        // Short lines cross at most 1-2 chunks; walk directly without chunk setup.
+        if n <= 16 {
+            let (mut xs, mut ys) = (Steps::new(p.x, d.x, n), Steps::new(p.y, d.y, n));
+            for j in 1..n {
+                let (x, y) = (xs.next(), ys.next());
+                let line = zp_n + dz * j;
+                let ground = rise(x, y);
+                if ground * n > line {
+                    return false;
+                }
+                if has_cover
+                    && (ground + TREES) * n > line
+                    && cover[(y * side + x) as usize] == Cover::Wood as u8
+                {
+                    if !(leaving && j <= WOOD_EDGE) {
+                        leaving = false;
+                        trees += 1;
+                        run += 1;
+                        if trees >= max_trees {
+                            return false;
+                        }
+                    }
+                } else {
+                    (leaving, run) = (false, 0);
+                }
+            }
+            let among = if entering { run.min(WOOD_EDGE) } else { 0 };
+            return trees - among < WOOD_DEPTH;
+        }
+
+        let chunks_side = self.chunks_side();
+        let min_h = self.chunk_min_height();
+        let max_h = self.chunk_max_height();
+        let max_w = self.chunk_max_water();
+        let woods = self.chunk_wood_count();
+        let has_own = !max_w.is_empty();
+        let water_up = self.water_offset();
+        let base_water = i32::from(self.water_level()) + water_up;
+
+        let mut ax = ChunkAxis::new(p.x, d.x, n, px >> CHUNK_SHIFT);
+        if ax.k_last == 0 {
+            ax.advance();
+        }
+        let mut ay = ChunkAxis::new(p.y, d.y, n, py >> CHUNK_SHIFT);
+        if ay.k_last == 0 {
+            ay.advance();
+        }
+        let mut steps: Option<(Steps, Steps, i32)> = None;
+        let n_last = (n - 1) as u64;
+        let mut k = 1i32;
+        loop {
+            let k_end = ax.k_last.min(ay.k_last).min(n_last) as i32;
+            let c = (ay.c * chunks_side + ax.c) as usize;
+            let line_start = zp_n + dz * k;
+            let line_end = zp_n + dz * k_end;
+            let (min_line, max_line) = if line_start <= line_end {
+                (line_start, line_end)
+            } else {
+                (line_end, line_start)
+            };
+            let ch_min_h = i32::from(min_h[c]);
+            let ch_max_h = i32::from(max_h[c]);
+            let min_rise = if has_own {
+                ch_min_h
+            } else {
+                ch_min_h.max(base_water)
+            };
+            if min_rise * n > max_line {
+                return false;
+            }
+            let max_rise = if has_own {
+                ch_max_h.max(i32::from(max_w[c]) + water_up)
+            } else {
+                ch_max_h.max(base_water)
+            };
+            let has_wood = !woods.is_empty() && woods[c] != 0;
+            if max_rise * n <= min_line && (!has_wood || (max_rise + TREES) * n <= min_line) {
+                (leaving, run) = (false, 0);
+            } else {
+                let (xs, ys, stepped) = steps
+                    .get_or_insert_with(|| (Steps::new(p.x, d.x, n), Steps::new(p.y, d.y, n), 0));
+                let (mut x, mut y) = if *stepped == k - 1 {
+                    (xs.next(), ys.next())
+                } else {
+                    xs.jump_to(p.x, d.x, k);
+                    ys.jump_to(p.y, d.y, k);
+                    (xs.tile(), ys.tile())
+                };
+                let mut j = k;
+                if !has_wood {
+                    loop {
+                        let line = zp_n + dz * j;
+                        if rise(x, y) * n > line {
+                            return false;
+                        }
+                        if j == k_end {
+                            break;
+                        }
+                        j += 1;
+                        x = xs.next();
+                        y = ys.next();
+                    }
+                    (leaving, run) = (false, 0);
+                } else {
+                    loop {
+                        let line = zp_n + dz * j;
+                        let ground = rise(x, y);
+                        if ground * n > line {
+                            return false;
+                        }
+                        if (ground + TREES) * n > line
+                            && cover[(y * side + x) as usize] == Cover::Wood as u8
+                        {
+                            if !(leaving && j <= WOOD_EDGE) {
+                                leaving = false;
+                                trees += 1;
+                                run += 1;
+                                if trees >= max_trees {
+                                    return false;
+                                }
+                            }
+                        } else {
+                            (leaving, run) = (false, 0);
+                        }
+                        if j == k_end {
+                            break;
+                        }
+                        j += 1;
+                        x = xs.next();
+                        y = ys.next();
+                    }
+                }
+                *stepped = k_end;
+            }
+            if k_end == n - 1 {
+                break;
+            }
+            let k_end64 = k_end as u64;
+            if ax.k_last == k_end64 {
+                ax.advance();
+            }
+            if ay.k_last == k_end64 {
+                ay.advance();
+            }
+            k = k_end + 1;
+        }
+        let among = if entering { run.min(WOOD_EDGE) } else { 0 };
+        trees - among < WOOD_DEPTH
     }
 
     /// [`Terrain::clear_line_by`] from `p` to `q`, on tiles `ends`, with
@@ -566,6 +847,143 @@ mod tests {
                     }
                 }
                 assert!(seen > 300 && wrong * 12 <= seen, "{wrong} wrong of {seen}");
+            }
+        }
+    }
+
+    /// Direct tile-by-tile reference matching the exact semantics of
+    /// `Terrain::clear_line_by` (including the `LOOKS` coarse probe, without
+    /// any 8x8 chunk skipping).
+    fn clear_line_reference(g: &Terrain, a: (FxVec2, i32), b: (FxVec2, i32)) -> bool {
+        if g.is_flat() && !g.has_cover() {
+            return true;
+        }
+        let turned = (a.0.x, a.0.y) > (b.0.x, b.0.y);
+        let ((p, up), (q, uq)) = if turned { (b, a) } else { (a, b) };
+        let ends = [p.x, p.y, q.x, q.y].map(Fx::floor_int);
+        g.line(
+            p,
+            q,
+            ends,
+            (up, uq),
+            turned,
+            &mut Hill::default(),
+            |x, y| g.rise_at(x, y),
+        )
+    }
+
+    #[test]
+    fn chunked_clear_line_matches_tile_reference_across_ridges_woods_floods_and_clearing() {
+        // Use a non-multiple-of-8 map size (100) to exercise partial edge chunks too.
+        let side = 100i32;
+        let n = (side * side) as usize;
+        let heights: Vec<u16> = (0..n)
+            .map(|i| {
+                let (x, y) = (i as i32 % side, i as i32 / side);
+                if (46..=49).contains(&x) && (20..80).contains(&y) {
+                    900
+                } else {
+                    200 + ((x * 29 + y * 13) % 450) as u16
+                }
+            })
+            .collect();
+        let cover: Vec<u8> = (0..n)
+            .map(|i| {
+                let (x, y) = (i as i32 % side, i as i32 / side);
+                if (12..26).contains(&x) && (10..90).contains(&y)
+                    || (60..78).contains(&x) && (15..75).contains(&y)
+                    || (x * 7 + y * 11) % 13 == 0
+                {
+                    Cover::Wood as u8
+                } else {
+                    Cover::Open as u8
+                }
+            })
+            .collect();
+        let own_levels: Vec<u16> = (0..n)
+            .map(|i| {
+                let (x, y) = (i as i32 % side, i as i32 / side);
+                if (30..45).contains(&x) && y > 40 {
+                    620
+                } else {
+                    0
+                }
+            })
+            .collect();
+
+        for levels in [&[][..], &own_levels[..]] {
+            let mut g = Terrain::new(
+                &Ground {
+                    heights: &heights,
+                    water_level: 360,
+                    water_levels: levels,
+                    cover: &cover,
+                    ..Ground::FLAT
+                },
+                side as u32,
+            );
+            for phase in 0..4 {
+                match phase {
+                    0 => {
+                        g.set_rise(0);
+                        g.set_low(0);
+                    }
+                    1 => {
+                        g.set_rise(180);
+                        g.set_low(0);
+                    }
+                    2 => {
+                        g.set_rise(0);
+                        g.set_low(120);
+                    }
+                    _ => {
+                        g.set_rise(0);
+                        g.set_low(0);
+                        // Clear a swath of woods mid-match to verify wood_count updates.
+                        for y in 20..55 {
+                            for x in 14..24 {
+                                g.clear(x, y);
+                            }
+                        }
+                        for y in 30..45 {
+                            for x in 60..78 {
+                                g.clear(x, y);
+                            }
+                        }
+                    }
+                }
+                let mut hill = Hill::default();
+                let mut seen_clear = 0;
+                let mut seen_blocked = 0;
+                for k in 0..4_000 {
+                    let pt = |a: i32, b: i32| {
+                        FxVec2::new(
+                            Fx::from_ratio((k * a + 3) % (side * 5), 5),
+                            Fx::from_ratio((k * b + 7) % (side * 5), 5),
+                        )
+                    };
+                    let up = [EYES, TALL_EYES, HIGH_EYES][(k as usize) % 3];
+                    let uq = [EYES, TALL_EYES, HIGH_EYES][((k + 1) as usize) % 3];
+                    let a = (pt(37, 11), up);
+                    let b = (pt(13, 29), uq);
+                    let got = g.clear_line_by(a, b, &mut hill);
+                    let expected = clear_line_reference(&g, a, b);
+                    assert_eq!(
+                        got,
+                        expected,
+                        "mismatch phase={phase} own_levels={} k={k} a={a:?} b={b:?}",
+                        !levels.is_empty()
+                    );
+                    if got {
+                        seen_clear += 1;
+                    } else {
+                        seen_blocked += 1;
+                    }
+                }
+                assert!(
+                    seen_clear > 100 && seen_blocked > 100,
+                    "phase={phase}: clear={seen_clear}, blocked={seen_blocked}"
+                );
             }
         }
     }
