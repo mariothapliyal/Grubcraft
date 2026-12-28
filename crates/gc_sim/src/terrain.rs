@@ -385,7 +385,21 @@ pub struct Terrain {
     /// A running digest of every change made to the ground mid-match, for
     /// the state hash (the ground as the match started is the setup's).
     changes: u64,
+    /// Coarse 8x8-tile chunks a side (0 on flat ground), for speeding up
+    /// line-of-sight queries in [`crate::lines`].
+    chunks_side: i32,
+    chunk_min_height: Arc<[u16]>,
+    chunk_max_height: Arc<[u16]>,
+    /// Maximum water level per 8x8 chunk when `levels` is non-empty, else empty.
+    chunk_max_water: Arc<[u16]>,
+    /// Number of `Cover::Wood` tiles in each 8x8 chunk (empty when flat or no cover).
+    chunk_wood_count: Arc<Vec<u8>>,
 }
+
+/// Shift for the 8x8-tile coarse terrain chunk grid.
+pub(crate) const CHUNK_SHIFT: u32 = 3;
+/// Side length of a coarse terrain chunk in tiles.
+pub(crate) const CHUNK_SIZE: i32 = 1 << CHUNK_SHIFT;
 
 /// The index of tile `(x, y)` in a layer `side` tiles a side, row by row;
 /// `None` off it or for an empty layer (`side` 0).
@@ -425,6 +439,65 @@ impl Terrain {
             map_tiles as i32
         };
         let flat = n == 0 || ground.heights.len() != n * n;
+        let has_own_levels = !flat && ground.water_levels.len() == n * n;
+        let (chunks_side, chunk_min_height, chunk_max_height, chunk_max_water, chunk_wood_count) =
+            if flat {
+                (
+                    0,
+                    Arc::from([]),
+                    Arc::from([]),
+                    Arc::from([]),
+                    Arc::new(Vec::new()),
+                )
+            } else {
+                let cs = n.div_ceil(CHUNK_SIZE as usize);
+                let total = cs * cs;
+                let mut min_h = alloc::vec![u16::MAX; total];
+                let mut max_h = alloc::vec![0u16; total];
+                let mut max_w = if has_own_levels {
+                    alloc::vec![0u16; total]
+                } else {
+                    Vec::new()
+                };
+                let mut woods = if cover_tiles != 0 {
+                    alloc::vec![0u8; total]
+                } else {
+                    Vec::new()
+                };
+                for y in 0..n {
+                    let cy = y >> CHUNK_SHIFT;
+                    let row = y * n;
+                    let crow = cy * cs;
+                    for x in 0..n {
+                        let i = row + x;
+                        let c = crow + (x >> CHUNK_SHIFT);
+                        let h = ground.heights[i];
+                        if h < min_h[c] {
+                            min_h[c] = h;
+                        }
+                        if h > max_h[c] {
+                            max_h[c] = h;
+                        }
+                        if has_own_levels {
+                            let wl = ground.water_levels[i];
+                            let lv = if wl != 0 { wl } else { ground.water_level };
+                            if lv > max_w[c] {
+                                max_w[c] = lv;
+                            }
+                        }
+                        if cover_tiles != 0 && Cover::from_u8(cover[i]) == Cover::Wood {
+                            woods[c] += 1;
+                        }
+                    }
+                }
+                (
+                    cs as i32,
+                    min_h.into(),
+                    max_h.into(),
+                    max_w.into(),
+                    Arc::new(woods),
+                )
+            };
         let mut terrain = Terrain {
             tiles: if flat { 0 } else { map_tiles as i32 },
             height: if flat {
@@ -439,7 +512,7 @@ impl Terrain {
             footing: footing.into(),
             footing_tiles,
             flow: Flow::layer(ground.flow, map_tiles).into(),
-            levels: if !flat && ground.water_levels.len() == n * n {
+            levels: if has_own_levels {
                 ground.water_levels.into()
             } else {
                 Arc::from([])
@@ -458,6 +531,11 @@ impl Terrain {
             frozen: false,
             rivers: None,
             changes: 0,
+            chunks_side,
+            chunk_min_height,
+            chunk_max_height,
+            chunk_max_water,
+            chunk_wood_count,
         };
         let soak = terrain.soakable();
         if !soak.is_empty() {
@@ -686,8 +764,13 @@ impl Terrain {
         if was == Growth::Open {
             return None;
         }
+        let was_wood = Cover::from_u8(self.cover[i]) == Cover::Wood;
         Arc::make_mut(&mut self.growth)[i] = Growth::Open as u8;
         Arc::make_mut(&mut self.cover)[i] = Cover::Open as u8;
+        if was_wood && !self.chunk_wood_count.is_empty() {
+            let c = ((y >> CHUNK_SHIFT) * self.chunks_side + (x >> CHUNK_SHIFT)) as usize;
+            Arc::make_mut(&mut self.chunk_wood_count)[c] -= 1;
+        }
         // Folded in order, so the same changes in the same order give the
         // same digest everywhere.
         self.changes = (self.changes ^ (i as u64) << 2 ^ was as u64)
@@ -1168,6 +1251,35 @@ impl Terrain {
     /// line.
     pub fn has_own_levels(&self) -> bool {
         !self.levels.is_empty()
+    }
+
+    /// Coarse 8x8 chunk grid data for line-of-sight acceleration in [`crate::lines`].
+    pub(crate) fn chunks_side(&self) -> i32 {
+        self.chunks_side
+    }
+
+    pub(crate) fn chunk_min_height(&self) -> &[u16] {
+        &self.chunk_min_height
+    }
+
+    pub(crate) fn chunk_max_height(&self) -> &[u16] {
+        &self.chunk_max_height
+    }
+
+    pub(crate) fn chunk_max_water(&self) -> &[u16] {
+        &self.chunk_max_water
+    }
+
+    pub(crate) fn chunk_wood_count(&self) -> &[u8] {
+        &self.chunk_wood_count
+    }
+
+    pub(crate) fn cover_slice(&self) -> &[u8] {
+        &self.cover
+    }
+
+    pub(crate) fn water_offset(&self) -> i32 {
+        i32::from(self.rise) - i32::from(self.low)
     }
 
     /// Whether the tile `(x, y)`'s middle lies under its water's level

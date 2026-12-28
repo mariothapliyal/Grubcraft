@@ -378,3 +378,169 @@ fn two_great_armies_across_a_ridge() {
         ms[90], ms[179]
     );
 }
+
+#[test]
+fn chunked_clear_line_matches_tile_reference_in_dead_ground() {
+    use gc_fixed::isqrt_u64;
+    use gc_sim::Terrain;
+    use gc_sim::lines::{EYES, HIGH_EYES, TALL_EYES, TREES, WOOD_DEPTH, WOOD_EDGE};
+
+    const SHIFT: u32 = Fx::ONE.raw().trailing_zeros();
+
+    let reference = |g: &Terrain, a: (FxVec2, i32), b: (FxVec2, i32)| -> bool {
+        let turned = (a.0.x, a.0.y) > (b.0.x, b.0.y);
+        let ((p, up), (q, uq)) = if turned { (b, a) } else { (a, b) };
+        let [px, py, qx, qy] = [p.x, p.y, q.x, q.y].map(Fx::floor_int);
+        let rise = |x: i32, y: i32| {
+            let pt = FxVec2::new(Fx::from_int(x) + Fx::HALF, Fx::from_int(y) + Fx::HALF);
+            g.height(pt).max(g.water_line_on(x, y))
+        };
+        let cover = |x: i32, y: i32| {
+            g.cover(FxVec2::new(
+                Fx::from_int(x) + Fx::HALF,
+                Fx::from_int(y) + Fx::HALF,
+            ))
+        };
+        let d = q - p;
+        let (zp, zq) = (rise(px, py) + up, rise(qx, qy) + uq);
+        let far = u64::from(Fx::from_int(65).raw().unsigned_abs());
+        if d.length_sq_raw() >= far * far {
+            for k in 1..64 {
+                let along = |from: Fx, way: Fx| {
+                    let s = i64::from(way.raw()) * i64::from(k) / 64;
+                    ((i64::from(from.raw()) + s) >> SHIFT) as i32
+                };
+                if rise(along(p.x, d.x), along(p.y, d.y)) * 64 > zp * (64 - k) + zq * k {
+                    return false;
+                }
+            }
+        }
+        let n = (isqrt_u64(d.length_sq_raw()) >> SHIFT) as i32;
+        if n < 2 {
+            return true;
+        }
+        let (mut trees, mut run) = (0, 0);
+        let mut leaving = cover(px, py) == Cover::Wood;
+        let entering = cover(qx, qy) == Cover::Wood;
+        for k in 1..n {
+            let step = |from: Fx, way: Fx| {
+                let s = i64::from(way.raw()) * i64::from(k) / i64::from(n);
+                ((i64::from(from.raw()) + s) >> SHIFT) as i32
+            };
+            let (x, y) = (step(p.x, d.x), step(p.y, d.y));
+            let line = zp * (n - k) + zq * k;
+            let ground = rise(x, y);
+            if ground * n > line {
+                return false;
+            }
+            if (ground + TREES) * n > line && cover(x, y) == Cover::Wood {
+                if leaving && k <= WOOD_EDGE {
+                    continue;
+                }
+                leaving = false;
+                trees += 1;
+                run += 1;
+                if trees >= WOOD_DEPTH + if entering { WOOD_EDGE } else { 0 } {
+                    return false;
+                }
+            } else {
+                (leaving, run) = (false, 0);
+            }
+        }
+        let among = if entering { run.min(WOOD_EDGE) } else { 0 };
+        trees - among < WOOD_DEPTH
+    };
+
+    let side = MAP as i32;
+    let n = (side * side) as usize;
+    let heights: Vec<u16> = (0..n)
+        .map(|i| {
+            let (x, y) = (i as i32 % side, i as i32 / side);
+            if (45..=49).contains(&x) {
+                896
+            } else {
+                256 + ((x * 19 + y * 7) % 384) as u16
+            }
+        })
+        .collect();
+    let cover: Vec<u8> = (0..n)
+        .map(|i| {
+            let (x, y) = (i as i32 % side, i as i32 / side);
+            if (15..29).contains(&x) && (10..86).contains(&y)
+                || (62..76).contains(&x) && (20..80).contains(&y)
+            {
+                Cover::Wood as u8
+            } else {
+                Cover::Open as u8
+            }
+        })
+        .collect();
+    let own: Vec<u16> = (0..n)
+        .map(|i| {
+            if (30..44).contains(&(i as i32 % side)) {
+                580
+            } else {
+                0
+            }
+        })
+        .collect();
+    let g = Terrain::new(
+        &Ground {
+            heights: &heights,
+            water_level: 320,
+            water_levels: &own,
+            cover: &cover,
+            ..Ground::FLAT
+        },
+        MAP,
+    );
+    for k in 0..2000 {
+        let pt = |a: i32, b: i32| {
+            FxVec2::new(
+                Fx::from_ratio((k * a + 1) % (side * 4), 4),
+                Fx::from_ratio((k * b + 3) % (side * 4), 4),
+            )
+        };
+        let eyes = [EYES, TALL_EYES, HIGH_EYES];
+        let a = (pt(31, 13), eyes[(k as usize) % 3]);
+        let b = (pt(17, 23), eyes[((k + 2) as usize) % 3]);
+        assert_eq!(g.clear_line(a, b), reference(&g, a, b), "k={k}");
+    }
+}
+
+#[test]
+fn antennae_visibility_is_identical_under_same_tick_symmetry_reuse() {
+    let normal = DRILL_UNITS[SPEARS as usize];
+    let antennae = UnitStats {
+        tricks: ANTENNAE,
+        ..normal
+    };
+    let units = [normal, antennae];
+    // Test both slot orders:
+    // - antennae_first = true:  slot 0 has ANTENNAE, slot 1 is normal
+    // - antennae_first = false: slot 0 is normal, slot 1 has ANTENNAE
+    // Both regiments stand on opposite sides of the ridge, separated by ~8 tiles
+    // (> EARSHOT = 4, <= ANTENNAE_TILES = 10), so only the ANTENNAE regiment
+    // notices the other. On tick 0, both run `overlooked` on the same tick.
+    for antennae_first in [true, false] {
+        let mut w = on(&ridge(), &units, false);
+        let (ant_reg, norm_reg) = if antennae_first {
+            let a = spawn(&mut w, 0, 1, 43, 48);
+            let b = spawn(&mut w, 1, 0, 53, 48);
+            (a, b)
+        } else {
+            let b = spawn(&mut w, 1, 0, 53, 48);
+            let a = spawn(&mut w, 0, 1, 43, 48);
+            (a, b)
+        };
+        run(&mut w, SETTLE);
+        assert!(
+            w.sees(0, norm_reg),
+            "antennae side should detect enemy behind ridge within ANTENNAE_TILES (antennae_first={antennae_first})"
+        );
+        assert!(
+            !w.sees(1, ant_reg),
+            "normal side should NOT see antennae enemy behind ridge beyond EARSHOT (antennae_first={antennae_first})"
+        );
+    }
+}
