@@ -460,7 +460,65 @@ fn clear_growth(map: &mut Map, i: usize) {
     }
 }
 
-fn place_objects(def: &MapDef, tiles: i32) -> Vec<Placed> {
+/// Apply `def.cover` operations and object glades (`Kind::glade`) to copies
+/// of a base map's `cover` and `thicket` layers, returning `true` if any
+/// thicket tile changed. Used by `grown::still_fair` to avoid rebuilding the
+/// entire map when `def.terrain` is empty.
+pub(crate) fn apply_cover_and_glades(
+    def: &MapDef,
+    tiles: i32,
+    cover: &mut [u8],
+    thicket: &mut [bool],
+    objects: &[Placed],
+) -> bool {
+    let mut thicket_changed = false;
+    for op in &def.cover {
+        let byte = match op.kind {
+            CoverKind::Open => gc_sim::Cover::Open as u8,
+            CoverKind::Grass => gc_sim::Cover::Grass as u8,
+            CoverKind::Wood | CoverKind::Thicket => gc_sim::Cover::Wood as u8,
+        };
+        let dense = op.kind == CoverKind::Thicket;
+        each_tile_in(op.shape, def.symmetry, tiles, |i| {
+            cover[i] = byte;
+            if let Some(t) = thicket.get_mut(i)
+                && *t != dense
+            {
+                *t = dense;
+                thicket_changed = true;
+            }
+        });
+    }
+    for o in objects {
+        let Some(r) = o.kind.glade() else {
+            continue;
+        };
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let (x, y) = (o.at.0 + dx, o.at.1 + dy);
+                if dx * dx + dy * dy > r * r || !(0..tiles).contains(&x) || !(0..tiles).contains(&y)
+                {
+                    continue;
+                }
+                for (x, y) in tile_copies((x, y), def.symmetry, tiles) {
+                    let i = (y * tiles + x) as usize;
+                    if cover[i] == gc_sim::Cover::Wood as u8 {
+                        cover[i] = gc_sim::Cover::Open as u8;
+                    }
+                    if let Some(t) = thicket.get_mut(i)
+                        && *t
+                    {
+                        *t = false;
+                        thicket_changed = true;
+                    }
+                }
+            }
+        }
+    }
+    thicket_changed
+}
+
+pub(crate) fn place_objects(def: &MapDef, tiles: i32) -> Vec<Placed> {
     let mut out: Vec<Placed> = Vec::new();
     for o in &def.objects {
         let copies = if o.once {

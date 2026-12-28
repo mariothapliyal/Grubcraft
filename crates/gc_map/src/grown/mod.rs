@@ -478,6 +478,14 @@ type Cached = ((u32, Grown), Arc<Raster>);
 static RECENT: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
 const CACHED: usize = 2;
 
+fn cache_raster(key: (u32, Grown), raster: &Arc<Raster>) {
+    if let Ok(mut cache) = RECENT.lock() {
+        cache.retain(|(k, _)| *k != key);
+        cache.insert(0, (key, Arc::clone(raster)));
+        cache.truncate(CACHED);
+    }
+}
+
 /// The land a seed grows, `tiles` on a side.
 pub(crate) fn grow(tiles: u32, what: Grown) -> Arc<Raster> {
     let key = (tiles, what);
@@ -487,12 +495,136 @@ pub(crate) fn grow(tiles: u32, what: Grown) -> Arc<Raster> {
         return Arc::clone(r);
     }
     let raster = Arc::new(grow_fair(tiles as usize, what));
-    if let Ok(mut cache) = RECENT.lock() {
-        cache.retain(|(k, _)| *k != key);
-        cache.insert(0, (key, Arc::clone(&raster)));
-        cache.truncate(CACHED);
-    }
+    cache_raster(key, &raster);
     raster
+}
+
+/// Precomputed Conquest candidate state returned by [`grow_conquest_gated`]
+/// once early start fairness, formation width, and counter-route checks pass.
+struct ConquestPre {
+    raster: Arc<Raster>,
+    cost: Vec<u8>,
+    walks: Vec<Vec<u32>>,
+    heart: Pos,
+}
+
+/// Grow a Conquest candidate and gate obviously unfair starts, narrow launch
+/// formations, and missing counter-routes using the `step` grid already
+/// computed by `refine_starts` — before running `room::even` or constructing
+/// `Map::from_def_untrodden`. Returns the cached `Raster` together with its
+/// `step` cost grid, start walks, and Heart position when the candidate
+/// passes.
+fn grow_conquest_gated(tiles: u32, what: Grown) -> Option<ConquestPre> {
+    let n = tiles as usize;
+    let key = (tiles, what);
+    let cached = RECENT.lock().ok().and_then(|cache| {
+        cache
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, r)| Arc::clone(r))
+    });
+
+    let (mut uncached, step) = match cached {
+        Some(r) => {
+            let step = standable(&r);
+            (Err(r), step)
+        }
+        None => {
+            let (raster, _spread, step, seeds) = grow_before_room(n, what);
+            (Ok((raster, seeds)), step)
+        }
+    };
+
+    let (starts, thicket) = match &uncached {
+        Ok((r, _)) => (r.starts.as_slice(), r.thicket.as_slice()),
+        Err(r) => (r.starts.as_slice(), r.thicket.as_slice()),
+    };
+    let walks = walks_from_cost(n, &step, starts);
+    let walked = Walked {
+        n,
+        starts,
+        walks: &walks,
+    };
+    // Reject starts with unequal rush distances before Heart search or
+    // counter-route pathfinding.
+    if alike_percent_apart(&walked.rushes()) > PLACE_SPREAD_PERCENT {
+        return None;
+    }
+    let tiles_i = tiles as i32;
+    let ford_cost = crate::Ground::Ford.cost() as u8;
+    // Equivalent to `fits` on the untrodden base map: standable (`step != 0`),
+    // not thicket, and not a ford (`step != Ground::Ford.cost()`) in 3x3.
+    let early_fits = |p: Pos| {
+        (-1..=1).all(|dy| {
+            (-1..=1).all(|dx| {
+                let (x, y) = (p.0 + dx, p.1 + dy);
+                if !(0..tiles_i).contains(&x) || !(0..tiles_i).contains(&y) {
+                    return false;
+                }
+                let i = (y * tiles_i + x) as usize;
+                let c = step[i];
+                c != 0 && c != ford_cost && !thicket[i]
+            })
+        })
+    };
+    let heart = walked.heart(&early_fits)?;
+    if !walked.well_placed(heart) {
+        return None;
+    }
+    // Early formation-width gate for launch presets (HollowLung, Marrowfen)
+    // against starts and the Heart before counter-routes and site placement.
+    if let Some(wide) = what.preset.min_formation_width() {
+        let standable_mask: Vec<bool> = step.iter().map(|&c| c != 0).collect();
+        let mut targets = starts.to_vec();
+        targets.push(heart);
+        if preset::Formations::new(tiles_i, &standable_mask, starts[0]).width_to(&targets) < wide {
+            return None;
+        }
+    }
+    if !counter_routes(n, &step, starts, &walks) {
+        return None;
+    }
+
+    let raster = match &mut uncached {
+        Ok((r, seeds)) => {
+            // The same room round every start (does not modify heights, water,
+            // or thicket, so `step`, `walks`, and `heart` stay valid).
+            room::even(r, &step, seeds.next());
+            let r = Arc::new(std::mem::replace(
+                r,
+                Raster {
+                    height: Grid {
+                        n: 0,
+                        v: Vec::new(),
+                    },
+                    cover: Vec::new(),
+                    thicket: Vec::new(),
+                    land: Vec::new(),
+                    habitat: Vec::new(),
+                    flow: Vec::new(),
+                    level: Vec::new(),
+                    body: Vec::new(),
+                    bodies: levels::Bodies::default(),
+                    keep: Vec::new(),
+                    starts: Vec::new(),
+                    mirrored: false,
+                    lobby: starts::Lobby {
+                        starts: 0,
+                        heart: None,
+                    },
+                },
+            ));
+            cache_raster(key, &r);
+            r
+        }
+        Err(r) => Arc::clone(r),
+    };
+    Some(ConquestPre {
+        raster,
+        cost: step,
+        walks,
+        heart,
+    })
 }
 
 /// The land grown, and under [`Fairness::Measured`] grown again from
@@ -502,8 +634,8 @@ fn grow_fair(n: usize, what: Grown) -> Raster {
     // How unequal a Measured map's walks are, measured unless its
     // settling already did.
     let grown = |what: Grown| {
-        let (r, spread) = grow_uncached(n, what);
-        let spread = spread.unwrap_or_else(|| true_unfairness(&r, &standable(&r)));
+        let (r, spread, step) = grow_uncached(n, what);
+        let spread = spread.unwrap_or_else(|| true_unfairness(&r, &step));
         (r, spread)
     };
     // (A Conquest map that isn't fair is made from another seed as a whole,
@@ -572,7 +704,14 @@ fn near_starts(n: usize, starts: &[Pos]) -> Grid {
     })
 }
 
-fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
+fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>, Vec<u8>) {
+    let (mut raster, spread, step, mut seeds) = grow_before_room(n, what);
+    // The same room round every start.
+    room::even(&mut raster, &step, seeds.next());
+    (raster, spread, step)
+}
+
+fn grow_before_room(n: usize, what: Grown) -> (Raster, Option<u32>, Vec<u8>, Seeds) {
     let mut seeds = Seeds::new(what.seed);
     let dials = (what.preset.dials(what.wildness)).varied(&mut seeds, what.preset);
     let mirrored = what.fairness == Fairness::Mirrored;
@@ -692,9 +831,7 @@ fn grow_uncached(n: usize, what: Grown) -> (Raster, Option<u32>) {
     let spread = (!mirrored)
         .then(|| refine_starts(&mut raster, &mut step, shape, &mut seeds))
         .flatten();
-    // The same room round every start.
-    room::even(&mut raster, &step, seeds.next());
-    (raster, spread)
+    (raster, spread, step, seeds)
 }
 
 /// Cut the ways through the land and settle its water on them, and again
@@ -1094,10 +1231,13 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
         (false, true) => Sides::Partnered,
         (false, false) => Sides::Turned,
     };
-    let starts: Vec<Pos> = if measured {
-        grow(tiles as u32, what).starts.clone()
+    let (starts, conquest_pre) = if conquest {
+        let pre = grow_conquest_gated(tiles as u32, what)?;
+        (pre.raster.starts.clone(), Some(pre))
+    } else if measured {
+        (grow(tiles as u32, what).starts.clone(), None)
     } else {
-        plateaus(tiles as u32).to_vec()
+        (plateaus(tiles as u32).to_vec(), None)
     };
     let mut def = MapDef {
         name: if conquest {
@@ -1163,25 +1303,19 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
     // The water within ten tiles, which hamlets like.
     let water = |p: Pos| count(p, 10, &|i| map.heights[i] < map.level_of(i));
     // A Conquest map's starts with their shares, and the Heart.
+    let mut base_cost = Vec::new();
     let mut walks = Vec::new();
     let mut heart = heart_tile(n);
-    if conquest {
-        let cost;
-        (cost, walks) = walks_from(&map, &starts);
-        if !counter_routes(n, &cost, &starts, &walks) {
-            return None;
-        }
+    if let Some(pre) = conquest_pre {
+        base_cost = pre.cost;
+        walks = pre.walks;
+        heart = pre.heart;
         let walked = Walked {
             n,
             starts: &starts,
             walks: &walks,
         };
-        heart = walked.heart(&fits)?;
-        // (Starts that stand unfairly are not worth a share.)
-        if !walked.well_placed(heart) {
-            return None;
-        }
-        let from_heart = ways::walk(&cost, n, tile_index(n, heart), &[]);
+        let from_heart = ways::walk(&base_cost, n, tile_index(n, heart), &[]);
         // What a share's thing likes about a place (docs/27, Settlers).
         let lands = |p: Pos, lands: &[Land]| {
             count(p, 6, &|i| {
@@ -1539,26 +1673,48 @@ fn lay(tiles: i32, what: Grown) -> Option<MapDef> {
     }
     // The sites' open ground and the knolls change the land a little: the
     // shares must still be fair on the land as it ships.
-    if conquest
-        && (pull.percent_apart() > PULL_SPREAD_PERCENT
-            || !still_fair(&def, &starts, heart, what.preset))
-    {
-        return None;
+    if conquest {
+        let base = BaseNav {
+            map: &map,
+            ground: &ground,
+            standable: &standable,
+            cost: &base_cost,
+            walks: &walks,
+        };
+        if pull.percent_apart() > PULL_SPREAD_PERCENT
+            || !still_fair(&def, &base, &starts, heart, what.preset)
+        {
+            return None;
+        }
     }
     Some(def)
 }
 
-/// The cost of stepping onto each tile of `map` (as [`ways::walk`] takes
-/// it, 0 where a regiment can't stand) and the walks from each of `from`.
-fn walks_from(map: &crate::Map, from: &[Pos]) -> (Vec<u8>, Vec<Vec<u32>>) {
-    let n = map.tiles as usize;
-    let ground = map.tile_ground(&map.nav_costs());
-    let cost: Vec<u8> = (map.standable(&ground).iter().zip(&ground))
+/// The cost of stepping onto each tile (as [`ways::walk`] takes it, 0 where
+/// a regiment can't stand) from precomputed `ground` and `standable` slices.
+fn step_costs(ground: &[crate::Ground], standable: &[bool]) -> Vec<u8> {
+    standable
+        .iter()
+        .zip(ground)
         .map(|(&ok, g)| if ok { g.cost() as u8 } else { 0 })
-        .collect();
+        .collect()
+}
+
+/// The walks from each of `from` over a precomputed tile step-cost grid.
+fn walks_from_cost(n: usize, cost: &[u8], from: &[Pos]) -> Vec<Vec<u32>> {
     let from: Vec<usize> = from.iter().map(|&s| tile_index(n, s)).collect();
-    let walks = ways::walks(&cost, n, &from, &[]);
-    (cost, walks)
+    ways::walks(cost, n, &from, &[])
+}
+
+/// Precomputed base-map navigation data from `lay` so `still_fair` can avoid
+/// rebuilding `Map::from_def_untrodden` and recomputing `walks_from` and
+/// `counter_routes` when `def.terrain` is empty and no thicket tile changed.
+struct BaseNav<'a> {
+    map: &'a crate::Map,
+    ground: &'a [crate::Ground],
+    standable: &'a [bool],
+    cost: &'a [u8],
+    walks: &'a [Vec<u32>],
 }
 
 /// How far apart, in percent, alike starts' nearness to a Conquest map's
@@ -1569,27 +1725,143 @@ const PULL_SPREAD_PERCENT: u32 = 12;
 /// walked), its own field standing a few tiles nearer.
 const LAIR_FIELD: u32 = 80;
 
+/// Navigation state evaluated for `still_fair`: either reused directly from
+/// the base map (when `def.terrain` is empty and no thicket tile was cleared)
+/// or recomputed once from the updated thicket / rebuilt map.
+enum FairNav<'a> {
+    Reused {
+        objects: Vec<crate::Placed>,
+        ground: &'a [crate::Ground],
+        standable: &'a [bool],
+        cost: &'a [u8],
+        walks: &'a [Vec<u32>],
+    },
+    Updated {
+        objects: Vec<crate::Placed>,
+        ground: Vec<crate::Ground>,
+        standable: Vec<bool>,
+        cost: Vec<u8>,
+        walks: Vec<Vec<u32>>,
+    },
+}
+
+impl FairNav<'_> {
+    fn objects(&self) -> &[crate::Placed] {
+        match self {
+            FairNav::Reused { objects, .. } | FairNav::Updated { objects, .. } => objects,
+        }
+    }
+
+    fn ground(&self) -> &[crate::Ground] {
+        match self {
+            FairNav::Reused { ground, .. } => ground,
+            FairNav::Updated { ground, .. } => ground,
+        }
+    }
+
+    fn standable(&self) -> &[bool] {
+        match self {
+            FairNav::Reused { standable, .. } => standable,
+            FairNav::Updated { standable, .. } => standable,
+        }
+    }
+
+    fn cost(&self) -> &[u8] {
+        match self {
+            FairNav::Reused { cost, .. } => cost,
+            FairNav::Updated { cost, .. } => cost,
+        }
+    }
+
+    fn walks(&self) -> &[Vec<u32>] {
+        match self {
+            FairNav::Reused { walks, .. } => walks,
+            FairNav::Updated { walks, .. } => walks,
+        }
+    }
+
+    fn changed(&self) -> bool {
+        matches!(self, FairNav::Updated { .. })
+    }
+}
+
+/// Build the navigation state for `still_fair`: when `def.terrain` is empty,
+/// apply only `def.cover` and object glades to copies of the base map's
+/// `cover` and `thicket` layers, and skip recomputing `nav_costs`,
+/// `tile_ground`, `standable`, and `walks` when no thicket tile changed.
+fn eval_still_fair_nav<'a>(def: &MapDef, base: &BaseNav<'a>, starts: &[Pos]) -> FairNav<'a> {
+    let n = base.map.tiles as usize;
+    let tiles = base.map.tiles as i32;
+    if def.terrain.is_empty() {
+        let objects = crate::stamp::place_objects(def, tiles);
+        let mut cover = base.map.cover.clone();
+        let mut thicket = base.map.thicket.clone();
+        let thicket_changed =
+            crate::stamp::apply_cover_and_glades(def, tiles, &mut cover, &mut thicket, &objects);
+        if !thicket_changed {
+            return FairNav::Reused {
+                objects,
+                ground: base.ground,
+                standable: base.standable,
+                cost: base.cost,
+                walks: base.walks,
+            };
+        }
+        let nav = base.map.nav_costs_with_thicket(&thicket);
+        let ground = base.map.tile_ground(&nav);
+        let standable = base.map.standable(&ground);
+        let cost = step_costs(&ground, &standable);
+        let walks = walks_from_cost(n, &cost, starts);
+        FairNav::Updated {
+            objects,
+            ground,
+            standable,
+            cost,
+            walks,
+        }
+    } else {
+        let map = crate::Map::from_def_untrodden(def);
+        let ground = map.tile_ground(&map.nav_costs());
+        let standable = map.standable(&ground);
+        let cost = step_costs(&ground, &standable);
+        let walks = walks_from_cost(n, &cost, starts);
+        FairNav::Updated {
+            objects: map.objects,
+            ground,
+            standable,
+            cost,
+            walks,
+        }
+    }
+}
+
 /// Whether a Conquest map is still fair on the land its description makes
 /// (sites and knolls included): every start's walk to each piece of its
 /// share within two of the shares' slacks of every other's, its nearest
 /// things as the map checker counts them as near, alike starts as far
 /// from the Heart and the enemy, and every start still with a
 /// counter-route.
-fn still_fair(def: &MapDef, starts: &[Pos], heart: Pos, preset: Preset) -> bool {
-    let map = crate::Map::from_def_untrodden(def);
-    let n = map.tiles as usize;
+fn still_fair(
+    def: &MapDef,
+    base: &BaseNav<'_>,
+    starts: &[Pos],
+    heart: Pos,
+    preset: Preset,
+) -> bool {
+    let tiles = base.map.tiles;
+    let n = tiles as usize;
+    let nav = eval_still_fair_nav(def, base, starts);
     // A launch map must also be playable on this land (trails don't change
     // what can be walked).
     if let Some(wide) = preset.min_formation_width()
-        && !preset::playable(&map, wide)
+        && !preset::playable_with(tiles, nav.objects(), nav.ground(), nav.standable(), wide)
     {
         return false;
     }
-    let (cost, walks) = walks_from(&map, starts);
     let walked = Walked {
         n,
         starts,
-        walks: &walks,
+        walks: nav.walks(),
     };
     // The shares come first, piece by piece, one per start.
     let k = starts.len();
@@ -1635,7 +1907,7 @@ fn still_fair(def: &MapDef, starts: &[Pos], heart: Pos, preset: Preset) -> bool 
         }
         && walked.even_income(&def.objects)
         && walked.well_placed(heart)
-        && counter_routes(n, &cost, starts, &walks)
+        && (!nav.changed() || counter_routes(n, nav.cost(), starts, nav.walks()))
 }
 
 /// The tile `p` as an index, row by row, on an `n`-tile map.
@@ -1925,6 +2197,129 @@ mod tests {
             assert_eq!(r.land[i], r.land[last - i], "land {i}");
             assert_eq!(r.habitat[i], r.habitat[last - i], "habitat {i}");
         }
+    }
+
+    /// Incremental cover-only updates in `still_fair` produce the exact same
+    /// `standable`, `walks`, `playable`, and `counter_routes` results as a
+    /// full `Map::from_def_untrodden` rebuild, both when no thicket tile is
+    /// cleared and when a `CoverOp::Open` disc or object glade clears thicket.
+    #[test]
+    fn incremental_still_fair_matches_full_rebuild() {
+        let tiles = 320i32;
+        let n = tiles as usize;
+        let what = Grown {
+            seed: 2,
+            wildness: Wildness::Wild,
+            fairness: Fairness::Measured,
+            heart: true,
+            ring: 0,
+            preset: Preset::HollowLung,
+        };
+        let raster = grow(tiles as u32, what);
+        let starts = raster.starts.clone();
+        let base_def = MapDef {
+            name: "Base".into(),
+            size: SizeClass::Field(tiles),
+            symmetry: Symmetry::None,
+            players: starts.len() as u8,
+            base: BASE,
+            water: WATER,
+            noise: None,
+            grown: Some(what),
+            terrain: Vec::new(),
+            cover: Vec::new(),
+            land: Vec::new(),
+            objects: start_objects(&starts),
+            set_pieces: Vec::new(),
+            rivers: Vec::new(),
+            lakes: Vec::new(),
+            siege: None,
+        };
+        let base_map = crate::Map::from_def_untrodden(&base_def);
+        let base_ground = base_map.tile_ground(&base_map.nav_costs());
+        let base_standable = base_map.standable(&base_ground);
+        let base_cost = step_costs(&base_ground, &base_standable);
+        let base_walks = walks_from_cost(n, &base_cost, &starts);
+        let base = BaseNav {
+            map: &base_map,
+            ground: &base_ground,
+            standable: &base_standable,
+            cost: &base_cost,
+            walks: &base_walks,
+        };
+
+        let assert_matches_full = |def: &MapDef, expect_changed: bool| {
+            let nav = eval_still_fair_nav(def, &base, &starts);
+            assert_eq!(nav.changed(), expect_changed);
+
+            let full_map = crate::Map::from_def_untrodden(def);
+            let full_ground = full_map.tile_ground(&full_map.nav_costs());
+            let full_standable = full_map.standable(&full_ground);
+            let full_cost = step_costs(&full_ground, &full_standable);
+            let full_walks = walks_from_cost(n, &full_cost, &starts);
+
+            assert_eq!(nav.standable(), full_standable.as_slice());
+            assert_eq!(nav.walks(), full_walks.as_slice());
+
+            let wide = preset::BIG_FORMATION_TILES;
+            assert_eq!(
+                preset::playable_with(
+                    base_map.tiles,
+                    nav.objects(),
+                    nav.ground(),
+                    nav.standable(),
+                    wide,
+                ),
+                preset::playable(&full_map, wide),
+            );
+            assert_eq!(
+                counter_routes(n, nav.cost(), &starts, nav.walks()),
+                counter_routes(n, &full_cost, &starts, &full_walks),
+            );
+        };
+
+        // Case 1: cover disc & Heart in open clearing (no thicket cleared).
+        let mut def_no_thicket = base_def.clone();
+        let heart = heart_tile(n);
+        def_no_thicket.objects.push(Object {
+            kind: Kind::Heart,
+            at: heart,
+            owner: None,
+            label: String::new(),
+            once: true,
+        });
+        def_no_thicket.cover.push(CoverOp {
+            shape: Shape::Disc {
+                at: starts[0],
+                r: 3,
+            },
+            kind: CoverKind::Open,
+        });
+        assert_matches_full(&def_no_thicket, false);
+
+        // Case 2: cover disc + Shrine glade over an actual thicket tile.
+        let thicket_idx = base_map
+            .thicket
+            .iter()
+            .position(|&t| t)
+            .expect("grown Wild/HollowLung map has thicket tiles");
+        let thicket_pos = ((thicket_idx % n) as i32, (thicket_idx / n) as i32);
+        let mut def_clears_thicket = def_no_thicket.clone();
+        def_clears_thicket.cover.push(CoverOp {
+            shape: Shape::Disc {
+                at: thicket_pos,
+                r: 4,
+            },
+            kind: CoverKind::Open,
+        });
+        def_clears_thicket.objects.push(Object {
+            kind: Kind::Shrine,
+            at: thicket_pos,
+            owner: None,
+            label: "Cleared thicket shrine".into(),
+            once: false,
+        });
+        assert_matches_full(&def_clears_thicket, true);
     }
 }
 

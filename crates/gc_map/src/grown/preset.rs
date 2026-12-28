@@ -425,16 +425,19 @@ pub fn map_formations(map: &crate::Map, walk: &[bool]) -> Option<Formations> {
     Some(Formations::new(map.tiles as i32, walk, first))
 }
 
-/// Whether a launch map's land is fit to play: no site stands on a ford or
-/// cliff (a camp, a frontier slot or a Bloodseep may be wet), and a big
-/// formation can march between every start, the Heart and every Shrine.
-/// (Trails don't change what can be walked, so the land before they are
-/// worn will do.) A map that isn't is made again from the next seed.
-pub(super) fn playable(map: &crate::Map, min_width: i32) -> bool {
-    let n = map.tiles as i32;
-    let ground = map.tile_ground(&map.nav_costs());
-    let walk = map.standable(&ground);
-    let spots = map.objects.iter().all(|o| {
+/// Whether a launch map's land is fit to play, reusing precomputed `ground`
+/// and `walk` (`Map::standable`) slices: no site stands on a ford or cliff
+/// (a camp, a frontier slot or a Bloodseep may be wet), and a big formation
+/// can march between every start, the Heart and every Shrine.
+pub(super) fn playable_with(
+    tiles: u32,
+    objects: &[Placed],
+    ground: &[crate::Ground],
+    walk: &[bool],
+    min_width: i32,
+) -> bool {
+    let n = tiles as i32;
+    let spots = objects.iter().all(|o| {
         let g = ground[(o.at.1 * n + o.at.0) as usize];
         let wet_ok = matches!(
             o.kind,
@@ -442,7 +445,21 @@ pub(super) fn playable(map: &crate::Map, min_width: i32) -> bool {
         );
         g != crate::Ground::Blocked && (g != crate::Ground::Ford || wet_ok)
     });
+    let first = objects.iter().find(|o| o.kind == Kind::Start).map(|o| o.at);
     spots
-        && map_formations(map, &walk)
-            .is_some_and(|f| f.width_to(&formation_targets(&map.objects, None)) >= min_width)
+        && first.is_some_and(|first| {
+            Formations::new(n, walk, first).width_to(&formation_targets(objects, None)) >= min_width
+        })
+}
+
+/// Whether a launch map's land is fit to play: no site stands on a ford or
+/// cliff (a camp, a frontier slot or a Bloodseep may be wet), and a big
+/// formation can march between every start, the Heart and every Shrine.
+/// (Trails don't change what can be walked, so the land before they are
+/// worn will do.) A map that isn't is made again from the next seed.
+#[cfg(test)]
+pub(super) fn playable(map: &crate::Map, min_width: i32) -> bool {
+    let ground = map.tile_ground(&map.nav_costs());
+    let walk = map.standable(&ground);
+    playable_with(map.tiles, &map.objects, &ground, &walk, min_width)
 }
