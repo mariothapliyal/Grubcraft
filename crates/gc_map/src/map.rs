@@ -340,17 +340,24 @@ impl Map {
     /// blocked, steep slopes and fords cost more. Integer rules over the samples, so the
     /// same samples give the same grid everywhere.
     pub fn nav_costs(&self) -> Vec<u8> {
-        self.costs(true)
+        self.costs(Some(&self.thicket))
+    }
+
+    /// [`Map::nav_costs`] evaluated against an updated `thicket` layer
+    /// without cloning the full [`Map`] (used by `grown::still_fair` when
+    /// only cover discs or glades cleared thicket).
+    pub(crate) fn nav_costs_with_thicket(&self, thicket: &[bool]) -> Vec<u8> {
+        self.costs(Some(thicket))
     }
 
     /// [`Map::nav_costs`] without blocking thicket: what the simulation is
     /// given with [`Map::ground`]. It blocks thicket itself from the
     /// growth layer until the thicket is cleared (docs/32-changing-land.md).
     pub fn sim_nav_costs(&self) -> Vec<u8> {
-        self.costs(false)
+        self.costs(None)
     }
 
-    fn costs(&self, thicket_blocks: bool) -> Vec<u8> {
+    fn costs(&self, thicket_layer: Option<&[bool]>) -> Vec<u8> {
         let cells_per_tile = gc_sim::nav::CELLS_PER_TILE as u32;
         let step = SAMPLES_PER_TILE / cells_per_tile; // samples per cell
         let size = self.side();
@@ -382,7 +389,8 @@ impl Map {
                 let mean = sum / n;
                 let rise = hi - lo;
                 let tile = (cy / cells_per_tile) * self.tiles + cx / cells_per_tile;
-                let thicket = thicket_blocks && self.is_thicket(tile as usize);
+                let thicket =
+                    thicket_layer.is_some_and(|layer| layer.get(tile as usize) == Some(&true));
                 let water = water_of(tile as usize);
                 let deep = water.saturating_sub(ford);
                 cells.push(if mean < deep || rise > cliff || thicket {
