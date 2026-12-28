@@ -273,18 +273,23 @@ impl Terrain {
         ray: &mut Vec<(i32, i32)>,
         mut lit: impl FnMut(i32, i32),
     ) {
+        if side <= 0 {
+            return;
+        }
         let on_map = |x: i32, y: i32| (0..side).contains(&x) && (0..side).contains(&y);
         let reach = i64::from(look.reach.raw());
+        let reach_sq = reach * reach;
+        let off_x0 = i64::from(Fx::HALF.raw()) - i64::from(look.at.x.raw());
+        let off_y0 = i64::from(Fx::HALF.raw()) - i64::from(look.at.y.raw());
         let within = |x: i32, y: i32| {
-            let off = |t: i32, c: Fx| {
-                (i64::from(t) << SHIFT) + i64::from(Fx::HALF.raw()) - i64::from(c.raw())
-            };
-            let (dx, dy) = (off(x, look.at.x), off(y, look.at.y));
-            dx * dx + dy * dy <= reach * reach
+            let dx = (i64::from(x) << SHIFT) + off_x0;
+            let dy = (i64::from(y) << SHIFT) + off_y0;
+            dx * dx + dy * dy <= reach_sq
         };
         let (cx, cy) = (look.at.x.floor_int(), look.at.y.floor_int());
         let r = look.reach.ceil_int() + 1;
-        let eyes = look.eyes.filter(|_| !self.is_flat() || self.has_cover());
+        let has_cover = self.has_cover();
+        let eyes = look.eyes.filter(|_| !self.is_flat() || has_cover);
         let Some(eyes) = eyes else {
             for y in cy - r..=cy + r {
                 for x in cx - r..=cx + r {
@@ -298,7 +303,165 @@ impl Terrain {
         if on_map(cx, cy) {
             lit(cx, cy);
         }
+        if r <= 0 {
+            return;
+        }
         let from = self.rise_at(cx, cy) + eyes;
+        let (cover, cover_tiles) = self.cover_slice();
+        let fast_rise = !self.is_flat() && side <= self.edge();
+        let fast_cover = has_cover && side <= cover_tiles;
+        match (fast_rise, has_cover, fast_cover) {
+            (true, false, _) => self.survey_rays(
+                (cx, cy),
+                r,
+                side,
+                from,
+                ray,
+                false,
+                within,
+                self.rises(),
+                |_, _| false,
+                lit,
+            ),
+            (true, true, true) => self.survey_rays(
+                (cx, cy),
+                r,
+                side,
+                from,
+                ray,
+                true,
+                within,
+                self.rises(),
+                |x, y| cover[(y * cover_tiles + x) as usize] == Cover::Wood as u8,
+                lit,
+            ),
+            (true, true, false) => self.survey_rays(
+                (cx, cy),
+                r,
+                side,
+                from,
+                ray,
+                true,
+                within,
+                self.rises(),
+                |x, y| self.cover_at(x, y) == Cover::Wood,
+                lit,
+            ),
+            (false, false, _) => {
+                let flat_rise = self.rise_at(0, 0);
+                if self.is_flat() {
+                    self.survey_rays(
+                        (cx, cy),
+                        r,
+                        side,
+                        from,
+                        ray,
+                        false,
+                        within,
+                        move |_, _| flat_rise,
+                        |_, _| false,
+                        lit,
+                    );
+                } else {
+                    self.survey_rays(
+                        (cx, cy),
+                        r,
+                        side,
+                        from,
+                        ray,
+                        false,
+                        within,
+                        |x, y| self.rise_at(x, y),
+                        |_, _| false,
+                        lit,
+                    );
+                }
+            }
+            (false, true, true) => {
+                let flat_rise = self.rise_at(0, 0);
+                if self.is_flat() {
+                    self.survey_rays(
+                        (cx, cy),
+                        r,
+                        side,
+                        from,
+                        ray,
+                        true,
+                        within,
+                        move |_, _| flat_rise,
+                        |x, y| cover[(y * cover_tiles + x) as usize] == Cover::Wood as u8,
+                        lit,
+                    );
+                } else {
+                    self.survey_rays(
+                        (cx, cy),
+                        r,
+                        side,
+                        from,
+                        ray,
+                        true,
+                        within,
+                        |x, y| self.rise_at(x, y),
+                        |x, y| cover[(y * cover_tiles + x) as usize] == Cover::Wood as u8,
+                        lit,
+                    );
+                }
+            }
+            (false, true, false) => self.survey_rays(
+                (cx, cy),
+                r,
+                side,
+                from,
+                ray,
+                true,
+                within,
+                |x, y| self.rise_at(x, y),
+                |x, y| self.cover_at(x, y) == Cover::Wood,
+                lit,
+            ),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn survey_rays(
+        &self,
+        (cx, cy): (i32, i32),
+        r: i32,
+        side: i32,
+        from: i32,
+        ray: &mut Vec<(i32, i32)>,
+        has_cover: bool,
+        within: impl Fn(i32, i32) -> bool,
+        rise: impl Fn(i32, i32) -> i32,
+        is_wood: impl Fn(i32, i32) -> bool,
+        mut lit: impl FnMut(i32, i32),
+    ) {
+        let on_map = |x: i32, y: i32| (0..side).contains(&x) && (0..side).contains(&y);
+        let center_on_map = on_map(cx, cy);
+        let start_wood = has_cover && self.cover_at(cx, cy) == Cover::Wood;
+        let (depth, edge) = (WOOD_DEPTH * r * 16, WOOD_EDGE * r * 16);
+        let den = 2 * r;
+        let r64 = i64::from(r);
+        let max_k_axis = |c: i32, d: i32| -> i32 {
+            if d > 0 {
+                let lim = 2 * r64 * i64::from(side - c) - r64 - 1;
+                if lim < 0 {
+                    0
+                } else {
+                    (lim / (2 * i64::from(d))).min(r64) as i32
+                }
+            } else if d < 0 {
+                let lim = 2 * r64 * i64::from(c) + r64;
+                if lim < 0 {
+                    0
+                } else {
+                    (lim / (2 * i64::from(-d))).min(r64) as i32
+                }
+            } else {
+                r
+            }
+        };
         // A ray to each tile round the edge of the square, a tile a step.
         // Along it, the steepest ground so far says how high the next must
         // be to show; `ray` keeps the treetops passed, as rise over steps.
@@ -310,43 +473,109 @@ impl Terrain {
                 2 => (-along, r),
                 _ => (-r, -along),
             };
-            ray.clear();
+            let k_max = if center_on_map {
+                max_k_axis(cx, dx).min(max_k_axis(cy, dy))
+            } else {
+                r
+            };
+            if k_max == 0 {
+                continue;
+            }
             let (mut top, mut steps) = (i32::MIN / 256, 1);
-            // A step slantwise is longer than a tile: how many sixteenths
-            // of one times `r`.
-            let long = isqrt_u64(((dx * dx + dy * dy) as u64) << 8) as i32;
-            let (depth, edge) = (WOOD_DEPTH * r * 16, WOOD_EDGE * r * 16);
-            let (mut leaving, mut run) = (self.cover_at(cx, cy) == Cover::Wood, 0);
-            for k in 1..=r {
-                // To the nearest tile.
-                let step = |d: i32| (2 * d * k + r).div_euclid(2 * r);
-                let (x, y) = (cx + step(dx), cy + step(dy));
-                if !on_map(x, y) || !within(x, y) {
-                    break;
+            let (mut x, mut rx) = (cx, r);
+            let (mut y, mut ry) = (cy, r);
+            let (step_x, step_y) = (2 * dx, 2 * dy);
+            if !has_cover {
+                for k in 1..=k_max {
+                    rx += step_x;
+                    if rx >= den {
+                        rx -= den;
+                        x += 1;
+                    } else if rx < 0 {
+                        rx += den;
+                        x -= 1;
+                    }
+                    ry += step_y;
+                    if ry >= den {
+                        ry -= den;
+                        y += 1;
+                    } else if ry < 0 {
+                        ry += den;
+                        y -= 1;
+                    }
+                    if (!center_on_map && !on_map(x, y)) || !within(x, y) {
+                        break;
+                    }
+                    let ground = rise(x, y) - from;
+                    let man = ground + EYES;
+                    if i64::from(top) * i64::from(k) <= i64::from(man) * i64::from(steps) {
+                        lit(x, y);
+                    }
+                    if i64::from(ground) * i64::from(steps) > i64::from(top) * i64::from(k) {
+                        (top, steps) = (ground, k);
+                    }
                 }
-                let ground = self.rise_at(x, y) - from;
-                let man = ground + EYES;
-                // How many tiles of trees the line to him runs through.
-                let trees = || {
-                    let under = |&&(t, j): &&(i32, i32)| t * k > man * j;
-                    ray.iter().filter(under).count() as i32
-                };
-                let wood = self.cover_at(x, y) == Cover::Wood;
-                let among = if wood { (run * long).min(edge) } else { 0 };
-                let shown = i64::from(top) * i64::from(k) <= i64::from(man) * i64::from(steps)
-                    && (ray.len() as i32 * long - among < depth || trees() * long - among < depth);
-                if shown {
-                    lit(x, y);
-                }
-                if i64::from(ground) * i64::from(steps) > i64::from(top) * i64::from(k) {
-                    (top, steps) = (ground, k);
-                }
-                if !wood {
-                    (leaving, run) = (false, 0);
-                } else if !leaving || k * long > edge {
-                    leaving = false;
-                    run += 1;
-                    ray.push((ground + TREES, k));
+            } else {
+                ray.clear();
+                // A step slantwise is longer than a tile: how many sixteenths
+                // of one times `r`.
+                let long = isqrt_u64(((dx * dx + dy * dy) as u64) << 8) as i32;
+                let (mut leaving, mut run) = (start_wood, 0);
+                for k in 1..=k_max {
+                    rx += step_x;
+                    if rx >= den {
+                        rx -= den;
+                        x += 1;
+                    } else if rx < 0 {
+                        rx += den;
+                        x -= 1;
+                    }
+                    ry += step_y;
+                    if ry >= den {
+                        ry -= den;
+                        y += 1;
+                    } else if ry < 0 {
+                        ry += den;
+                        y -= 1;
+                    }
+                    if (!center_on_map && !on_map(x, y)) || !within(x, y) {
+                        break;
+                    }
+                    let ground = rise(x, y) - from;
+                    let man = ground + EYES;
+                    let wood = is_wood(x, y);
+                    if i64::from(top) * i64::from(k) <= i64::from(man) * i64::from(steps) {
+                        let among = if wood { (run * long).min(edge) } else { 0 };
+                        let mut shown = (ray.len() as i32) * long - among < depth;
+                        if !shown {
+                            // Stop counting as soon as blocking trees reach the threshold.
+                            let limit = (depth + among + long - 1) / long;
+                            let mut blocking = 0;
+                            shown = true;
+                            for &(t, j) in ray.iter() {
+                                if t * k > man * j {
+                                    blocking += 1;
+                                    if blocking >= limit {
+                                        shown = false;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        if shown {
+                            lit(x, y);
+                        }
+                    }
+                    if i64::from(ground) * i64::from(steps) > i64::from(top) * i64::from(k) {
+                        (top, steps) = (ground, k);
+                    }
+                    if !wood {
+                        (leaving, run) = (false, 0);
+                    } else if !leaving || k * long > edge {
+                        leaving = false;
+                        run += 1;
+                        ray.push((ground + TREES, k));
+                    }
                 }
             }
         }
@@ -566,6 +795,182 @@ mod tests {
                     }
                 }
                 assert!(seen > 300 && wrong * 12 <= seen, "{wrong} wrong of {seen}");
+            }
+        }
+    }
+
+    /// Reference implementation of the original `Terrain::survey` algorithm
+    /// to verify bit-exact equivalence after hoisting and stepping optimizations.
+    fn survey_reference(g: &Terrain, look: &Look, side: i32, mut lit: impl FnMut(i32, i32)) {
+        let on_map = |x: i32, y: i32| (0..side).contains(&x) && (0..side).contains(&y);
+        let reach = i64::from(look.reach.raw());
+        let within = |x: i32, y: i32| {
+            let off = |t: i32, c: Fx| {
+                (i64::from(t) << SHIFT) + i64::from(Fx::HALF.raw()) - i64::from(c.raw())
+            };
+            let (dx, dy) = (off(x, look.at.x), off(y, look.at.y));
+            dx * dx + dy * dy <= reach * reach
+        };
+        let (cx, cy) = (look.at.x.floor_int(), look.at.y.floor_int());
+        let r = look.reach.ceil_int() + 1;
+        let eyes = look.eyes.filter(|_| !g.is_flat() || g.has_cover());
+        let Some(eyes) = eyes else {
+            for y in cy - r..=cy + r {
+                for x in cx - r..=cx + r {
+                    if on_map(x, y) && within(x, y) {
+                        lit(x, y);
+                    }
+                }
+            }
+            return;
+        };
+        if on_map(cx, cy) {
+            lit(cx, cy);
+        }
+        let from = g.rise_at(cx, cy) + eyes;
+        let mut ray = Vec::new();
+        for turn in 0..8 * r {
+            let (quarter, along) = (turn / (2 * r), turn % (2 * r) - r);
+            let (dx, dy) = match quarter {
+                0 => (along, -r),
+                1 => (r, along),
+                2 => (-along, r),
+                _ => (-r, -along),
+            };
+            ray.clear();
+            let (mut top, mut steps) = (i32::MIN / 256, 1);
+            let long = isqrt_u64(((dx * dx + dy * dy) as u64) << 8) as i32;
+            let (depth, edge) = (WOOD_DEPTH * r * 16, WOOD_EDGE * r * 16);
+            let (mut leaving, mut run) = (g.cover_at(cx, cy) == Cover::Wood, 0);
+            for k in 1..=r {
+                let step = |d: i32| (2 * d * k + r).div_euclid(2 * r);
+                let (x, y) = (cx + step(dx), cy + step(dy));
+                if !on_map(x, y) || !within(x, y) {
+                    break;
+                }
+                let ground = g.rise_at(x, y) - from;
+                let man = ground + EYES;
+                let trees = || {
+                    let under = |&&(t, j): &&(i32, i32)| t * k > man * j;
+                    ray.iter().filter(under).count() as i32
+                };
+                let wood = g.cover_at(x, y) == Cover::Wood;
+                let among = if wood { (run * long).min(edge) } else { 0 };
+                let shown = i64::from(top) * i64::from(k) <= i64::from(man) * i64::from(steps)
+                    && (ray.len() as i32 * long - among < depth || trees() * long - among < depth);
+                if shown {
+                    lit(x, y);
+                }
+                if i64::from(ground) * i64::from(steps) > i64::from(top) * i64::from(k) {
+                    (top, steps) = (ground, k);
+                }
+                if !wood {
+                    (leaving, run) = (false, 0);
+                } else if !leaving || k * long > edge {
+                    leaving = false;
+                    run += 1;
+                    ray.push((ground + TREES, k));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn optimized_survey_matches_reference_bit_for_bit() {
+        let n = (SIDE * SIDE) as usize;
+        let heights: Vec<u16> = (0..n)
+            .map(|i| {
+                let (x, y) = (i as i32 % SIDE, i as i32 / SIDE);
+                (256 + ((x * 29 + y * 17) % 113) * 6) as u16
+            })
+            .collect();
+        let cover_woods: Vec<u8> = (0..n)
+            .map(|i| {
+                let (x, y) = (i as i32 % SIDE, i as i32 / SIDE);
+                if (12..48).contains(&x) && (x + y * 3) % 4 != 0 {
+                    Cover::Wood as u8
+                } else {
+                    0
+                }
+            })
+            .collect();
+        let own_levels: Vec<u16> = (0..n).map(|i| if i % 7 == 0 { 520 } else { 0 }).collect();
+
+        let hilly_no_cover = Terrain::new(
+            &Ground {
+                heights: &heights,
+                ..Ground::FLAT
+            },
+            SIDE as u32,
+        );
+        let hilly_wooded = Terrain::new(
+            &Ground {
+                heights: &heights,
+                cover: &cover_woods,
+                water_level: 400,
+                water_levels: &own_levels,
+                ..Ground::FLAT
+            },
+            SIDE as u32,
+        );
+        let flat_wooded = Terrain::new(
+            &Ground {
+                cover: &cover_woods,
+                ..Ground::FLAT
+            },
+            SIDE as u32,
+        );
+
+        let looks = [
+            Look {
+                at: at(24, 34),
+                reach: Fx::from_int(34),
+                eyes: Some(EYES),
+            },
+            Look {
+                at: at(0, 0),
+                reach: Fx::from_int(20),
+                eyes: Some(TALL_EYES),
+            },
+            Look {
+                at: at(SIDE - 1, SIDE - 1),
+                reach: Fx::from_int(25),
+                eyes: Some(HIGH_EYES),
+            },
+            Look {
+                at: at(18, 22),
+                reach: Fx::from_ratio(35, 2),
+                eyes: Some(EYES),
+            },
+            Look {
+                at: at(-1, 10),
+                reach: Fx::from_int(12),
+                eyes: Some(EYES),
+            },
+            Look {
+                at: at(SIDE, 30),
+                reach: Fx::from_int(12),
+                eyes: Some(EYES),
+            },
+            Look {
+                at: at(30, 30),
+                reach: Fx::from_int(18),
+                eyes: None,
+            },
+        ];
+
+        let mut ray = Vec::new();
+        for g in [&hilly_no_cover, &hilly_wooded, &flat_wooded] {
+            for look in &looks {
+                let mut got = vec![false; n];
+                let mut want = vec![false; n];
+                g.survey(look, SIDE, &mut ray, |x, y| {
+                    got[(y * SIDE + x) as usize] = true;
+                });
+                survey_reference(g, look, SIDE, |x, y| {
+                    want[(y * SIDE + x) as usize] = true;
+                });
+                assert_eq!(got, want, "mismatch for look {look:?}");
             }
         }
     }

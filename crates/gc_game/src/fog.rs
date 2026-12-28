@@ -52,51 +52,216 @@ const MIST_SPREAD: [u32; 7] = [1, 6, 15, 20, 15, 6, 1];
 /// what is in sight is the grid's to say.
 #[derive(Clone, Default)]
 struct Mist {
+    tiles: usize,
+    prev: Vec<u8>,
     goal: Vec<u8>,
     shown: Vec<u8>,
     room: Vec<u32>,
+    /// Half-open `(x0, y0, x1, y1)` bounding box of tiles where `shown` may
+    /// still differ from `goal`.
+    active: Option<(usize, usize, usize, usize)>,
     last: Option<Instant>,
 }
 
 impl Mist {
     /// Set out for `grid`, a map `tiles` across; be there at once if `now`.
     fn aim(&mut self, grid: &[u8], tiles: usize, now: bool) {
+        if tiles == 0 {
+            self.tiles = 0;
+            self.prev.clear();
+            self.room.clear();
+            self.goal.clear();
+            self.shown.clear();
+            self.active = None;
+            return;
+        }
+        let n = tiles * tiles;
+        debug_assert_eq!(grid.len(), n);
         let reach = MIST_SPREAD.len() / 2;
-        let spread = |at: usize, value: &dyn Fn(usize) -> u32| -> u32 {
-            (MIST_SPREAD.iter().enumerate())
-                .map(|(k, w)| w * value((at + k).saturating_sub(reach).min(tiles - 1)))
-                .sum()
+        let full = now
+            || self.tiles != tiles
+            || self.prev.len() != n
+            || self.room.len() != n
+            || self.goal.len() != n
+            || self.shown.len() != n;
+
+        let (dx0, dy0, dx1, dy1) = if full {
+            self.tiles = tiles;
+            self.prev.clear();
+            self.prev.extend_from_slice(grid);
+            self.room.resize(n, 0);
+            self.goal.resize(n, 0);
+            (0, 0, tiles, tiles)
+        } else {
+            let (mut x0, mut y0, mut x1, mut y1) = (tiles, tiles, 0, 0);
+            for (y, (prev_row, cur_row)) in self
+                .prev
+                .chunks_exact_mut(tiles)
+                .zip(grid.chunks_exact(tiles))
+                .enumerate()
+            {
+                if prev_row == cur_row {
+                    continue;
+                }
+                let mut row_x0 = tiles;
+                let mut row_x1 = 0;
+                for (x, (p, &c)) in prev_row.iter_mut().zip(cur_row).enumerate() {
+                    if *p != c {
+                        *p = c;
+                        row_x0 = row_x0.min(x);
+                        row_x1 = x + 1;
+                    }
+                }
+                x0 = x0.min(row_x0);
+                x1 = x1.max(row_x1);
+                y0 = y0.min(y);
+                y1 = y + 1;
+            }
+            if y0 >= y1 {
+                return;
+            }
+            (x0, y0, x1, y1)
         };
-        self.room.clear();
-        for row in grid.chunks_exact(tiles) {
-            (self.room).extend((0..tiles).map(|x| spread(x, &|x| u32::from(row[x]))));
+
+        let last = tiles - 1;
+        let hx0 = dx0.saturating_sub(reach);
+        let hx1 = (dx1 + reach).min(tiles);
+        let vy0 = dy0.saturating_sub(reach);
+        let vy1 = (dy1 + reach).min(tiles);
+
+        const W0: u32 = MIST_SPREAD[0];
+        const W1: u32 = MIST_SPREAD[1];
+        const W2: u32 = MIST_SPREAD[2];
+        const W3: u32 = MIST_SPREAD[3];
+        const W4: u32 = MIST_SPREAD[4];
+        const W5: u32 = MIST_SPREAD[5];
+        const W6: u32 = MIST_SPREAD[6];
+        const WHOLE: u32 = {
+            let s = W0 + W1 + W2 + W3 + W4 + W5 + W6;
+            s * s
+        };
+        const HALF: u32 = WHOLE / 2;
+
+        // Horizontal 7-tap pass on dirty rows expanded horizontally by `reach`.
+        let mid0 = hx0.max(reach).min(hx1);
+        let mid1 = hx1.min(tiles.saturating_sub(reach)).max(mid0);
+        for y in dy0..dy1 {
+            let base = y * tiles;
+            let row = &grid[base..base + tiles];
+            let out = &mut self.room[base..base + tiles];
+            for x in hx0..mid0 {
+                let get = |i: usize| u32::from(row[i.min(last)]);
+                out[x] = W0 * get(x.saturating_sub(3))
+                    + W1 * get(x.saturating_sub(2))
+                    + W2 * get(x.saturating_sub(1))
+                    + W3 * u32::from(row[x])
+                    + W4 * get(x + 1)
+                    + W5 * get(x + 2)
+                    + W6 * get(x + 3);
+            }
+            if mid0 < mid1 {
+                for (dst, w) in out[mid0..mid1]
+                    .iter_mut()
+                    .zip(row[mid0 - reach..mid1 + reach].windows(7))
+                {
+                    *dst = W0 * u32::from(w[0])
+                        + W1 * u32::from(w[1])
+                        + W2 * u32::from(w[2])
+                        + W3 * u32::from(w[3])
+                        + W4 * u32::from(w[4])
+                        + W5 * u32::from(w[5])
+                        + W6 * u32::from(w[6]);
+                }
+            }
+            for x in mid1..hx1 {
+                let get = |i: usize| u32::from(row[i.min(last)]);
+                out[x] = W0 * get(x.saturating_sub(3))
+                    + W1 * get(x.saturating_sub(2))
+                    + W2 * get(x.saturating_sub(1))
+                    + W3 * u32::from(row[x])
+                    + W4 * get(x + 1)
+                    + W5 * get(x + 2)
+                    + W6 * get(x + 3);
+            }
         }
-        let whole: u32 = MIST_SPREAD.iter().sum::<u32>().pow(2);
-        self.goal.clear();
-        for y in 0..tiles {
-            self.goal.extend((0..tiles).map(|x| {
-                let sum = spread(y, &|y| self.room[y * tiles + x]);
-                ((sum + whole / 2) / whole) as u8
-            }));
+
+        // Vertical 7-tap pass, row-major over the dirty rectangle expanded in both axes.
+        for y in vy0..vy1 {
+            let r0 = &self.room[y.saturating_sub(3) * tiles..][..tiles];
+            let r1 = &self.room[y.saturating_sub(2) * tiles..][..tiles];
+            let r2 = &self.room[y.saturating_sub(1) * tiles..][..tiles];
+            let r3 = &self.room[y * tiles..][..tiles];
+            let r4 = &self.room[(y + 1).min(last) * tiles..][..tiles];
+            let r5 = &self.room[(y + 2).min(last) * tiles..][..tiles];
+            let r6 = &self.room[(y + 3).min(last) * tiles..][..tiles];
+            let dst = &mut self.goal[y * tiles..][..tiles];
+            for x in hx0..hx1 {
+                let sum = W0 * r0[x]
+                    + W1 * r1[x]
+                    + W2 * r2[x]
+                    + W3 * r3[x]
+                    + W4 * r4[x]
+                    + W5 * r5[x]
+                    + W6 * r6[x];
+                dst[x] = ((sum + HALF) / WHOLE) as u8;
+            }
         }
+
         if now || self.shown.len() != self.goal.len() {
             self.shown.clone_from(&self.goal);
+            self.active = None;
+        } else {
+            self.active = Some(match self.active {
+                Some((ax0, ay0, ax1, ay1)) => {
+                    (ax0.min(hx0), ay0.min(vy0), ax1.max(hx1), ay1.max(vy1))
+                }
+                None => (hx0, vy0, hx1, vy1),
+            });
         }
     }
 
     /// `dt` seconds on; whether anything moved.
     fn ease(&mut self, dt: f32) -> bool {
+        let Some((ax0, ay0, ax1, ay1)) = self.active else {
+            return false;
+        };
+        let tiles = self.tiles;
         let share = 1.0 - (-dt / MIST_SECONDS).exp();
         let mut moved = false;
-        for (shown, &goal) in self.shown.iter_mut().zip(&self.goal) {
-            if *shown != goal {
-                let left = f32::from(goal) - f32::from(*shown);
-                // (At least a step, or it would never quite get there.)
-                let step = (left * share).abs().max(1.0).copysign(left);
-                *shown = (f32::from(*shown) + step).round() as u8;
-                moved = true;
+        let (mut nx0, mut ny0, mut nx1, mut ny1) = (tiles, tiles, 0, 0);
+        for y in ay0..ay1 {
+            let base = y * tiles;
+            let shown_row = &mut self.shown[base + ax0..base + ax1];
+            let goal_row = &self.goal[base + ax0..base + ax1];
+            if shown_row == goal_row {
+                continue;
+            }
+            let mut row_x0 = tiles;
+            let mut row_x1 = 0;
+            for (i, (shown, &goal)) in shown_row.iter_mut().zip(goal_row).enumerate() {
+                if *shown != goal {
+                    let left = f32::from(goal) - f32::from(*shown);
+                    // (At least a step, or it would never quite get there.)
+                    let step = (left * share).abs().max(1.0).copysign(left);
+                    *shown = (f32::from(*shown) + step).round() as u8;
+                    moved = true;
+                    if *shown != goal {
+                        let x = ax0 + i;
+                        if row_x0 == tiles {
+                            row_x0 = x;
+                        }
+                        row_x1 = x + 1;
+                    }
+                }
+            }
+            if row_x0 < row_x1 {
+                nx0 = nx0.min(row_x0);
+                nx1 = nx1.max(row_x1);
+                ny0 = ny0.min(y);
+                ny1 = y + 1;
             }
         }
+        self.active = (ny0 < ny1).then_some((nx0, ny0, nx1, ny1));
         moved
     }
 }
@@ -144,6 +309,10 @@ struct Canvas {
     shown: HashMap<Spot, Shown>,
     /// The ground those were worked out on (`Terrain::changes`).
     ground: u64,
+    /// Cleared-tile sequence number matching `ground` (`Terrain::cleared_count`).
+    cleared_seq: u64,
+    /// Scratch buffer for newly cleared tiles returned by `Terrain::cleared_since`.
+    cleared_buf: Vec<(i32, i32)>,
     /// Room for `Terrain::survey`.
     ray: Vec<(i32, i32)>,
     /// Room for one look's tiles, all false between looks.
@@ -306,11 +475,25 @@ impl Canvas {
             self.grid.clear();
             self.grid.resize(tiles * tiles, 0);
             self.shown.clear();
-        }
-        // Trees felled or burnt since open the view.
-        if self.ground != ground.changes() {
             self.ground = ground.changes();
-            self.shown.clear();
+            self.cleared_seq = ground.cleared_count();
+        }
+        // Trees felled or burnt since open the view: evict only cached looks
+        // whose sight circle reaches a newly cleared tile, falling back to a
+        // full clear if the bounded log overflowed or reset.
+        if self.ground != ground.changes() {
+            if let Some(seq) =
+                ground.cleared_since(self.ground, self.cleared_seq, &mut self.cleared_buf)
+            {
+                let cleared = std::mem::take(&mut self.cleared_buf);
+                self.evict_cleared(&cleared);
+                self.cleared_buf = cleared;
+                self.cleared_seq = seq;
+            } else {
+                self.shown.clear();
+                self.cleared_seq = ground.cleared_count();
+            }
+            self.ground = ground.changes();
         }
         self.grid.fill(0);
         for look in looks {
@@ -360,6 +543,28 @@ impl Canvas {
                 };
             }
         }
+    }
+
+    /// Evict cached `shown` looks whose sight circle reaches any of `cleared`.
+    fn evict_cleared(&mut self, cleared: &[(i32, i32)]) {
+        if cleared.is_empty() {
+            return;
+        }
+        self.shown.retain(|&(qx, qy, qr, eyes), _| {
+            if eyes.is_none() {
+                return true;
+            }
+            let (cx, cy) = (qx.div_euclid(4), qy.div_euclid(4));
+            let dr_sq = i64::from(qr) * i64::from(qr);
+            !cleared.iter().any(|&(tx, ty)| {
+                if tx == cx && ty == cy {
+                    return true;
+                }
+                let dx = i64::from(4 * tx + 2 - qx);
+                let dy = i64::from(4 * ty + 2 - qy);
+                dx * dx + dy * dy <= dr_sq
+            })
+        });
     }
 }
 
@@ -469,5 +674,127 @@ mod tests {
         assert_eq!(f.grid[27], UNEXPLORED, "side 1 never saw it");
         f.show(0, &[]);
         assert_eq!(f.grid[27], EXPLORED);
+    }
+
+    /// Reference full-map 7-tap binomial blur matching the original `Mist::aim`.
+    fn mist_reference(grid: &[u8], tiles: usize) -> Vec<u8> {
+        let reach = MIST_SPREAD.len() / 2;
+        let spread = |at: usize, value: &dyn Fn(usize) -> u32| -> u32 {
+            (MIST_SPREAD.iter().enumerate())
+                .map(|(k, w)| w * value((at + k).saturating_sub(reach).min(tiles - 1)))
+                .sum()
+        };
+        let mut room = Vec::with_capacity(tiles * tiles);
+        for row in grid.chunks_exact(tiles) {
+            room.extend((0..tiles).map(|x| spread(x, &|x| u32::from(row[x]))));
+        }
+        let whole: u32 = MIST_SPREAD.iter().sum::<u32>().pow(2);
+        let mut goal = Vec::with_capacity(tiles * tiles);
+        for y in 0..tiles {
+            goal.extend((0..tiles).map(|x| {
+                let sum = spread(y, &|y| room[y * tiles + x]);
+                ((sum + whole / 2) / whole) as u8
+            }));
+        }
+        goal
+    }
+
+    #[test]
+    fn incremental_mist_blur_and_ease_match_full_reference() {
+        for tiles in [1usize, 2, 3, 5, 7, 16, 32] {
+            let mut m = Mist::default();
+            let mut grid: Vec<u8> = (0..tiles * tiles)
+                .map(|i| match (i * 17 + i / tiles * 31) % 3 {
+                    0 => UNEXPLORED,
+                    1 => EXPLORED,
+                    _ => IN_SIGHT,
+                })
+                .collect();
+            m.aim(&grid, tiles, true);
+            assert_eq!(m.goal, mist_reference(&grid, tiles), "initial {tiles}");
+            assert_eq!(m.shown, m.goal);
+            assert!(!m.ease(0.05), "already converged after now=true");
+
+            // Mutate corners, edges (within 3 tiles of borders), and interior.
+            let spots = [
+                (0, 0),
+                (tiles - 1, 0),
+                (0, tiles - 1),
+                (tiles - 1, tiles - 1),
+                (tiles / 2, tiles / 2),
+                (1.min(tiles - 1), 2.min(tiles - 1)),
+            ];
+            for &(x, y) in &spots {
+                grid[y * tiles + x] = if grid[y * tiles + x] == IN_SIGHT {
+                    UNEXPLORED
+                } else {
+                    IN_SIGHT
+                };
+                m.aim(&grid, tiles, false);
+                assert_eq!(
+                    m.goal,
+                    mist_reference(&grid, tiles),
+                    "incremental ({x}, {y}) on {tiles}"
+                );
+                // No-op re-aim must not break anything.
+                m.aim(&grid, tiles, false);
+                assert_eq!(m.goal, mist_reference(&grid, tiles));
+                // Partial ease and then ease to convergence.
+                let _ = m.ease(0.05);
+            }
+            while m.ease(0.05) {}
+            assert_eq!(m.shown, m.goal);
+            assert!(!m.ease(0.05));
+        }
+
+        // Map resize forces a full recomputation cleanly.
+        let mut m = Mist::default();
+        let small = vec![UNEXPLORED; 8 * 8];
+        m.aim(&small, 8, true);
+        let mut big = vec![EXPLORED; 16 * 16];
+        big[0] = IN_SIGHT;
+        m.aim(&big, 16, false);
+        assert_eq!(m.goal, mist_reference(&big, 16));
+        assert_eq!(m.shown, m.goal);
+    }
+
+    #[test]
+    fn selective_eviction_drops_only_looks_reaching_cleared_tiles() {
+        let mut c = Canvas::default();
+        let terrain = Terrain::new(&gc_sim::Ground::FLAT, 64);
+        let fx = |v: f32| Fx::from_raw((v * 65536.0) as i32);
+        let near = Look {
+            at: FxVec2::new(fx(10.5), fx(10.5)),
+            reach: fx(6.0),
+            eyes: Some(gc_sim::lines::EYES),
+        };
+        let far = Look {
+            at: FxVec2::new(fx(50.5), fx(50.5)),
+            reach: fx(6.0),
+            eyes: Some(gc_sim::lines::EYES),
+        };
+        let omniscient = Look {
+            at: FxVec2::new(fx(10.5), fx(10.5)),
+            reach: fx(6.0),
+            eyes: None,
+        };
+        c.paint(64, 0, &terrain, &[near, far, omniscient]);
+        assert_eq!(c.shown.len(), 3);
+
+        // Clearing a tile at (13, 10) is within `near`'s radius 6, outside `far`,
+        // and ignored by `omniscient` (eyes == None).
+        c.evict_cleared(&[(13, 10)]);
+        assert_eq!(c.shown.len(), 2);
+        let key = |l: &Look| {
+            (
+                l.at.x.raw().div_euclid(QUARTER),
+                l.at.y.raw().div_euclid(QUARTER),
+                l.reach.raw().div_euclid(QUARTER),
+                l.eyes,
+            )
+        };
+        assert!(!c.shown.contains_key(&key(&near)));
+        assert!(c.shown.contains_key(&key(&far)));
+        assert!(c.shown.contains_key(&key(&omniscient)));
     }
 }
