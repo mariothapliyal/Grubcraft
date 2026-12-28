@@ -20,9 +20,11 @@ pub(crate) struct GroundKey {
     /// The camera's view and projection, and its position, bit for bit.
     pub view: [u32; 16],
     pub camera: [u32; 3],
-    /// `Renderer::land_changes`: the land's heights, the rivers and the
-    /// ecology texture (`BakedTerrain`) all bump it.
+    /// `Renderer::land_changes`: the land's heights and the ecology texture
+    /// (`BakedTerrain`) bump it.
     pub land: u64,
+    /// `RiverMarks::ground_version`: river rises inside the camera's chunks.
+    pub river: u64,
     /// The water line.
     pub water: u32,
     /// The quality tier: what counts as deep water, and so what is stored,
@@ -340,26 +342,174 @@ impl Marks {
         if !self.any {
             return;
         }
-        let dirty = &self.dirty;
-        // (A chunk past the map's edge, its number negative or too big, shows
-        // the marks of the one it mirrors.)
-        let own = |c: u32| {
-            let (c, n) = (c as i32, chunks_per_side as i32);
-            let c = if c < 0 { -1 - c } else { c };
-            (if c >= n { 2 * n - 1 - c } else { c }) as u32
-        };
-        let seen = levels.iter().flatten().any(|&[cx, cz, _]| {
-            dirty
-                .get((own(cz) * chunks_per_side + own(cx)) as usize)
-                .copied()
-                .unwrap_or(false)
-        });
-        if seen {
+        if any_dirty(&self.dirty, levels, chunks_per_side) {
             self.version += 1;
         }
         self.dirty.fill(false);
         self.any = false;
     }
+}
+
+/// How far a river rise shows across tile boundaries, in tiles: `river_at`
+/// bilinearly eases between tile centres, so 2 tiles covers every neighbouring
+/// chunk whose pixels sample a changed tile.
+const RIVER_REACH: u32 = 2;
+
+/// Inclusive tile bounds of changed river texels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TileRect {
+    pub min_x: u32,
+    pub min_y: u32,
+    pub max_x: u32,
+    pub max_y: u32,
+}
+
+impl TileRect {
+    fn include(rect: &mut Option<Self>, x: u32, y: u32) {
+        match rect {
+            Some(r) => {
+                r.min_x = r.min_x.min(x);
+                r.min_y = r.min_y.min(y);
+                r.max_x = r.max_x.max(x);
+                r.max_y = r.max_y.max(y);
+            }
+            None => {
+                *rect = Some(TileRect {
+                    min_x: x,
+                    min_y: y,
+                    max_x: x,
+                    max_y: y,
+                });
+            }
+        }
+    }
+}
+
+/// Which chunks the rivers' rise (`Renderer::set_river_water`) changed in,
+/// so off-screen river updates keep both `KeptGround` and the kept static
+/// shadow map (`StillKey`), and only the changed sub-rectangle is uploaded.
+#[derive(Default)]
+pub(crate) struct RiverMarks {
+    /// The last rise map sent, one byte a tile.
+    sent: Vec<u8>,
+    /// Chunks changed since the last frame, row by row, and whether any is.
+    dirty: Vec<bool>,
+    any: bool,
+    /// Counts the frames a river change was seen by the camera (`GroundKey`).
+    pub ground_version: u64,
+    /// Counts the frames a river change was seen by the sun (`StillKey`).
+    pub sun_version: u64,
+}
+
+impl RiverMarks {
+    /// Forget the previous map's rise buffer and pending dirty chunks.
+    pub fn reset(&mut self) {
+        self.sent.clear();
+        self.dirty.clear();
+        self.any = false;
+    }
+
+    /// Diff `values` (`tiles × tiles` bytes, or `None` for all zero) against
+    /// the last rise sent, mark affected chunks with [`RIVER_REACH`], and
+    /// return the inclusive dirty tile rectangle if any tile changed.
+    pub fn sent(
+        &mut self,
+        values: Option<&[u8]>,
+        tiles: u32,
+        chunk_tiles: u32,
+    ) -> Option<TileRect> {
+        if tiles == 0 {
+            return None;
+        }
+        let side = tiles.div_ceil(chunk_tiles);
+        let row = tiles as usize;
+        let total = row * row;
+        if self.sent.len() != total {
+            self.sent.clear();
+            self.sent.resize(total, 0);
+            self.dirty.clear();
+            self.dirty.resize((side * side) as usize, false);
+            self.any = false;
+        }
+        let mut rect = None;
+        let mut mark_tile = |x: u32, y: u32, dirty: &mut [bool], any: &mut bool| {
+            TileRect::include(&mut rect, x, y);
+            let near = |v: u32| {
+                v.saturating_sub(RIVER_REACH) / chunk_tiles
+                    ..=((v + RIVER_REACH) / chunk_tiles).min(side - 1)
+            };
+            for cy in near(y) {
+                for cx in near(x) {
+                    dirty[(cy * side + cx) as usize] = true;
+                }
+            }
+            *any = true;
+        };
+        match values {
+            Some(v) => {
+                for (y, was) in self.sent.chunks_exact_mut(row).enumerate() {
+                    let now = &v[y * row..(y + 1) * row];
+                    if was == now {
+                        continue;
+                    }
+                    for (x, (a, &b)) in was.iter_mut().zip(now).enumerate() {
+                        if *a == b {
+                            continue;
+                        }
+                        *a = b;
+                        mark_tile(x as u32, y as u32, &mut self.dirty, &mut self.any);
+                    }
+                }
+            }
+            None => {
+                for (y, was) in self.sent.chunks_exact_mut(row).enumerate() {
+                    if !was.iter().any(|&b| b != 0) {
+                        continue;
+                    }
+                    for (x, a) in was.iter_mut().enumerate() {
+                        if *a == 0 {
+                            continue;
+                        }
+                        *a = 0;
+                        mark_tile(x as u32, y as u32, &mut self.dirty, &mut self.any);
+                    }
+                }
+            }
+        }
+        rect
+    }
+
+    /// Advance `sun_version` if any dirty chunk is in `sun` and
+    /// `ground_version` if any is in `visible`, then clear pending dirty chunks.
+    pub fn look(&mut self, sun: &[Vec<[u32; 3]>], visible: &[Vec<[u32; 3]>], chunks_per_side: u32) {
+        if !self.any {
+            return;
+        }
+        if any_dirty(&self.dirty, sun, chunks_per_side) {
+            self.sun_version += 1;
+        }
+        if any_dirty(&self.dirty, visible, chunks_per_side) {
+            self.ground_version += 1;
+        }
+        self.dirty.fill(false);
+        self.any = false;
+    }
+}
+
+fn any_dirty(dirty: &[bool], levels: &[Vec<[u32; 3]>], chunks_per_side: u32) -> bool {
+    // (A chunk past the map's edge, its number negative or too big, shows
+    // the marks of the one it mirrors.)
+    let own = |c: u32| {
+        let (c, n) = (c as i32, chunks_per_side as i32);
+        let c = if c < 0 { -1 - c } else { c };
+        (if c >= n { 2 * n - 1 - c } else { c }) as u32
+    };
+    levels.iter().flatten().any(|&[cx, cz, _]| {
+        dirty
+            .get((own(cz) * chunks_per_side + own(cx)) as usize)
+            .copied()
+            .unwrap_or(false)
+    })
 }
 
 #[cfg(test)]
@@ -411,5 +561,63 @@ mod tests {
         let before = marks.version;
         marks.look(&[vec![[1, 1, 0]]], 3);
         assert_eq!(marks.version, before, "the middle chunk saw nothing");
+    }
+
+    #[test]
+    fn off_screen_river_changes_preserve_ground_and_still_versions() {
+        let tiles = 96;
+        let chunks = 3;
+        let mut marks = RiverMarks::default();
+        let mut rise = vec![0u8; (tiles * tiles) as usize];
+
+        // All-zero initial rise changes nothing.
+        assert_eq!(marks.sent(Some(&rise), tiles, 32), None);
+        marks.look(&[vec![[0, 0, 0]]], &[vec![[0, 0, 0]]], chunks);
+        assert_eq!((marks.sun_version, marks.ground_version), (0, 0));
+
+        // Localized rise in chunk (2, 2) only: off-screen for both camera and sun in (0, 0).
+        rise[(80 * tiles + 82) as usize] = 40;
+        let rect = marks.sent(Some(&rise), tiles, 32);
+        assert_eq!(
+            rect,
+            Some(TileRect {
+                min_x: 82,
+                min_y: 80,
+                max_x: 82,
+                max_y: 80,
+            })
+        );
+        marks.look(&[vec![[0, 0, 0]]], &[vec![[0, 0, 0]]], chunks);
+        assert_eq!((marks.sun_version, marks.ground_version), (0, 0));
+
+        // Rise in chunk (1, 1) visible to sun only: bumps sun_version but not ground_version.
+        rise[(45 * tiles + 45) as usize] = 60;
+        assert!(marks.sent(Some(&rise), tiles, 32).is_some());
+        marks.look(&[vec![[1, 1, 0]]], &[vec![[0, 0, 0]]], chunks);
+        assert_eq!((marks.sun_version, marks.ground_version), (1, 0));
+
+        // Rise 2 tiles from chunk (1, 0)'s edge at (40, 33) reaches chunk (1, 0).
+        rise[(33 * tiles + 40) as usize] = 20;
+        assert!(marks.sent(Some(&rise), tiles, 32).is_some());
+        marks.look(&[vec![[0, 0, 0]]], &[vec![[1, 0, 0]]], chunks);
+        assert_eq!((marks.sun_version, marks.ground_version), (1, 1));
+
+        // None clears only previously risen tiles and returns their bounding rect.
+        let clear_rect = marks.sent(None, tiles, 32);
+        assert_eq!(
+            clear_rect,
+            Some(TileRect {
+                min_x: 40,
+                min_y: 33,
+                max_x: 82,
+                max_y: 80,
+            })
+        );
+        marks.look(&[vec![[2, 2, 0]]], &[vec![[1, 1, 0]]], chunks);
+        assert_eq!((marks.sun_version, marks.ground_version), (2, 2));
+
+        // Reset clears prior rise state for a new map.
+        marks.reset();
+        assert_eq!(marks.sent(None, tiles, 32), None);
     }
 }

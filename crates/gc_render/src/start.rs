@@ -896,6 +896,8 @@ impl Renderer {
             sun_chunks_before: ChunkList::default(),
             chunk_changes: 0,
             land_changes: 0,
+            river_marks: kept_ground::RiverMarks::default(),
+            river_scratch: Vec::new(),
             maps: 0,
             shadow_sampler,
             soft_sampler,

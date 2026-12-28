@@ -200,6 +200,8 @@ impl Renderer {
         let tiles = t.tiles;
         self.water_ground = Some(t.water);
         self.water_said = Default::default();
+        self.river_marks.reset();
+        self.river_scratch.clear();
         self.cuts = ground_cut::Cuts::default();
         if let (Some(w), Some(ground)) = (&mut self.water, &self.water_ground) {
             w.set_map(&self.device, &self.queue, ground);
@@ -457,6 +459,40 @@ impl Renderer {
         })
     }
 
+    /// Fill a sub-rectangle of a `tile_map` of `bytes` a texel from `values`,
+    /// row by row.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn write_tile_rect(
+        queue: &wgpu::Queue,
+        texture: &wgpu::Texture,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        bytes: u32,
+        values: &[u8],
+    ) {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            values,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * bytes),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
     /// Fill a `tile_map` of `bytes` a texel from `values`, row by row.
     pub(super) fn write_tile_map(
         queue: &wgpu::Queue,
@@ -593,23 +629,50 @@ impl Renderer {
         let Some(terrain) = &mut self.terrain else {
             return;
         };
-        self.water_said.rise = values.map(<[u8]>::to_vec);
-        if let Some(w) = &mut self.water
-            && (values.is_some() || terrain.rivered)
-        {
-            w.set_rise(values);
-        }
         let tiles = terrain.tiles;
         let n = (tiles * tiles) as usize;
-        let base = |i: usize| terrain.water_base.get(i).copied().unwrap_or(0.0);
-        let texels = match values {
-            Some(v) if v.len() == n => river_texels(n, base, |i| f32::from(v[i]) / 128.0),
-            None if terrain.rivered => river_texels(n, base, |_| 0.0),
+        match values {
+            Some(v) if v.len() == n => {}
+            None if terrain.rivered => {}
             _ => return,
-        };
-        Self::write_tile_map(&self.queue, &terrain.river_map, tiles, 4, &texels);
+        }
+        match (values, &mut self.water_said.rise) {
+            (Some(v), Some(dst)) => {
+                dst.clear();
+                dst.extend_from_slice(v);
+            }
+            (Some(v), None) => self.water_said.rise = Some(v.to_vec()),
+            (None, dst) => *dst = None,
+        }
+        if let Some(w) = &mut self.water {
+            w.set_rise(values);
+        }
+        if let Some(rect) = self.river_marks.sent(values, tiles, CHUNK_TILES) {
+            let side = tiles as usize;
+            let width = rect.max_x - rect.min_x + 1;
+            let height = rect.max_y - rect.min_y + 1;
+            self.river_scratch.clear();
+            self.river_scratch.reserve((width * height) as usize);
+            for y in rect.min_y..=rect.max_y {
+                let row = y as usize * side;
+                for x in rect.min_x..=rect.max_x {
+                    let i = row + x as usize;
+                    let b = terrain.water_base.get(i).copied().unwrap_or(0.0);
+                    let r = values.map_or(0.0, |v| f32::from(v[i]) / 128.0);
+                    self.river_scratch.push([half(b + r), half(b)]);
+                }
+            }
+            Self::write_tile_rect(
+                &self.queue,
+                &terrain.river_map,
+                rect.min_x,
+                rect.min_y,
+                width,
+                height,
+                4,
+                bytemuck::cast_slice(&self.river_scratch),
+            );
+        }
         terrain.rivered = values.is_some();
-        // Scenery in a river stands on its water.
-        self.land_changes += 1;
     }
 }

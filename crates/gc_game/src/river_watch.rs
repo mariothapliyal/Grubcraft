@@ -247,6 +247,9 @@ pub struct RiverPicture {
     /// the line and under it, and room for the next.
     levels: [Vec<u8>; 2],
     next: [Vec<u8>; 2],
+    /// Whether `next[k]` holds non-zero data from a prior swap and must be
+    /// zeroed before being written to again.
+    next_dirty: [bool; 2],
     ice: Vec<WaterTile>,
     /// Whether any of the water drawn stands over the line, or under it.
     moved: [bool; 2],
@@ -323,14 +326,45 @@ impl RiverPicture {
             let flat = vec![0; (n * n) as usize];
             self.levels = [flat.clone(), flat.clone()];
             self.next = [flat.clone(), flat];
+            self.next_dirty = [false; 2];
+            self.moved = [false; 2];
             self.ice = vec![WaterTile::default(); (n * n) as usize];
         }
-        self.look_at_levels(world.terrain(), n);
-        std::mem::swap(&mut self.next, &mut self.levels);
-        self.moved = [0, 1].map(|k| self.levels[k].iter().any(|&b| b > 0));
+        let terrain = world.terrain();
+        let changed = if !terrain.rivers_moved() {
+            if self.moved == [false; 2] {
+                [false; 2]
+            } else {
+                [0, 1].map(|k| {
+                    if self.moved[k] {
+                        self.levels[k].fill(0);
+                        self.moved[k] = false;
+                        true
+                    } else {
+                        false
+                    }
+                })
+            }
+        } else {
+            let now_moved = self.look_at_levels(terrain, n);
+            [0, 1].map(|k| match (self.moved[k], now_moved[k]) {
+                (false, false) => false,
+                (true, false) => {
+                    self.levels[k].fill(0);
+                    self.moved[k] = false;
+                    true
+                }
+                (was_moved, true) => {
+                    std::mem::swap(&mut self.next[k], &mut self.levels[k]);
+                    self.next_dirty[k] = was_moved;
+                    self.moved[k] = true;
+                    !was_moved || self.next[k] != self.levels[k]
+                }
+            })
+        };
         Changed {
-            up: self.next[0] != self.levels[0],
-            low: self.next[1] != self.levels[1],
+            up: changed[0],
+            low: changed[1],
             ice: self.look_at_ice(world.flood(), n, ice_step, seen),
         }
     }
@@ -374,19 +408,24 @@ impl RiverPicture {
 
     /// How the water stands now, into `next`: on the river's tiles, and as
     /// high on the bank beside them, so that it meets its banks at its own
-    /// height.
-    fn look_at_levels(&mut self, terrain: &gc_sim::terrain::Terrain, n: i32) {
-        self.next.iter_mut().for_each(|v| v.fill(0));
-        if !terrain.rivers_moved() {
-            return;
-        }
+    /// height. Returns which channels (`[up, low]`) have any non-zero level.
+    fn look_at_levels(&mut self, terrain: &gc_sim::terrain::Terrain, n: i32) -> [bool; 2] {
+        let mut now_moved = [false; 2];
         for &(x, y) in &self.tiles {
             let level = terrain.river_level(gc_fixed::FxVec2::from_ints(x, y));
             let byte = (level.unsigned_abs() / 2).min(255) as u8;
             if byte == 0 {
                 continue;
             }
-            let to = &mut self.next[usize::from(level < 0)];
+            let k = usize::from(level < 0);
+            if !now_moved[k] {
+                if self.next_dirty[k] {
+                    self.next[k].fill(0);
+                    self.next_dirty[k] = false;
+                }
+                now_moved[k] = true;
+            }
+            let to = &mut self.next[k];
             for (bx, by) in (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (x + dx, y + dy))) {
                 if (0..n).contains(&bx) && (0..n).contains(&by) {
                     let cell = &mut to[(by * n + bx) as usize];
@@ -394,6 +433,7 @@ impl RiverPicture {
                 }
             }
         }
+        now_moved
     }
 
     /// Let the ice drawn grow or melt by `step` towards what bears troops
@@ -697,5 +737,66 @@ pub(crate) mod tests {
     fn a_name_starts_with_a_capital_at_the_start_of_a_line() {
         assert_eq!(capitalised("the Brackwater"), "The Brackwater");
         assert_eq!(capitalised(""), "");
+    }
+
+    #[test]
+    fn flat_rivers_early_out_and_flood_to_flat_clears_once() {
+        let mut w = river_world(3, gc_sim::Sky::STILL);
+        let mut picture = RiverPicture::default();
+        let all = |_| true;
+        assert!(!w.terrain().rivers_moved());
+        assert_eq!(picture.look(&w, 128, all), Changed::default());
+        assert_eq!(picture.moved, [false, false]);
+
+        // Sentinel in `next` must stay untouched while rivers remain flat.
+        picture.next[0][0] = 77;
+        picture.next[1][0] = 88;
+        picture.next_dirty = [true, true];
+        assert_eq!(picture.look(&w, 128, all), Changed::default());
+        assert_eq!(picture.next[0][0], 77);
+        assert_eq!(picture.next[1][0], 88);
+
+        // Simulate a prior flood on channel 0 only, then look at a flat world:
+        // only channel 0 clears and reports changed once, leaving channel 1 untouched.
+        picture.levels[0][10] = 42;
+        picture.moved = [true, false];
+        let changed = picture.look(&w, 128, all);
+        assert!(changed.up && !changed.low && !changed.ice, "{changed:?}");
+        assert_eq!(picture.moved, [false, false]);
+        assert!(picture.levels[0].iter().all(|&b| b == 0));
+        assert_eq!(picture.next[1][0], 88);
+        assert_eq!(picture.look(&w, 128, all), Changed::default());
+
+        // Now send an actual flood wave (channel 0 rises, channel 1 stays flat)
+        // and verify `next_dirty[0]` is properly zeroed before writing and
+        // `next[1]` stays untouched.
+        let seed = (0..4000)
+            .find(|&s| {
+                let mut test_w = river_world(s, squall());
+                (0..11 * gc_sim::TICKS_PER_SECOND).for_each(|_| {
+                    test_w.tick(&[]);
+                });
+                test_w.terrain().rivers_moved()
+            })
+            .expect("a flood");
+        let mut stormy = river_world(seed, squall());
+        (0..11 * gc_sim::TICKS_PER_SECOND).for_each(|_| {
+            stormy.tick(&[]);
+        });
+        assert!(stormy.terrain().rivers_moved());
+        let changed = picture.look(&stormy, 128, all);
+        assert!(changed.up && !changed.low, "{changed:?}");
+        assert!(picture.moved[0] && !picture.moved[1]);
+        assert_eq!(picture.levels[0][0], 0, "stale sentinel must be cleared");
+        assert_eq!(picture.next[1][0], 88, "flat channel stays untouched");
+
+        // Transition back to a flat world: clears channel 0 once, then stays flat.
+        w.tick(&[]);
+        assert!(!w.terrain().rivers_moved());
+        let changed = picture.look(&w, 128, all);
+        assert!(changed.up && !changed.low, "{changed:?}");
+        assert_eq!(picture.moved, [false, false]);
+        assert!(picture.levels[0].iter().all(|&b| b == 0));
+        assert_eq!(picture.look(&w, 128, all), Changed::default());
     }
 }
