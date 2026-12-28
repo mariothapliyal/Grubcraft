@@ -199,11 +199,12 @@ impl Link {
         let their_received = r.var()?;
         let first = r.var()?;
         let count = r.u8()?;
+        let end = first.checked_add(u64::from(count))?;
         // Nothing counts as received until the whole packet reads, so a
         // bad one can't eat the messages before the fault.
         let mut msgs = Vec::new();
         let mut received = self.received;
-        for number in (first..).take(count as usize) {
+        for number in first..end {
             let bytes = r.bytes()?;
             if number == received {
                 msgs.push(Msg::decode(bytes)?);
@@ -440,5 +441,76 @@ mod tests {
             exchange(&mut a, &mut b, if i % 2 == 0 { 10 } else { 70 });
         }
         assert!(a.jitter() > Duration::from_millis(15), "{:?}", a.jitter());
+    }
+
+    fn seal_raw_link_packet(
+        cipher: &mut Cipher,
+        first: u64,
+        count: u8,
+        payloads: &[&[u8]],
+    ) -> Vec<u8> {
+        let mut w = Writer::new();
+        header(&mut w, Kind::Link);
+        w.var(0); // stamp
+        w.var(0); // echo
+        w.var(0); // their_received
+        w.var(first);
+        w.u8(count);
+        for bytes in payloads {
+            w.bytes(bytes);
+        }
+        let (head, body) = w.buf.split_at(HEADER_LEN);
+        let mut packet = head.to_vec();
+        packet.extend(cipher.seal(head, body));
+        packet
+    }
+
+    #[test]
+    fn sequence_range_overflow_is_rejected() {
+        let now = Instant::now();
+        let (host_keys, peer_keys) = (KeyPair::new().unwrap(), KeyPair::new().unwrap());
+        let mut host_link = Link::new(now);
+        host_link.secure(Cipher::new(&host_keys, peer_keys.public, true, "").unwrap());
+        let mut peer_cipher = Cipher::new(&peer_keys, host_keys.public, false, "").unwrap();
+
+        let probe = Msg::Notice {
+            text: "probe".to_string(),
+        }
+        .encode();
+
+        // first = u64::MAX, count = 1 overflows u64.
+        let p1 = seal_raw_link_packet(&mut peer_cipher, u64::MAX, 1, &[&probe]);
+        assert_eq!(host_link.receive(&p1, now), None);
+        assert_eq!(host_link.received, 0);
+
+        // first = u64::MAX, count = 2 overflows u64 (would wrap to 0 in release).
+        let p2 = seal_raw_link_packet(&mut peer_cipher, u64::MAX, 2, &[&[], &probe]);
+        assert_eq!(host_link.receive(&p2, now), None);
+        assert_eq!(host_link.received, 0);
+
+        // first = u64::MAX - 1, count = 2 overflows u64.
+        let p3 = seal_raw_link_packet(&mut peer_cipher, u64::MAX - 1, 2, &[&[], &probe]);
+        assert_eq!(host_link.receive(&p3, now), None);
+        assert_eq!(host_link.received, 0);
+
+        // Boundary keepalive: first = u64::MAX, count = 0 is valid and iterates zero times.
+        let keepalive = seal_raw_link_packet(&mut peer_cipher, u64::MAX, 0, &[]);
+        assert_eq!(host_link.receive(&keepalive, now), Some(Vec::new()));
+        assert_eq!(host_link.received, 0);
+
+        // Boundary single message at u64::MAX - 1: end = u64::MAX does not overflow.
+        let boundary = seal_raw_link_packet(&mut peer_cipher, u64::MAX - 1, 1, &[&probe]);
+        assert_eq!(host_link.receive(&boundary, now), Some(Vec::new()));
+        assert_eq!(host_link.received, 0);
+
+        // Normal packet starting at 0 still delivers cleanly after rejected packets.
+        let normal = seal_raw_link_packet(&mut peer_cipher, 0, 1, &[&probe]);
+        assert_eq!(
+            host_link.receive(&normal, now),
+            Some(vec![Msg::Notice {
+                text: "probe".to_string(),
+            }])
+        );
+        assert_eq!(host_link.received, 1);
     }
 }
