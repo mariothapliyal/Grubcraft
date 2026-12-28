@@ -320,6 +320,20 @@ impl Ground<'static> {
     };
 }
 
+/// How many recently cleared tiles `Terrain` keeps in its copy-on-write ring
+/// buffer for selective fog-cache eviction before falling back to a full clear.
+const CLEARED_LOG_CAP: usize = 256;
+
+/// Recently cleared tile coordinates, stored behind an `Arc` so cloning
+/// `Terrain` stays O(1) and mutating one snapshot never affects another.
+#[derive(Clone, Default)]
+struct ClearedLog {
+    /// `(changes_before, x, y)` ring buffer indexed by `seq % CLEARED_LOG_CAP`.
+    entries: Vec<(u64, i32, i32)>,
+    /// Total number of tiles cleared on this terrain timeline.
+    seq: u64,
+}
+
 /// The ground during a match. Built when the match starts; clearing
 /// changes its growth and cover ([`Terrain::clear`]), and rain soaks its
 /// footing ([`Terrain::soak`]).
@@ -385,6 +399,9 @@ pub struct Terrain {
     /// A running digest of every change made to the ground mid-match, for
     /// the state hash (the ground as the match started is the setup's).
     changes: u64,
+    /// Copy-on-write ring buffer of recently cleared tiles for selective
+    /// visibility-cache eviction.
+    cleared: Arc<ClearedLog>,
 }
 
 /// The index of tile `(x, y)` in a layer `side` tiles a side, row by row;
@@ -458,6 +475,7 @@ impl Terrain {
             frozen: false,
             rivers: None,
             changes: 0,
+            cleared: Arc::new(ClearedLog::default()),
         };
         let soak = terrain.soakable();
         if !soak.is_empty() {
@@ -690,9 +708,18 @@ impl Terrain {
         Arc::make_mut(&mut self.cover)[i] = Cover::Open as u8;
         // Folded in order, so the same changes in the same order give the
         // same digest everywhere.
+        let before = self.changes;
         self.changes = (self.changes ^ (i as u64) << 2 ^ was as u64)
             .wrapping_mul(0x0000_0100_0000_01B3)
             .rotate_left(5);
+        let log = Arc::make_mut(&mut self.cleared);
+        let idx = (log.seq as usize) % CLEARED_LOG_CAP;
+        if log.entries.len() < CLEARED_LOG_CAP {
+            log.entries.push((before, x, y));
+        } else {
+            log.entries[idx] = (before, x, y);
+        }
+        log.seq += 1;
         Some(was)
     }
 
@@ -702,9 +729,53 @@ impl Terrain {
         self.changes
     }
 
+    /// How many tiles have been cleared on this ground so far.
+    pub fn cleared_count(&self) -> u64 {
+        self.cleared.seq
+    }
+
+    /// Collects the tile coordinates cleared since `(since_changes, since_seq)`
+    /// into `out` and returns the current cleared count, or `None` if the
+    /// bounded log overflowed, reset, or diverged from `since_changes`.
+    pub fn cleared_since(
+        &self,
+        since_changes: u64,
+        since_seq: u64,
+        out: &mut Vec<(i32, i32)>,
+    ) -> Option<u64> {
+        out.clear();
+        let log = &self.cleared;
+        if self.changes == since_changes && log.seq == since_seq {
+            return Some(log.seq);
+        }
+        if log.seq <= since_seq {
+            return None;
+        }
+        let count = log.seq - since_seq;
+        if count > log.entries.len() as u64 {
+            return None;
+        }
+        let first_idx = (since_seq as usize) % CLEARED_LOG_CAP;
+        if log.entries[first_idx].0 != since_changes {
+            return None;
+        }
+        out.reserve(count as usize);
+        for s in since_seq..log.seq {
+            let (_, x, y) = log.entries[(s as usize) % CLEARED_LOG_CAP];
+            out.push((x, y));
+        }
+        Some(log.seq)
+    }
+
     /// Whether the map has any cover to hide in.
     pub fn has_cover(&self) -> bool {
         self.cover_tiles != 0
+    }
+
+    /// Direct access to the cover layer and its edge length in tiles (0 when
+    /// the map has no cover).
+    pub(crate) fn cover_slice(&self) -> (&[u8], i32) {
+        (&self.cover[..], self.cover_tiles)
     }
 
     /// What covers the tile `p` is on (open off the map or with no cover).
@@ -1398,5 +1469,76 @@ pub(crate) fn set_member<T: Ord>(set: &mut Vec<T>, key: T, on: bool) {
             set.remove(at);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod cleared_log_tests {
+    use alloc::vec;
+
+    use super::*;
+
+    #[test]
+    fn cleared_since_tracks_tiles_isolates_clones_and_handles_overflow() {
+        let side = 32u32;
+        let cover = vec![Cover::Wood as u8; (side * side) as usize];
+        let mut t = Terrain::new(
+            &Ground {
+                cover: &cover,
+                ..Ground::FLAT
+            },
+            side,
+        );
+        let mut out = Vec::new();
+        let c0 = t.changes();
+        let s0 = t.cleared_count();
+        assert_eq!(t.cleared_since(c0, s0, &mut out), Some(0));
+        assert!(out.is_empty());
+
+        // Clone before clearing: mutating one snapshot must not affect the other.
+        let mut clone = t.clone();
+        assert_eq!(t.clear(3, 4), Some(Growth::Woods));
+        assert_eq!(t.clear(10, 12), Some(Growth::Woods));
+        assert_eq!(clone.cleared_count(), 0);
+        assert_eq!(clone.changes(), c0);
+
+        let s1 = t.cleared_since(c0, s0, &mut out).expect("in ring");
+        assert_eq!(s1, 2);
+        assert_eq!(out, vec![(3, 4), (10, 12)]);
+
+        // Diverged clone clears a different tile: its (changes, seq) must not
+        // match `t`'s timeline.
+        assert_eq!(clone.clear(1, 1), Some(Growth::Woods));
+        assert_eq!(
+            t.cleared_since(clone.changes(), clone.cleared_count(), &mut out),
+            None
+        );
+
+        // Overflowing the bounded ring buffer safely returns None.
+        let c_before = t.changes();
+        let s_before = t.cleared_count();
+        let mut cleared = 0usize;
+        for y in 0..side as i32 {
+            for x in 0..side as i32 {
+                if cleared > CLEARED_LOG_CAP {
+                    break;
+                }
+                if t.clear(x, y).is_some() {
+                    cleared += 1;
+                }
+            }
+        }
+        assert!(cleared > CLEARED_LOG_CAP);
+        assert_eq!(t.cleared_since(c_before, s_before, &mut out), None);
+
+        // Recent clears after wrap-around still work.
+        let c_recent = t.changes();
+        let s_recent = t.cleared_count();
+        assert_eq!(t.clear(31, 31), Some(Growth::Woods));
+        let s_after = t
+            .cleared_since(c_recent, s_recent, &mut out)
+            .expect("recent after wrap");
+        assert_eq!(s_after, s_recent + 1);
+        assert_eq!(out, vec![(31, 31)]);
     }
 }
