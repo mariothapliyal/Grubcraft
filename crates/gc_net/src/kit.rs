@@ -139,7 +139,9 @@ impl Vote {
             yes: self.yes.count_ones() as u8,
             needed: self.needed,
             left: self.until.saturating_duration_since(now),
-            voted: self.yes & (1 << me) != 0,
+            voted: 1u8
+                .checked_shl(u32::from(me))
+                .is_some_and(|bit| self.yes & bit != 0),
         }
     }
 }
@@ -148,7 +150,7 @@ pub(crate) fn name_of(names: &[String], player: PlayerId) -> String {
     names
         .get(usize::from(player))
         .cloned()
-        .unwrap_or_else(|| format!("Player {}", player + 1))
+        .unwrap_or_else(|| format!("Player {}", u16::from(player) + 1))
 }
 
 #[cfg(test)]
@@ -196,5 +198,30 @@ mod tests {
         assert!(h.can_resume(1, t));
         assert!(!h.can_resume(2, t));
         assert!(h.can_resume(2, t + RESUME_AFTER));
+    }
+
+    #[test]
+    fn name_of_handles_u8_max_without_overflow() {
+        let names = vec!["Host".to_string()];
+        assert_eq!(name_of(&names, 0), "Host");
+        assert_eq!(name_of(&names, 1), "Player 2");
+        assert_eq!(name_of(&names, u8::MAX), "Player 256");
+    }
+
+    #[test]
+    fn vote_view_handles_out_of_range_player_id() {
+        let now = Instant::now();
+        let names = vec!["Host".to_string(), "Guest".to_string()];
+        let vote = Vote {
+            by: 0,
+            yes: 0b0000_0011,
+            needed: 2,
+            until: now + VOTE_TIME,
+        };
+        assert!(vote.view(&names, 0, now).voted);
+        assert!(vote.view(&names, 1, now).voted);
+        assert!(!vote.view(&names, 2, now).voted);
+        assert!(!vote.view(&names, 8, now).voted);
+        assert!(!vote.view(&names, u8::MAX, now).voted);
     }
 }

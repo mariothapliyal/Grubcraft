@@ -2120,3 +2120,203 @@ fn the_pass_takes_a_place_back_from_anywhere() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn out_of_range_sender_ids_in_match_kit_messages_are_ignored() {
+    use gc_net::crypt::{Cipher, KeyPair};
+    use gc_net::link::Link;
+    use gc_net::proto::{Msg, NOBODY};
+    use gc_ui::lobby::Slot;
+
+    let net = MemoryNet::new(SEED);
+    let host_sock = net.bind(0).unwrap();
+    let host_addr = host_sock.local_addr().unwrap();
+    let target = format!("127.0.0.1:{}", host_addr.port());
+
+    let mut client = lan(&net);
+    client.start_join(&profile("Alex"), &target, "").unwrap();
+
+    // Complete key exchange with the client as a crafted host.
+    let mut buf = [0u8; 2048];
+    let mut link = None;
+    let mut client_addr = None;
+    for _ in 0..200 {
+        net.advance(STEP);
+        client.pump(net.now());
+        if let Ok((n, from)) = host_sock.recv_from(&mut buf)
+            && n == HEADER_LEN + 32
+            && buf[HEADER_LEN - 1] == Kind::Hi as u8
+        {
+            let theirs: [u8; 32] = buf[HEADER_LEN..HEADER_LEN + 32].try_into().unwrap();
+            let mine = KeyPair::new().unwrap();
+            let cipher = Cipher::new(&mine, theirs, true, "").unwrap();
+            let mut l = Link::new(net.now());
+            l.secure(cipher);
+            let mut w = Writer::new();
+            header(&mut w, Kind::KeyReply);
+            w.buf.extend_from_slice(&mine.public);
+            host_sock.send_to(&w.buf, from).unwrap();
+            link = Some(l);
+            client_addr = Some(from);
+            break;
+        }
+    }
+    let mut link = link.expect("client sent Hi");
+    let client_addr = client_addr.unwrap();
+
+    // Send Msg::Start with two players (indices 0 and 1).
+    let mut host_slot = Slot::open(0);
+    host_slot.name = "Host".into();
+    let mut guest_slot = Slot::open(1);
+    guest_slot.name = "Alex".into();
+    link.send(&Msg::Start {
+        map_hash: 7,
+        settings: LobbySettings::default(),
+        players: vec![host_slot, guest_slot],
+        you: 1,
+        input_delay: 1,
+        pass: 0,
+        id: 1,
+    });
+    let mut send_and_pump = |link: &mut Link, client: &mut Lan| {
+        let now = net.now();
+        let pkt = link.packet(now);
+        host_sock.send_to(&pkt, client_addr).unwrap();
+        for _ in 0..5 {
+            net.advance(STEP);
+            client.pump(net.now());
+            while let Ok((n, _)) = host_sock.recv_from(&mut buf) {
+                let _ = link.receive(&buf[..n], net.now());
+            }
+        }
+    };
+    send_and_pump(&mut link, &mut client);
+    assert!(
+        matches!(client.poll().as_slice(), [NetEvent::Started(_)]),
+        "client did not enter match"
+    );
+
+    // Out-of-range Said and Pinged (including u8::MAX) must neither panic nor emit events.
+    link.send(&Msg::Said {
+        from: u8::MAX,
+        team: false,
+        text: "hi".into(),
+    });
+    link.send(&Msg::Said {
+        from: 2,
+        team: true,
+        text: "oob".into(),
+    });
+    link.send(&Msg::Pinged {
+        from: u8::MAX,
+        kind: PingKind::Attack as u8,
+        x: 16,
+        y: 16,
+    });
+    link.send(&Msg::Pinged {
+        from: 2,
+        kind: PingKind::Attack as u8,
+        x: 32,
+        y: 32,
+    });
+    // Out-of-range non-NOBODY Vote and Hold must be ignored.
+    link.send(&Msg::Vote {
+        by: 2,
+        yes: 1,
+        needed: 2,
+        seconds: 30,
+    });
+    link.send(&Msg::Hold {
+        who: 2,
+        seconds: 60,
+        yours: 0,
+    });
+    send_and_pump(&mut link, &mut client);
+
+    assert_eq!(client.match_events(), []);
+    assert_eq!(client.surrender_vote(), None);
+    assert_eq!(client.hold(), None);
+    assert_eq!(client.pauses_left(), Some(kit::PAUSES_EACH));
+
+    // Valid in-range messages continue to work, and NOBODY still clears Vote and Hold.
+    link.send(&Msg::Said {
+        from: 0,
+        team: false,
+        text: "hello".into(),
+    });
+    link.send(&Msg::Pinged {
+        from: 0,
+        kind: PingKind::Attack as u8,
+        x: 16,
+        y: 32,
+    });
+    link.send(&Msg::Vote {
+        by: 0,
+        yes: 0b01,
+        needed: 2,
+        seconds: 30,
+    });
+    link.send(&Msg::Hold {
+        who: 0,
+        seconds: 60,
+        yours: 2,
+    });
+    send_and_pump(&mut link, &mut client);
+
+    let events = client.match_events();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(matches!(
+        &events[0],
+        MatchEvent::Chat {
+            player: 0,
+            from,
+            team: false,
+            text,
+        } if from == "Host" && text == "hello"
+    ));
+    assert!(matches!(
+        &events[1],
+        MatchEvent::Ping {
+            player: 0,
+            from,
+            kind: PingKind::Attack,
+            ..
+        } if from == "Host"
+    ));
+    assert_eq!(client.surrender_vote().unwrap().by, "Host");
+    assert_eq!(client.hold().unwrap().who, "Host");
+    assert_eq!(client.pauses_left(), Some(2));
+
+    // Out-of-range non-NOBODY Vote/Hold must not clobber existing active Vote/Hold.
+    link.send(&Msg::Vote {
+        by: 2,
+        yes: 0,
+        needed: 1,
+        seconds: 10,
+    });
+    link.send(&Msg::Hold {
+        who: 2,
+        seconds: 10,
+        yours: 0,
+    });
+    send_and_pump(&mut link, &mut client);
+    assert_eq!(client.surrender_vote().unwrap().by, "Host");
+    assert_eq!(client.hold().unwrap().who, "Host");
+    assert_eq!(client.pauses_left(), Some(2));
+
+    // NOBODY clears active Vote and Hold.
+    link.send(&Msg::Vote {
+        by: NOBODY,
+        yes: 0,
+        needed: 0,
+        seconds: 0,
+    });
+    link.send(&Msg::Hold {
+        who: NOBODY,
+        seconds: 0,
+        yours: 2,
+    });
+    send_and_pump(&mut link, &mut client);
+    assert_eq!(client.surrender_vote(), None);
+    assert_eq!(client.hold(), None);
+}

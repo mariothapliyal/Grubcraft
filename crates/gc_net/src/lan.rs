@@ -1489,7 +1489,9 @@ impl Lan {
                 self.match_events.push(MatchEvent::Desync { tick });
             }
             Msg::Said { from, team, text } => {
-                if let (Some(g), Some(text)) = (&c.game, clean_chat(&text)) {
+                if let (Some(g), Some(text)) = (&c.game, clean_chat(&text))
+                    && usize::from(from) < g.names.len()
+                {
                     self.match_events.push(MatchEvent::Chat {
                         player: from,
                         from: name_of(&g.names, from),
@@ -1499,7 +1501,9 @@ impl Lan {
                 }
             }
             Msg::Pinged { from, kind, x, y } => {
-                if let (Some(g), Some(kind)) = (&c.game, PingKind::from_u8(kind)) {
+                if let (Some(g), Some(kind)) = (&c.game, PingKind::from_u8(kind))
+                    && usize::from(from) < g.names.len()
+                {
                     self.match_events.push(MatchEvent::Ping {
                         player: from,
                         from: name_of(&g.names, from),
@@ -1516,12 +1520,16 @@ impl Lan {
             } => {
                 let now = self.net.now();
                 if let Some(g) = &mut c.game {
-                    g.vote = (by != NOBODY).then(|| Vote {
-                        by,
-                        yes,
-                        needed,
-                        until: now + Duration::from_secs(u64::from(seconds)),
-                    });
+                    if by == NOBODY {
+                        g.vote = None;
+                    } else if usize::from(by) < g.names.len() {
+                        g.vote = Some(Vote {
+                            by,
+                            yes,
+                            needed,
+                            until: now + Duration::from_secs(u64::from(seconds)),
+                        });
+                    }
                 }
             }
             Msg::Reopen { slot } => {
@@ -1537,11 +1545,16 @@ impl Lan {
             } => {
                 let now = self.net.now();
                 if let Some(g) = &mut c.game {
-                    g.pauses_left = yours;
-                    g.hold = (who != NOBODY).then(|| Hold {
-                        player: who,
-                        until: now + Duration::from_secs(u64::from(seconds)),
-                    });
+                    if who == NOBODY {
+                        g.pauses_left = yours;
+                        g.hold = None;
+                    } else if usize::from(who) < g.names.len() {
+                        g.pauses_left = yours;
+                        g.hold = Some(Hold {
+                            player: who,
+                            until: now + Duration::from_secs(u64::from(seconds)),
+                        });
+                    }
                 }
             }
             _ => {}
