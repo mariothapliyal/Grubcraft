@@ -100,6 +100,12 @@ const MAX_WHY_BYTES: usize = 200;
 /// socket that keeps failing, or a flood, must not hold up the game.
 const MAX_PUMP_PACKETS: usize = 4096;
 const MAX_PUMP_ERRORS: usize = 32;
+/// The most discovery packets, socket errors in a row, and tracked LAN games
+/// one [`Lan::find`] takes: a beacon flood must not stall the Join screen or
+/// grow memory without bound.
+const MAX_FIND_PACKETS: usize = 256;
+const MAX_FIND_ERRORS: usize = 32;
+const MAX_FOUND_GAMES: usize = 64;
 /// Most commands one joiner may have waiting for a turn; more are dropped.
 /// A group order is one command per regiment, so this holds 16 orders to a
 /// whole army, more than anyone gives while a match is paused for a player.
@@ -439,7 +445,7 @@ pub struct Lan {
     /// The Join screen's socket and what it has heard.
     finder: Option<Box<dyn Socket>>,
     last_query: Option<Instant>,
-    found: Vec<(DiscoveredGame, Instant)>,
+    found: Vec<(DiscoveredGame, u16, Instant)>,
     games: Vec<DiscoveredGame>,
     events: Vec<NetEvent>,
     match_events: Vec<MatchEvent>,
@@ -1942,9 +1948,23 @@ impl Lan {
                 }
             }
         }
+        self.found
+            .retain(|(_, _, t)| now.saturating_duration_since(*t) < DISCOVERED_FOR);
         let mut buf = [0u8; MAX_PACKET];
         let finder = self.finder.as_ref().unwrap();
-        while let Ok((n, from)) = finder.recv_from(&mut buf) {
+        let (mut packets, mut errors) = (0, 0);
+        while packets < MAX_FIND_PACKETS && errors < MAX_FIND_ERRORS {
+            let (n, from) = match finder.recv_from(&mut buf) {
+                Ok(got) => {
+                    (packets, errors) = (packets + 1, 0);
+                    got
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => {
+                    errors += 1;
+                    continue;
+                }
+            };
             let mut r = Reader::new(&buf[..n]);
             let Some((protocol, kind)) = read_header(&mut r) else {
                 continue;
@@ -1955,6 +1975,7 @@ impl Lan {
             let Some(b) = Beacon::read(&mut r) else {
                 continue;
             };
+            let port = from.port();
             let game = DiscoveredGame {
                 host: b.host,
                 map: b.map,
@@ -1967,17 +1988,17 @@ impl Lan {
                 address: from.to_string(),
             };
             // The same host heard on loopback and on the network is one game.
-            let same = |g: &DiscoveredGame| {
-                g.address == game.address
-                    || (g.host == game.host && g.address.ends_with(&format!(":{}", from.port())))
+            let same = |g: &DiscoveredGame, p: u16| {
+                g.address == game.address || (g.host == game.host && p == port)
             };
-            self.found.retain(|(g, _)| !same(g));
-            self.found.push((game, now));
+            self.found.retain(|(g, p, _)| !same(g, *p));
+            if self.found.len() < MAX_FOUND_GAMES {
+                self.found.push((game, port, now));
+            }
         }
-        self.found.retain(|(_, t)| now - *t < DISCOVERED_FOR);
         self.found
             .sort_by(|a, b| a.0.host.cmp(&b.0.host).then(a.0.address.cmp(&b.0.address)));
-        self.games = self.found.iter().map(|(g, _)| g.clone()).collect();
+        self.games = self.found.iter().map(|(g, _, _)| g.clone()).collect();
     }
 
     fn bind_host(&self) -> Result<Box<dyn Socket>, NetError> {
@@ -3525,5 +3546,210 @@ mod tests {
             })
             .sum();
         assert_eq!(total, 500);
+    }
+
+    struct MockFinderState {
+        now: Instant,
+        inbox: VecDeque<std::io::Result<(Vec<u8>, SocketAddr)>>,
+        reads: usize,
+        always_error: bool,
+    }
+
+    struct MockFinderNet(std::sync::Arc<std::sync::Mutex<MockFinderState>>);
+
+    struct MockFinderSocket(std::sync::Arc<std::sync::Mutex<MockFinderState>>);
+
+    impl Net for MockFinderNet {
+        fn now(&self) -> Instant {
+            self.0.lock().unwrap().now
+        }
+
+        fn sleep(&self, _d: Duration) {}
+
+        fn bind(&self, _port: u16) -> std::io::Result<Box<dyn Socket>> {
+            Ok(Box::new(MockFinderSocket(std::sync::Arc::clone(&self.0))))
+        }
+    }
+
+    impl Socket for MockFinderSocket {
+        fn send_to(&self, bytes: &[u8], _to: SocketAddr) -> std::io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
+            let mut st = self.0.lock().unwrap();
+            if st.always_error {
+                st.reads += 1;
+                return Err(std::io::Error::new(
+                    ErrorKind::ConnectionReset,
+                    "simulated icmp error",
+                ));
+            }
+            let Some(next) = st.inbox.pop_front() else {
+                return Err(std::io::Error::from(ErrorKind::WouldBlock));
+            };
+            st.reads += 1;
+            match next {
+                Ok((pkt, from)) => {
+                    let n = pkt.len().min(buf.len());
+                    buf[..n].copy_from_slice(&pkt[..n]);
+                    Ok((n, from))
+                }
+                Err(e) => Err(e),
+            }
+        }
+
+        fn local_addr(&self) -> std::io::Result<SocketAddr> {
+            Ok(SocketAddr::V4(SocketAddrV4::new(
+                Ipv4Addr::LOCALHOST,
+                50000,
+            )))
+        }
+    }
+
+    fn build_beacon_packet(host: &str, players: u8) -> Vec<u8> {
+        let mut w = Writer::new();
+        header(&mut w, Kind::Beacon);
+        Beacon {
+            host: host.to_string(),
+            map: "Meadow".to_string(),
+            players,
+            max_players: 4,
+            version: "test".to_string(),
+            locked: false,
+            playing: false,
+            saved: false,
+        }
+        .write(&mut w);
+        w.buf
+    }
+
+    fn test_identity() -> Identity {
+        Identity {
+            version: "test".to_string(),
+            data_hash: 1,
+            map_hash: |_, _| 1,
+        }
+    }
+
+    #[test]
+    fn find_bounds_packets_and_tracked_games_under_flood() {
+        let mut inbox = VecDeque::with_capacity(5000);
+        for i in 0..5000 {
+            let pkt = build_beacon_packet(&format!("host-{i:04}"), 1);
+            let from = SocketAddr::V4(SocketAddrV4::new(
+                Ipv4Addr::new(192, 0, 2, 1),
+                10000 + i as u16,
+            ));
+            inbox.push_back(Ok((pkt, from)));
+        }
+        let state = std::sync::Arc::new(std::sync::Mutex::new(MockFinderState {
+            now: Instant::now(),
+            inbox,
+            reads: 0,
+            always_error: false,
+        }));
+        let mut lan = Lan::on(
+            test_identity(),
+            Box::new(MockFinderNet(std::sync::Arc::clone(&state))),
+        );
+
+        let games = lan.discovered();
+        let packets_read = state.lock().unwrap().reads;
+
+        assert!(packets_read <= MAX_FIND_PACKETS);
+        assert_eq!(packets_read, MAX_FIND_PACKETS);
+        assert!(games.len() <= MAX_FOUND_GAMES);
+        assert_eq!(games.len(), MAX_FOUND_GAMES);
+        assert!(!games.is_empty());
+    }
+
+    #[test]
+    fn find_refreshes_tracked_games_at_capacity_and_expires_stale() {
+        let start = Instant::now();
+        let state = std::sync::Arc::new(std::sync::Mutex::new(MockFinderState {
+            now: start,
+            inbox: VecDeque::new(),
+            reads: 0,
+            always_error: false,
+        }));
+        {
+            let mut st = state.lock().unwrap();
+            for i in 0..MAX_FOUND_GAMES {
+                let pkt = build_beacon_packet(&format!("host-{i:03}"), 1);
+                let from = SocketAddr::V4(SocketAddrV4::new(
+                    Ipv4Addr::new(192, 0, 2, 1),
+                    20000 + i as u16,
+                ));
+                st.inbox.push_back(Ok((pkt, from)));
+            }
+        }
+        let mut lan = Lan::on(
+            test_identity(),
+            Box::new(MockFinderNet(std::sync::Arc::clone(&state))),
+        );
+        assert_eq!(lan.discovered().len(), MAX_FOUND_GAMES);
+
+        // Advance time within DISCOVERED_FOR, refresh host-000 (same addr) and
+        // host-001 (loopback dedup), and send a brand-new host that must be
+        // skipped while at capacity.
+        {
+            let mut st = state.lock().unwrap();
+            st.now = start + DISCOVERED_FOR - Duration::from_secs(1);
+            st.inbox.push_back(Ok((
+                build_beacon_packet("host-000", 3),
+                SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 20000)),
+            )));
+            st.inbox.push_back(Ok((
+                build_beacon_packet("host-001", 2),
+                SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 20001)),
+            )));
+            st.inbox.push_back(Ok((
+                build_beacon_packet("host-overflow", 1),
+                SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 2), 30000)),
+            )));
+        }
+        let games = lan.discovered();
+        assert_eq!(games.len(), MAX_FOUND_GAMES);
+        let h0 = games.iter().find(|g| g.host == "host-000").unwrap();
+        assert_eq!(h0.players, 3);
+        let h1 = games.iter().find(|g| g.host == "host-001").unwrap();
+        assert_eq!(h1.players, 2);
+        assert_eq!(h1.address, "127.0.0.1:20001");
+        assert!(games.iter().all(|g| g.host != "host-overflow"));
+
+        // Advance past DISCOVERED_FOR from `start` so unrefreshed entries expire
+        // before inserting a new host.
+        {
+            let mut st = state.lock().unwrap();
+            st.now = start + DISCOVERED_FOR;
+            st.inbox.push_back(Ok((
+                build_beacon_packet("host-new", 1),
+                SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 3), 30001)),
+            )));
+        }
+        let games = lan.discovered();
+        assert_eq!(games.len(), 3);
+        assert!(games.iter().any(|g| g.host == "host-000"));
+        assert!(games.iter().any(|g| g.host == "host-001"));
+        assert!(games.iter().any(|g| g.host == "host-new"));
+    }
+
+    #[test]
+    fn find_stops_after_max_consecutive_errors() {
+        let state = std::sync::Arc::new(std::sync::Mutex::new(MockFinderState {
+            now: Instant::now(),
+            inbox: VecDeque::new(),
+            reads: 0,
+            always_error: true,
+        }));
+        let mut lan = Lan::on(
+            test_identity(),
+            Box::new(MockFinderNet(std::sync::Arc::clone(&state))),
+        );
+
+        let games = lan.discovered();
+        assert!(games.is_empty());
+        assert_eq!(state.lock().unwrap().reads, MAX_FIND_ERRORS);
     }
 }
