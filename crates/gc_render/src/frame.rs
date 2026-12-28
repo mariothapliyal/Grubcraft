@@ -47,6 +47,8 @@ pub(super) struct StillKey {
     sun: [u32; 16],
     /// `Renderer::land_changes`.
     land: u64,
+    /// `RiverMarks::sun_version`: river rises inside the sun's chunks.
+    river: u64,
     /// The water line, which scenery standing in water is set on.
     water: u32,
     /// `Renderer::chunk_changes`.
@@ -637,9 +639,15 @@ impl Renderer {
             self.chunk_changes += 1;
             self.sun_chunks_before.clone_from(&self.sun_chunks);
         }
+        self.river_marks.look(
+            &self.sun_chunks.levels,
+            &self.visible_chunks.levels,
+            terrain.chunks_per_side,
+        );
         let still_key = StillKey {
             sun: sun_view_proj.to_cols_array().map(f32::to_bits),
             land: self.land_changes,
+            river: self.river_marks.sun_version,
             water: terrain.water_level.to_bits(),
             chunks: self.chunk_changes,
             scenery: self.scenery.still_version(),
@@ -659,6 +667,7 @@ impl Renderer {
                     view: frame.view_proj.to_cols_array().map(f32::to_bits),
                     camera: frame.camera_pos.to_array().map(f32::to_bits),
                     land: self.land_changes,
+                    river: self.river_marks.ground_version,
                     water: terrain.water_level.to_bits(),
                     // The tier, and the extras the governor has shed (they are in
                     // what is stored).

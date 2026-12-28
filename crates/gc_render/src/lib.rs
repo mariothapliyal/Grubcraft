@@ -550,9 +550,14 @@ pub struct Renderer {
     /// differed from the one before.
     sun_chunks_before: ChunkList,
     chunk_changes: u64,
-    /// Counts the ground's reshapings (`set_terrain`, `set_river_water`),
+    /// Counts the ground's reshapings (`set_terrain`, `set_ground_cuts`),
     /// which the kept shadow map is drawn again after.
     land_changes: u64,
+    /// Chunk-localized dirty tracking for `set_river_water` (independent of
+    /// `kept_ground` so `StillKey` shadows stay accurate under `--no-kept-ground`).
+    river_marks: kept_ground::RiverMarks,
+    /// Reusable `Rg16Float` scratch buffer for sub-rect `river_map` uploads.
+    river_scratch: Vec<[u16; 2]>,
     /// Counts the maps (`set_terrain`), after which the frames gathered over
     /// time start anew. A river that rises or a ditch is no new picture.
     maps: u64,
